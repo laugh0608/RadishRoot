@@ -1,5 +1,6 @@
 //! 文件区和图形终端共享状态；只经 FileService / Shell 执行领域请求。
 mod changes;
+mod locate;
 mod mutations;
 mod navigation;
 mod render;
@@ -46,6 +47,8 @@ pub enum Focus {
     OutputUp,
     OutputDown,
     Details,
+    Record,
+    Locate,
     Panels,
     CloseDetails,
     DetailsUp,
@@ -66,7 +69,7 @@ impl Focus {
         )
     }
 }
-const FOCUS: [Focus; 28] = [
+const FOCUS: [Focus; 30] = [
     Focus::Files,
     Focus::Refresh,
     Focus::NextPage,
@@ -84,6 +87,8 @@ const FOCUS: [Focus; 28] = [
     Focus::OutputUp,
     Focus::OutputDown,
     Focus::Details,
+    Focus::Record,
+    Focus::Locate,
     Focus::Panels,
     Focus::CloseDetails,
     Focus::DetailsUp,
@@ -158,6 +163,7 @@ pub struct View {
     pub results: VecDeque<CommandResult>,
     pub evicted: u64,
     pub selected: usize,
+    locate: locate::Locate,
     pub file_row: usize,
     pub file_scroll: usize,
     pub output_scroll: usize,
@@ -214,6 +220,7 @@ impl View {
             results: VecDeque::with_capacity(COMMANDS),
             evicted: 0,
             selected: 0,
+            locate: locate::Locate::default(),
             file_row: 0,
             file_scroll: 0,
             output_scroll: 0,
@@ -252,7 +259,7 @@ impl View {
         self.dirty
     }
     pub fn pending(&self) -> bool {
-        self.pending.is_some() || self.refresh.is_some()
+        self.pending.is_some() || self.refresh.is_some() || self.locate.searching()
     }
     pub fn unavailable(&mut self) {
         self.event(Event::InputReset);
@@ -260,6 +267,7 @@ impl View {
     }
     fn schedule(&mut self, intent: Intent) {
         if self.pending.is_none() {
+            self.locate.cancel();
             self.pending = Some(intent);
             self.notice = Notice::Executing;
             self.dirty = true;
@@ -276,7 +284,11 @@ impl View {
         report: impl FnOnce(&shell::Reply) -> R,
     ) -> Option<R> {
         let Some(intent) = self.pending.take() else {
-            self.refresh_step(files);
+            if self.locate.searching() {
+                self.locate_step(files);
+            } else {
+                self.refresh_step(files);
+            }
             self.observe_changes(files);
             return None;
         };
@@ -337,6 +349,7 @@ impl View {
                 },
             ),
             Intent::Command => {
+                self.select_record(0);
                 reported = self.execute_command(files, shell::history::History::snapshot, report);
             }
             Intent::Details(id, source) => {
@@ -478,11 +491,15 @@ impl View {
                     self.schedule(Intent::Details(id, DetailsFrom::Terminal));
                 }
             }
+            Focus::Locate => self.start_locate(),
+            Focus::Record => (),
             Focus::PreviousResult => {
+                self.select_record(0);
                 self.selected = self.selected.saturating_sub(1);
                 self.output_scroll = 0;
             }
             Focus::NextResult => {
+                self.select_record(0);
                 self.selected = (self.selected + 1).min(self.results.len().saturating_sub(1));
                 self.output_scroll = 0;
             }
@@ -534,12 +551,16 @@ impl View {
         }
     }
     fn move_file(&mut self, down: bool) {
+        let previous = self.file_row;
         let n = self.page.as_ref().map_or(0, |p| p.entries.len());
         self.file_row = if down {
             (self.file_row + 1).min(n.saturating_sub(1))
         } else {
             self.file_row.saturating_sub(1)
         };
+        if self.file_row != previous {
+            self.locate.source_operation = None;
+        }
         self.scroll_file_into_view();
     }
     fn detail_step(&self) -> usize {
@@ -563,6 +584,7 @@ impl View {
         self.dirty = true;
         match event {
             Event::InputReset => {
+                self.locate.cancel();
                 if self.dialog.is_some() {
                     self.close_dialog();
                 } else {
@@ -593,18 +615,25 @@ impl View {
             }
             Event::PointerButton { down } => {
                 let layout = Layout::new(self);
-                let hit = layout.hit(self.pointer).map(|focus| {
-                    let row = match focus {
-                        Focus::Files => layout.file_row_at(self, self.pointer),
-                        Focus::OpenDirectory
-                        | Focus::PreviewFile
-                        | Focus::DeleteEntry
-                        | Focus::RenameEntry
-                        | Focus::CopyEntry => Some(self.file_row),
-                        _ => None,
-                    };
-                    (focus, row)
-                });
+                let hit = layout
+                    .hit(self.pointer)
+                    .map(|focus| {
+                        let row = match focus {
+                            Focus::Files => layout.file_row_at(self, self.pointer),
+                            Focus::OpenDirectory
+                            | Focus::PreviewFile
+                            | Focus::DeleteEntry
+                            | Focus::RenameEntry
+                            | Focus::CopyEntry => Some(self.file_row),
+                            _ => None,
+                        };
+                        (focus, row)
+                    })
+                    .or_else(|| {
+                        layout
+                            .output_record_at(self, self.pointer)
+                            .map(|row| (Focus::Record, Some(row)))
+                    });
                 if down && !self.left {
                     self.pressed = hit;
                     if let Some((focus, _)) = hit
@@ -621,9 +650,17 @@ impl View {
                         match focus {
                             Focus::Files => {
                                 if let Some(row) = row {
+                                    if self.file_row != row {
+                                        self.locate.source_operation = None;
+                                    }
                                     self.file_row = row;
                                 } else {
                                     self.open_file_details();
+                                }
+                            }
+                            Focus::Record => {
+                                if let Some(row) = row {
+                                    self.select_record(row);
                                 }
                             }
                             Focus::FilePath | Focus::DialogInput => (),
@@ -667,6 +704,7 @@ impl View {
                         self.focus_control(Focus::Files);
                     }
                     KeyCode::Escape => {
+                        self.locate.cancel();
                         if self.input_rejected {
                             self.notice = Notice::Ready;
                         }
@@ -684,6 +722,16 @@ impl View {
                     }
                     KeyCode::ArrowUp if self.focus == Focus::Files => self.move_file(false),
                     KeyCode::ArrowDown if self.focus == Focus::Files => self.move_file(true),
+                    KeyCode::ArrowUp | KeyCode::ArrowDown if self.focus == Focus::Record => {
+                        if let Some(target) = self.locate_target() {
+                            let row = if code == KeyCode::ArrowUp {
+                                self.locate.record.saturating_sub(1)
+                            } else {
+                                (self.locate.record + 1).min(target.count - 1)
+                            };
+                            self.select_record(row);
+                        }
+                    }
                     KeyCode::PageUp | KeyCode::PageDown
                         if self.focus == Focus::Input && self.pending.is_none() =>
                     {

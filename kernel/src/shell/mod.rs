@@ -315,6 +315,9 @@ impl Shell {
                 },
                 services::Output::Overwritten(reference) => Output::Overwritten(reference),
                 services::Output::File(_) => unreachable!("lookup is a file pane request"),
+                services::Output::LocatePage { .. } => {
+                    unreachable!("locate is a workbench request")
+                }
             })
         })();
         Reply {

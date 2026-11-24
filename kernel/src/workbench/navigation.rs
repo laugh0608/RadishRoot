@@ -29,6 +29,7 @@ impl View {
         page: Result<ListPage, shell::Error>,
         generation: u64,
     ) {
+        self.locate.source_operation = None;
         self.list_operation = operation;
         self.page = page;
         self.list_generation = generation;
@@ -114,7 +115,12 @@ impl View {
 
     pub(super) fn file_detail_operation(&self) -> Option<OperationId> {
         self.file_message.as_ref().map_or_else(
-            || self.change_operation.or(self.list_operation),
+            || {
+                self.locate
+                    .source_operation
+                    .or(self.change_operation)
+                    .or(self.list_operation)
+            },
             |(id, _)| *id,
         )
     }
@@ -131,6 +137,9 @@ impl View {
     }
 
     pub(super) fn focus_control(&mut self, focus: Focus) {
+        if self.focus != focus {
+            self.locate.cancel();
+        }
         if focus == Focus::FilePath && self.focus != focus {
             self.reset_path_input();
         } else if self.focus == Focus::FilePath && focus != self.focus && self.path_rejected {

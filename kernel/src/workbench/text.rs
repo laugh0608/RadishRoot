@@ -8,6 +8,7 @@ pub const ROWS: usize = 512;
 pub const BYTES: usize = 64 * 1024;
 pub struct Text {
     pub lines: Vec<String>,
+    file_rows: Vec<(Range<usize>, usize)>,
     pub truncated: bool,
     pub missing_glyphs: bool,
     width: usize,
@@ -32,6 +33,7 @@ impl Text {
     }
     fn project(width: usize, visible: Range<usize>, budget: Range<usize>) -> Self {
         Self {
+            file_rows: Vec::new(),
             lines: if visible.contains(&0) {
                 alloc::vec![String::new()]
             } else {
@@ -65,6 +67,19 @@ impl Text {
     }
     pub(super) fn last_row(&self) -> usize {
         self.row
+    }
+    pub(super) fn mark_file(&mut self, first: usize, record: usize) {
+        let start = self.visible.start.max(first);
+        let end = self.visible.end.min(self.row + 1);
+        if start < end {
+            self.file_rows.push((start..end, record));
+        }
+    }
+    pub(super) fn file_at(&self, line: usize) -> Option<usize> {
+        self.file_rows
+            .iter()
+            .find(|(range, _)| range.contains(&line))
+            .map(|(_, record)| *record)
     }
     pub(super) fn last_page_start(&self, rows: usize) -> usize {
         self.row.saturating_sub(rows - 1)

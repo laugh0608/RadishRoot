@@ -581,7 +581,10 @@ impl Backend for Memory {
             | BackendRequest::Copy { .. }
             | BackendRequest::OverwriteText(_)
             | BackendRequest::LookupFile => Err(Cause::Contract(Code::InvalidArgument)),
-            BackendRequest::List { offset } => {
+            BackendRequest::List {
+                offset,
+                target_name,
+            } => {
                 p.enter(Stage::List, Status::Running);
                 let entries = self
                     .data
@@ -593,8 +596,11 @@ impl Backend for Memory {
                         kind: FileKind::File,
                         size_bytes: Some(b.len() as u64),
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 Ok(Data::List {
+                    matched: entries
+                        .iter()
+                        .position(|e| Some(e.name.as_str()) == target_name),
                     entries,
                     next: if self.data.len() > offset as usize + PAGE_SIZE {
                         Some(offset + PAGE_SIZE as u32)

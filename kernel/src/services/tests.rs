@@ -54,13 +54,14 @@ impl Backend for MemoryBackend {
             | BackendRequest::Copy { .. }
             | BackendRequest::OverwriteText(_)
             | BackendRequest::LookupFile => Err(Cause::Contract(Code::InvalidArgument)),
-            BackendRequest::List { .. } => Ok(Data::List {
+            BackendRequest::List { target_name, .. } => Ok(Data::List {
                 entries: vec![RawEntry {
                     name: String::from("one.txt"),
                     kind: FileKind::File,
                     size_bytes: Some(7),
                 }],
                 next: Some(1),
+                matched: (target_name == Some("one.txt")).then_some(0),
             }),
             BackendRequest::Read { .. } => Ok(Data::Read {
                 bytes: b"payload".to_vec(),

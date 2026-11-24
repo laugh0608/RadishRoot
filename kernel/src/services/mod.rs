@@ -68,6 +68,7 @@ pub enum Data {
     List {
         entries: Vec<RawEntry>,
         next: Option<u32>,
+        matched: Option<usize>,
     },
     Read {
         bytes: Vec<u8>,
@@ -82,14 +83,25 @@ pub enum Data {
 }
 pub enum BackendRequest<'a> {
     Sync,
-    List { offset: u32 },
-    Read { offset: u64, limit: usize },
+    List {
+        offset: u32,
+        target_name: Option<&'a str>,
+    },
+    Read {
+        offset: u64,
+        limit: usize,
+    },
     CreateText(&'a str),
     OverwriteText(&'a str),
     CreateDirectory,
     Remove,
-    Rename { source: &'a Path },
-    Copy { source: &'a Path, overwrite: bool },
+    Rename {
+        source: &'a Path,
+    },
+    Copy {
+        source: &'a Path,
+        overwrite: bool,
+    },
     LookupFile,
 }
 pub trait Backend {
@@ -186,7 +198,7 @@ impl<B: Backend> FileService<B> {
                 }
                 Ok(BackendRequest::Sync)
             }
-            Request::List { cursor, .. } => {
+            Request::List { cursor, .. } | Request::LocatePage { cursor, .. } => {
                 if cursor.is_some_and(|c| !self.current(&c.directory, path)) {
                     return Err(fail(Code::StaleReference));
                 }
@@ -194,7 +206,21 @@ impl<B: Backend> FileService<B> {
                 if offset >= MAX_ENTRIES {
                     return Err(fail(Code::ResourceLimit));
                 }
-                Ok(BackendRequest::List { offset })
+                let target_name = if let Request::LocatePage { target, .. } = request {
+                    if target.boot != self.boot || target.volume != self.volume.id {
+                        return Err(fail(Code::StaleReference));
+                    }
+                    if target.path.is_root() || target.path.parent() != *path {
+                        return Err(fail(Code::InvalidArgument));
+                    }
+                    target.path.relative().rsplit('/').next()
+                } else {
+                    None
+                };
+                Ok(BackendRequest::List {
+                    offset,
+                    target_name,
+                })
             }
             Request::Read {
                 offset,
@@ -408,7 +434,22 @@ impl<B: Backend> FileService<B> {
                 Data::Overwritten => Output::Overwritten(self.reference(path.clone())),
                 Data::File => Output::File(self.reference(path.clone())),
                 Data::Read { bytes, eof } => Output::Read { bytes, eof },
-                Data::List { entries, next } => {
+                Data::List {
+                    entries,
+                    next,
+                    matched,
+                } => {
+                    if let Request::LocatePage { cursor, .. } = request {
+                        let offset = cursor.map_or(0, |c| c.offset);
+                        if entries.len() > PAGE_SIZE
+                            || matched.is_some_and(|i| i >= entries.len())
+                            || next.is_some_and(|n| {
+                                entries.is_empty() || n != offset + entries.len() as u32
+                            })
+                        {
+                            return Err(Cause::Contract(Code::InvalidArgument));
+                        }
+                    }
                     let mut files = Vec::new();
                     for e in entries {
                         let child = path.resolve(&e.name).map_err(Cause::Path)?;
@@ -419,14 +460,19 @@ impl<B: Backend> FileService<B> {
                             size_bytes: e.size_bytes,
                         });
                     }
-                    Output::List(ListPage {
+                    let page = ListPage {
                         directory: path.clone(),
                         entries: files,
                         next: next.map(|offset| ListCursor {
                             directory: self.reference(path.clone()),
                             offset,
                         }),
-                    })
+                    };
+                    if matches!(request, Request::LocatePage { .. }) {
+                        Output::LocatePage { page, row: matched }
+                    } else {
+                        Output::List(page)
+                    }
                 }
             })
         });

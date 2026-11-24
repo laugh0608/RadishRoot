@@ -12,6 +12,28 @@ pub enum NameError {
     Path,
 }
 
+/// 对照锁定 fatfs 的 Unicode 大写比较，同时识别磁盘长名和解码后的 OEM 短名。
+pub(crate) fn matches_entry_name<IO: ReadWriteSeek>(
+    entry: &fatfs::DirEntry<'_, IO, DefaultTimeProvider, LossyOemCpConverter>,
+    name: &str,
+    target: &str,
+) -> Result<bool, NameError> {
+    let same = |s: &str| {
+        s.chars()
+            .flat_map(char::to_uppercase)
+            .eq(target.chars().flat_map(char::to_uppercase))
+    };
+    if let Some(raw) = entry.long_file_name_as_ucs2_units() {
+        // 含非法代理项的长名无法建立可供预览复核的无损路径。
+        if char::decode_utf16(raw.iter().copied()).any(|c| c.is_err()) {
+            return Err(NameError::Character);
+        }
+        if same(name) {
+            return Ok(true);
+        }
+    }
+    Ok(same(&entry.short_file_name()))
+}
 pub fn validate_component(name: &str) -> Result<(), NameError> {
     // 上游 validate_long_name 使用 UTF-8 字节数，并拒绝 BMP 之外字符。
     if name.is_empty() || name.len() > 255 {

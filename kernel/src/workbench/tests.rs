@@ -1,3 +1,4 @@
+mod locate;
 mod session_commands;
 mod tables;
 mod terminal;

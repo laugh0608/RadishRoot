@@ -176,7 +176,10 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
             let root = fs.root_dir();
             let data = match request {
                 BackendRequest::Sync => Data::Synced,
-                BackendRequest::List { offset } => {
+                BackendRequest::List {
+                    offset,
+                    target_name,
+                } => {
                     enter(progress, &state, Stage::List, Phase::Read, false);
                     let dir = if path.is_root() {
                         root
@@ -186,6 +189,7 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                     let mut entries = Vec::new();
                     let mut position = 0u32;
                     let mut next = None;
+                    let mut matched = None;
                     for (scanned, entry) in dir.iter().enumerate() {
                         if scanned >= MAX_ENTRIES as usize {
                             return Err(Cause::Contract(Code::ResourceLimit));
@@ -203,6 +207,13 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                                 next = Some(position);
                                 break;
                             }
+                            if let Some(target) = target_name
+                                && matched.is_none()
+                                && fat::matches_entry_name(&e, &name, target)
+                                    .map_err(|err| Cause::Path(super::path::PathError::Name(err)))?
+                            {
+                                matched = Some(entries.len());
+                            }
                             entries.push(RawEntry {
                                 name,
                                 kind: if e.is_dir() {
@@ -218,7 +229,11 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                     if position < offset {
                         return Err(Cause::Contract(Code::InvalidArgument));
                     }
-                    Data::List { entries, next }
+                    Data::List {
+                        entries,
+                        next,
+                        matched,
+                    }
                 }
                 BackendRequest::Read { offset, limit } => {
                     enter(progress, &state, Stage::Read, Phase::Read, false);

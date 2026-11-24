@@ -143,6 +143,11 @@ impl Layout {
                 ),
                 (Focus::Input, input),
             ]);
+            if view.locate_target().is_some() {
+                let y = y + row * 2 + 4;
+                controls.push((Focus::Record, rect(x + 8, y, tw - cw * 8 - 20, row - 4)));
+                controls.push((Focus::Locate, rect(x + tw - cw * 8 - 8, y, cw * 8, row - 4)));
+            }
         }
         let detail = (detail_height > 0)
             .then(|| rect(8, h - row - detail_height - 8, w - 16, detail_height));
@@ -223,6 +228,24 @@ impl Layout {
     }
     pub(super) fn output_rows(&self) -> usize {
         (self.output.size.height / self.row).max(1) as usize
+    }
+    pub(super) fn output_record_at(&self, view: &View, point: Point) -> Option<usize> {
+        if self.dialog.is_some()
+            || self.terminal.is_none()
+            || !self.output.contains(point)
+            || !matches!(
+                view.results.get(view.selected)?.reply.result,
+                Ok(shell::Output::Files(_))
+            )
+        {
+            return None;
+        }
+        let row = (point.y - self.output.top_left.y) as usize / self.row as usize;
+        if row >= self.output_rows() {
+            return None;
+        }
+        view.output_window(self, view.output_scroll)
+            .file_at(view.output_scroll + row)
     }
     pub fn output_columns(&self) -> usize {
         (self.output.size.width / self.cw).max(1) as usize
@@ -646,13 +669,24 @@ impl View {
                         | Focus::OutputUp
                         | Focus::OutputDown
                         | Focus::Details
+                        | Focus::Record
+                        | Focus::Locate
                 ),
             );
             let (x, y, tw, _) = parts(t);
-            label(
-                s,
-                rect(x + 8, y + 4, tw - 16, l.row),
-                &format!(
+            let title = if let Some(id) = self
+                .locate
+                .feedback
+                .as_ref()
+                .and_then(locate::Feedback::query)
+            {
+                format!(
+                    "Query {:032x}:{}",
+                    u128::from_be_bytes(id.boot.0),
+                    id.sequence
+                )
+            } else {
+                format!(
                     "Terminal {}/{}  evicted={}  {}",
                     if self.results.is_empty() {
                         0
@@ -661,8 +695,13 @@ impl View {
                     },
                     self.results.len(),
                     self.evicted,
-                    self.shell.directory().as_str(),
-                ),
+                    self.shell.directory().as_str()
+                )
+            };
+            label(
+                s,
+                rect(x + 8, y + 4, tw - 16, l.row),
+                &title,
                 style::TEXT,
                 l.cw,
             );
@@ -671,6 +710,18 @@ impl View {
             if self.output_scroll > last_page {
                 self.output_scroll = last_page;
                 text = self.output_window(&l, last_page);
+            }
+            for row in 0..l.output_rows() {
+                if text.file_at(self.output_scroll + row) == Some(self.locate.record) {
+                    fill(
+                        s,
+                        Rectangle::new(
+                            l.output.top_left + Point::new(0, (row as u32 * l.row) as i32),
+                            Size::new(l.output.size.width, l.row),
+                        ),
+                        style::BACKGROUND,
+                    );
+                }
             }
             lines(s, l.output, &text, 0, &l);
             editor_line(s, l.input, &self.editor, self.focus == Focus::Input, &l);
@@ -729,7 +780,19 @@ impl View {
             {
                 continue;
             }
+            let record;
             let name = match focus {
+                Focus::Record => {
+                    let target = self.locate_target().expect("visible record");
+                    record = format!(
+                        "{}/{} {}",
+                        self.locate.record + 1,
+                        target.count,
+                        target.name
+                    );
+                    &record
+                }
+                Focus::Locate => "Locate",
                 Focus::Refresh => "Refresh",
                 Focus::NextPage => "Next",
                 Focus::ParentDirectory => "Parent",
@@ -752,44 +815,54 @@ impl View {
             };
             button(s, *r, name, *focus == self.focus, &l);
         }
-        let update = match self.update {
-            UpdateState::Idle => String::from(
-                "Names: ASCII glyphs; '?' preserves original UTF-8. Lists follow service changes.",
-            ),
-            UpdateState::Refreshing(UpdateReason::MissedEvents)
-            | UpdateState::Refreshed(UpdateReason::MissedEvents) => String::from(
-                "Change events missed: directory re-queried; unknown targets are not inferred.",
-            ),
-            UpdateState::Refreshing(UpdateReason::NewService)
-            | UpdateState::Refreshed(UpdateReason::NewService) => String::from(
-                "Service identity changed: directory re-queried; old results keep their original IDs.",
-            ),
-            UpdateState::Refreshing(_) => String::from(
-                "Refreshing directory in bounded pages. You can continue editing the command.",
-            ),
-            UpdateState::Refreshed(UpdateReason::Operation(id)) => format!(
-                "List source {:032x}:{}",
-                u128::from_be_bytes(id.boot.0),
-                id.sequence
-            ),
-            UpdateState::Refreshed(_) => {
-                String::from("Directory re-queried from the shared service.")
+        let update = if let Some(feedback) = &self.locate.feedback {
+            feedback.label()
+        } else if self.locate.searching() {
+            String::from("Locating in the parent directory...")
+        } else {
+            match self.update {
+                UpdateState::Idle => String::from(
+                    "Names: ASCII glyphs; '?' preserves original UTF-8. Lists follow service changes.",
+                ),
+                UpdateState::Refreshing(UpdateReason::MissedEvents)
+                | UpdateState::Refreshed(UpdateReason::MissedEvents) => String::from(
+                    "Change events missed: directory re-queried; unknown targets are not inferred.",
+                ),
+                UpdateState::Refreshing(UpdateReason::NewService)
+                | UpdateState::Refreshed(UpdateReason::NewService) => String::from(
+                    "Service identity changed: directory re-queried; old results keep their original IDs.",
+                ),
+                UpdateState::Refreshing(_) => String::from(
+                    "Refreshing directory in bounded pages. You can continue editing the command.",
+                ),
+                UpdateState::Refreshed(UpdateReason::Operation(id)) => format!(
+                    "List source {:032x}:{}",
+                    u128::from_be_bytes(id.boot.0),
+                    id.sequence
+                ),
+                UpdateState::Refreshed(_) => {
+                    String::from("Directory re-queried from the shared service.")
+                }
+                UpdateState::Failed(_) => String::from(
+                    "Directory refresh FAILED. Original command result is unchanged; see operation details.",
+                ),
+                UpdateState::Unstable => String::from(
+                    "Directory keeps changing: automatic refresh stopped after 4 restarts. Use Refresh.",
+                ),
+                UpdateState::ScanLimit => String::from(
+                    "Directory scan limit reached: target not located. Use Refresh; no entry was invented.",
+                ),
             }
-            UpdateState::Failed(_) => String::from(
-                "Directory refresh FAILED. Original command result is unchanged; see operation details.",
-            ),
-            UpdateState::Unstable => String::from(
-                "Directory keeps changing: automatic refresh stopped after 4 restarts. Use Refresh.",
-            ),
-            UpdateState::ScanLimit => String::from(
-                "Directory scan limit reached: target not located. Use Refresh; no entry was invented.",
-            ),
         };
         label(
             s,
             rect(12, h - l.row - 4, w - 24, l.row),
             &update,
-            style::MUTED,
+            if self.locate.feedback.is_some() {
+                style::WARNING
+            } else {
+                style::MUTED
+            },
             l.cw,
         );
         if let (Some(area), Some(dialog)) = (l.dialog, &self.dialog) {

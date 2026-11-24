@@ -91,13 +91,17 @@ fn row<const N: usize>(text: &mut Text, widths: &[usize; N], cells: [Cell; N]) {
     }
 }
 
+fn header<const N: usize>(text: &mut Text, columns: [(&str, Option<usize>); N]) -> [usize; N] {
+    let widths = widths(&columns, text.width());
+    row(text, &widths, columns.map(|(name, _)| Cell::text(name)));
+    widths
+}
 fn table<'a, const N: usize>(
     text: &mut Text,
     columns: [(&str, Option<usize>); N],
     rows: impl Iterator<Item = [Cell<'a>; N]>,
 ) {
-    let widths = widths(&columns, text.width());
-    row(text, &widths, columns.map(|(name, _)| Cell::text(name)));
+    let widths = header(text, columns);
     for cells in rows {
         if text.truncated {
             break;
@@ -122,7 +126,7 @@ pub(super) fn files(text: &mut Text, page: &ListPage) {
         page.entries.len(),
         page.next.is_some()
     );
-    table(
+    let widths = header(
         text,
         [
             ("Name", None),
@@ -130,8 +134,16 @@ pub(super) fn files(text: &mut Text, page: &ListPage) {
             ("Bytes", Some(10)),
             ("Path", None),
         ],
-        page.entries.iter().map(file_row),
     );
+    for (index, entry) in page.entries.iter().enumerate() {
+        let _ = text.write_char('\n');
+        if text.truncated {
+            break;
+        }
+        let first = text.last_row();
+        row(text, &widths, file_row(entry));
+        text.mark_file(first, index);
+    }
 }
 pub(super) fn history(text: &mut Text, rows: &HistoryRows) {
     let _ = writeln!(text, "History (evicted={}):", rows.evicted());

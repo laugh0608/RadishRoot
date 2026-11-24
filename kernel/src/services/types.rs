@@ -228,6 +228,10 @@ pub struct ListPage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Output {
     List(ListPage),
+    LocatePage {
+        page: ListPage,
+        row: Option<usize>,
+    },
     Read {
         bytes: Vec<u8>,
         eof: bool,
@@ -263,6 +267,11 @@ pub enum Request<'a> {
     Power(super::power::Action),
     List {
         path: &'a str,
+        cursor: Option<&'a ListCursor>,
+    },
+    LocatePage {
+        path: &'a str,
+        target: &'a FileRef,
         cursor: Option<&'a ListCursor>,
     },
     Read {
@@ -306,6 +315,7 @@ impl Request<'_> {
         match self {
             Self::Power(_) => "/data",
             Self::List { path, .. }
+            | Self::LocatePage { path, .. }
             | Self::Read { path, .. }
             | Self::CreateText { path, .. }
             | Self::CreateDirectory { path }
@@ -339,7 +349,7 @@ impl Request<'_> {
                 super::power::Action::Reboot => RequestKind::Reboot,
                 super::power::Action::Shutdown => RequestKind::Shutdown,
             },
-            Self::List { .. } => RequestKind::List,
+            Self::List { .. } | Self::LocatePage { .. } => RequestKind::List,
             Self::Read { .. } => RequestKind::Read,
             Self::CreateText { .. } => RequestKind::CreateText,
             Self::CreateDirectory { .. } => RequestKind::CreateDirectory,
