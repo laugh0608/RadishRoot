@@ -15,7 +15,11 @@ pub fn read_serial(path: &Path) -> Result<String> {
     if fs::metadata(path)?.len() > 2 * 1024 * 1024 {
         return Err(bad("serial exceeds 2 MiB"));
     }
-    Ok(fs::read_to_string(path)?)
+    let mut bytes = fs::read(path)?;
+    // guest 仍在逐字节写入，未结束的一行可能停在 UTF-8 字符中间。
+    let end = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    bytes.truncate(end);
+    String::from_utf8(bytes).map_err(|_| bad("invalid UTF-8 in completed serial record"))
 }
 pub const CASES: &[&str] = &[
     "t07-input-check",
@@ -305,4 +309,24 @@ pub fn negative_controls(
     }
     fs::write(directory.join("negative-controls.txt"), report)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serial_poll_waits_for_a_complete_utf8_record() {
+        let parent = std::env::temp_dir().canonicalize().unwrap();
+        let dir = crate::process::unique_directory(&parent, "rr-serial-test").unwrap();
+        let log = dir.join("serial.log");
+        fs::write(&log, b"ready\nname=\xe7\x94").unwrap();
+        assert_eq!(read_serial(&log).unwrap(), "ready\n");
+        fs::write(&log, "ready\nname=甲\n").unwrap();
+        assert_eq!(read_serial(&log).unwrap(), "ready\nname=甲\n");
+        fs::write(&log, b"name=\xff\n").unwrap();
+        assert!(read_serial(&log).is_err());
+        fs::remove_file(log).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }

@@ -20,7 +20,7 @@ const CREATE: &[Checkpoint] = &[
         results: 1,
         details: 0,
         focus: "Input",
-        next: "Click the selected hello.txt row to open the original operation details. Hold the pointer still until recorded.",
+        next: "Click the Details status row at the bottom of the file pane to open the original operation details. Hold the pointer still until recorded.",
     },
     Checkpoint {
         name: "demo-original-write-details",

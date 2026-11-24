@@ -275,8 +275,6 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 | 冲突与关机 | 输入 `write /data/hello.txt again`。核对 `AlreadyExists`，点击终端的 `Details`，确认失败阶段和原拒绝 ID。取帧后按 Esc，输入 `shutdown`。等待 guest 退出及宿主独立读盘，校验通过后编排会打开第二个窗口。 |
 | 同盘再启动 | 在第二个窗口确认输入区有焦点，必要时按 Esc 回到输入区。输入 `ls /data`，等待取帧。再输入 `cat /data/hello.txt`，核对 `hello RadishRoot`。等待 `Recorded demo-explain-prefilled`，此时输入栏已显示 `explain` 和首窗的 32 位启动 ID。只追加首窗成功写入的冒号和序号，例如 `:3`，再按 Enter。确认 `ForeignBoot` 并等待取帧，然后输入 `shutdown`。 |
 
-当前首窗检查点的运行提示仍写着点击 `hello.txt` 行。按上表点击文件区底部的 `Details`。
-
 每次执行记录候选、操作者是否使用实体键鼠、实际命令与观察、两个启动 ID、操作 ID、检查点帧和独立读盘报告。原始串口、QMP、`.steps` 输入记录和 `workbench-screen-report.json` 随盘保存在当次 `target/xtask-*`。机器断言在首窗复核鼠标释放、详情焦点与键盘关闭，在两窗复核键盘释放、对应的 Shift 组合、正常退出和真实盘字节。次窗按预填检查点分开核对宿主前缀与实体键盘后缀，重建提交内容并对照首窗完整 ID。人工检查记录原生窗口中的可读性、焦点表现和输入来源。AT06 等价、完整 AT07 及资源测量分别登记。
 
 ### T14 目录导航入口
@@ -313,7 +311,13 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `preview <path>`、文件区 `Preview`（窄窗为 `View`）及在选中普通文件时按 Enter，复用同一只读服务。结构化结果的 `kind` 为 `preview`，`encoding` 给出 `Text`、`Binary` 或 `InvalidUtf8`，`length` 和 `truncated` 记录样本字节数和截断状态。`text` 保留可展示的原 UTF-8 前缀，无法文本预览时为 `null`。`cat` 保留原始字节读取。文件区点击行负责选择，操作详情由 `Details` 打开。文件预览用 Up / Down 滚动，聚焦预览控件时 Home / End 跳至首尾，Esc 关闭并保留终端草稿。
 
-`ls --next` 和文件区 `Next` 使用服务返回的 200 项分页游标。`xtask test --host` 在合成 FAT 上核对 200 / 201 项、过期拒绝、两个显示占位相同的 UTF-8 文件、64 KiB 边界、非法编码、二进制、缺字显示与草稿保留。真实 QEMU 与关机后独立 FAT 按[T16 实施契约](../mvp-plan.md#t16-实施契约与验证方案)验收。
+`ls --next` 和文件区 `Next` 使用服务返回的 200 项分页游标。`xtask test --host` 在合成 FAT 上核对 200 / 201 项、过期拒绝、两个显示占位相同的 UTF-8 文件、64 KiB 边界、非法编码、二进制、缺字显示与草稿保留。真实 QEMU 入口如下。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-previews --timeout-secs 60
+```
+
+入口使用普通 release 内核、1 次无窗口启动、1 张引导盘和 1 张专用只读 DATA 副本。QMP 键鼠驱动两个面板，串口终端补充输入原始 UTF-8 文件名。验收逐项核对文件区与 `ls` 两页的原始名称和顺序、预览结构化结果及操作 ID，并按实际输入重放 guest 帧。QMP 确认正常关机且 QEMU 自然退出后，使用独立 FAT 工具读回 201 个文件并比较前后整盘摘要。运行报告、测试盘、输入轨迹、屏幕帧和读盘结果在本次 `target/xtask-*/` 下。见[T16 实施契约](../mvp-plan.md#t16-实施契约与验证方案)。
 
 ## 5. 视觉与数据材料
 

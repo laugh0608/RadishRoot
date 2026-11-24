@@ -96,25 +96,6 @@ impl Session {
         self.wait_for_focus("CloseDetails")?;
         self.snapshot(name)
     }
-    fn external_write(&self) -> Result<()> {
-        let socket = self
-            .console_socket
-            .as_ref()
-            .ok_or_else(|| bad("external console socket missing"))?;
-        let mut console = crate::vm_shell::Session::for_input(
-            socket,
-            &self.serial,
-            &self.directory,
-            b"write external.txt payload\r".to_vec(),
-        )?;
-        while !console.poll()? {
-            if Instant::now() >= self.deadline {
-                return Err(bad("external input case deadline"));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
-    }
     pub(super) fn link_steps(&mut self) -> Result<()> {
         match self.mode.as_str() {
             "t11-link" => {
@@ -181,7 +162,7 @@ impl Session {
             }
             "t11-external" => {
                 self.command("ls", 1)?;
-                self.external_write()?;
+                self.console_input(b"write external.txt payload\r".to_vec())?;
                 self.wait_for_visible(target("t11-external"), 1)?;
                 self.snapshot("external-write-visible")?;
                 self.source_details("external-original-operation")?;

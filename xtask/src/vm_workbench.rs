@@ -7,6 +7,7 @@ mod demo;
 mod link;
 pub(super) mod measurement;
 mod power;
+pub(super) mod previews;
 pub(super) mod transfers;
 use crate::{
     error::{Error, Result},
@@ -177,6 +178,21 @@ impl Session {
         }
         Ok(())
     }
+    fn console_input(&self, input: Vec<u8>) -> Result<()> {
+        let socket = self
+            .console_socket
+            .as_ref()
+            .ok_or_else(|| bad("external console socket missing"))?;
+        let mut console =
+            crate::vm_shell::Session::for_input(socket, &self.serial, &self.directory, input)?;
+        while !console.poll()? {
+            if Instant::now() >= self.deadline {
+                return Err(bad("external input case deadline"));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
     fn command(&mut self, line: &str, count: u64) -> Result<()> {
         self.type_text(line)?;
         self.tap("ret")?;
@@ -281,6 +297,9 @@ impl Session {
         if at08::is_directory_case(&self.mode) {
             return self.directory_poll(state);
         }
+        if self.mode == previews::MODE {
+            return self.preview_poll(state);
+        }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
         }
@@ -381,6 +400,7 @@ pub fn verify(
 ) -> Result<()> {
     let exit_reason = if session.demo.is_some()
         || at08::is_directory_case(&session.mode)
+        || session.mode == previews::MODE
         || transfers::normal_shutdown(&session.mode)
     {
         Some("guest-shutdown")
@@ -406,6 +426,7 @@ pub fn verify(
         Some(DemoBoot::Reopen { .. }) if session.gui => InputEvidence::Keyboard,
         _ if full
             || session.gui
+            || session.mode == previews::MODE
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
@@ -431,6 +452,8 @@ pub fn verify(
         at07::validate(output, &session.snapshots)?;
     } else if at08::is_directory_case(&session.mode) {
         at08::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if session.mode == previews::MODE {
+        previews::validate(output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {
@@ -454,7 +477,7 @@ pub fn verify(
         let compare_host = session.demo.is_none()
             && matches!(
                 session.mode.as_str(),
-                "" | "t10-pages" | at07::MODE | measurement::MODE
+                "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE
             );
         if session.mode == at07::MODE {
             at07::pixels(&image, &snapshot.name)?;

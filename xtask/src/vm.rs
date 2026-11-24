@@ -126,6 +126,9 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
     }
+    if *action == Action::TestWorkbenchPreviews {
+        return crate::vm_workbench::previews::execute(context, runner, &manifest, &machine, &disk);
+    }
     if *action == Action::TestWorkbenchTransfers {
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,
