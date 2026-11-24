@@ -10,6 +10,9 @@ cd /output
 dpkg-query -W -f='${Package}\t${Version}\n' mtools dosfstools
 case "$mode" in
   prepare)
+    while IFS= read -r name; do
+      mmd -i "$disk" "::/$name"
+    done < /inputs/directories.txt
     while IFS="$(printf '\t')" read -r id name; do
       mcopy -i "$disk" "/inputs/$id.bin" "::/$name"
     done < /inputs/files.tsv

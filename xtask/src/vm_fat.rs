@@ -128,6 +128,12 @@ pub(super) fn tools_with_files(
         index.push_str(&format!("{id}\t{}\n", e.path));
     }
     fs::write(inputs.join("files.tsv"), index)?;
+    if mode == "prepare" {
+        let mut directories = File::create(inputs.join("directories.txt"))?;
+        for name in &check.directories {
+            writeln!(directories, "{name}")?;
+        }
+    }
     fs::copy(
         context.root.join("tools/boot/check-fat.sh"),
         inputs.join("check-fat.sh"),

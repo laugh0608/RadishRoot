@@ -472,6 +472,7 @@ pub fn verify(
     let full = session.full && session.mode.is_empty();
     let input = match &session.demo {
         Some(DemoBoot::Reopen { .. }) if session.gui => InputEvidence::Keyboard,
+        Some(_) => InputEvidence::KeyboardAndPointer,
         _ if full
             || session.gui
             || session.mode == history::MODE
@@ -491,7 +492,7 @@ pub fn verify(
         if session.gui {
             demo::manual::verify(demo, directory, &session.snapshots)?;
         }
-        demo::validate(output, demo, boot)?;
+        demo::validate(output, demo, boot, session.gui, &session.snapshots)?;
     } else if session.mode.starts_with("t12-") {
         power::validate(output, &session.mode)?;
     } else if session.mode.starts_with("t11-") {

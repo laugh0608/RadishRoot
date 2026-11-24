@@ -1,5 +1,6 @@
-//! T13 的正常演示编排，使用生产内核、实际图形输入和独立 FAT 读盘。
+//! 生产内核的两次启动，使用实际图形输入与关机后独立 FAT 读盘。
 pub(super) mod manual;
+mod workflow;
 use super::*;
 use crate::{
     boot_image::Manifest,
@@ -47,8 +48,16 @@ pub fn execute(
             &disk,
             FatCheck {
                 mode,
-                files: fixture(complete),
-                directories: vec![],
+                files: if gui {
+                    fixture(complete)
+                } else {
+                    workflow::fixture(complete)
+                },
+                directories: if gui {
+                    vec![]
+                } else {
+                    workflow::directories(complete).to_vec()
+                },
             },
         )
     };
@@ -95,9 +104,13 @@ pub fn execute(
         "demo=verified data={} boots=2 independent_FAT=exact readonly_reopen=unchanged",
         disk.display()
     ))?;
-    println!(
-        "T13 demo verified: automatic file listing, conflict, normal shutdown, independent readback and same-DATA restart"
-    );
+    println!("Demo verified: normal shutdown, independent readback and same-DATA restart");
+    if !gui {
+        runner.record("t18=verified locate_entry=201 stale_and_missing=verified preview_and_shared_details=verified")?;
+        println!(
+            "T18: cross-page locate, preview, shared operation, stale references and file workflow passed"
+        );
+    }
     Ok(())
 }
 
@@ -136,7 +149,7 @@ impl Session {
                 self.wait(|s| Ok(number(&fields(s)?, "details")? == 1))?;
                 self.snapshot("demo-conflict-details")?;
                 self.tap("esc")?;
-                3
+                self.workflow_write()?
             }
             DemoBoot::Reopen { old_operation } => {
                 let explain = format!("explain {old_operation}");
@@ -146,7 +159,7 @@ impl Session {
                 self.snapshot("demo-reopened-bytes")?;
                 self.command(&explain, 3)?;
                 self.snapshot("demo-foreign-operation")?;
-                4
+                self.workflow_reopen()?
             }
         };
         self.command("shutdown", shutdown)?;
@@ -156,7 +169,13 @@ impl Session {
     }
 }
 
-pub(super) fn validate(output: &str, demo: &DemoBoot, boot: [u8; 16]) -> Result<()> {
+pub(super) fn validate(
+    output: &str,
+    demo: &DemoBoot,
+    boot: [u8; 16],
+    gui: bool,
+    frames: &[Snapshot],
+) -> Result<()> {
     cases::live_device(output, matches!(demo, DemoBoot::Reopen { .. }))?;
     let boot = format!("{:032x}", u128::from_be_bytes(boot));
     let identity = output
@@ -167,14 +186,38 @@ pub(super) fn validate(output: &str, demo: &DemoBoot, boot: [u8; 16]) -> Result<
         return Err(bad("demo guest identity differs from allocated boot ID"));
     }
     let replies = json_lines(output, "RR:T10:REPLY ")?;
-    let shutdown = match (demo, replies.as_slice()) {
-        (DemoBoot::Create, [write, conflict, shutdown]) => {
-            validate_create(output, write, conflict, &boot)?;
-            shutdown
+    let (shutdown, before_shutdown) = replies
+        .split_last()
+        .ok_or_else(|| bad("demo shutdown reply missing"))?;
+    match (demo, before_shutdown) {
+        (DemoBoot::Create, [write, conflict, extra @ ..]) => {
+            let details = json_lines(output, "RR:T10:DETAIL ")?;
+            let [created, refused, later @ ..] = details.as_slice() else {
+                return Err(bad("demo creation or conflict details missing"));
+            };
+            validate_create(output, write, conflict, created, refused, &boot)?;
+            if gui {
+                if !extra.is_empty() || !later.is_empty() {
+                    return Err(bad("unexpected manual creation replies"));
+                }
+            } else {
+                workflow::validate_write(extra, later, frames, &boot)?;
+            }
         }
-        (DemoBoot::Reopen { old_operation }, [list, read, explain, shutdown]) => {
-            validate_reopen(list, read, explain, old_operation, &boot)?;
-            shutdown
+        (DemoBoot::Reopen { old_operation }, [list, read, explain, extra @ ..]) => {
+            let directories = if gui {
+                &[][..]
+            } else {
+                workflow::directories(true)
+            };
+            validate_reopen(list, read, explain, old_operation, &boot, directories)?;
+            if gui {
+                if !extra.is_empty() {
+                    return Err(bad("unexpected manual reopen replies"));
+                }
+            } else {
+                workflow::validate_reopen(output, extra, frames, &boot)?;
+            }
         }
         _ => return Err(bad("unexpected demo replies")),
     };
@@ -188,7 +231,14 @@ pub(super) fn validate(output: &str, demo: &DemoBoot, boot: [u8; 16]) -> Result<
     power::validate_request(output, shutdown, "Shutdown")
 }
 
-fn validate_create(output: &str, write: &Value, conflict: &Value, boot: &str) -> Result<()> {
+fn validate_create(
+    output: &str,
+    write: &Value,
+    conflict: &Value,
+    created: &Value,
+    refused: &Value,
+    boot: &str,
+) -> Result<()> {
     let operation = write["operation_id"]
         .as_str()
         .ok_or_else(|| bad("demo write operation missing"))?;
@@ -198,7 +248,10 @@ fn validate_create(output: &str, write: &Value, conflict: &Value, boot: &str) ->
         .and_then(|(_, sequence)| sequence.parse::<u64>().ok())
         .filter(|sequence| *sequence > 0)
         .ok_or_else(|| bad("demo write boot identity or sequence"))?;
-    let page = link::last_page(output)?;
+    let (before_details, _) = output
+        .split_once("RR:T10:DETAIL ")
+        .ok_or_else(|| bad("demo write details missing"))?;
+    let page = link::last_page(before_details)?;
     if write["ok"] != true
         || write["output"]["kind"] != "created"
         || write["output"]["reference"]["path"] != TARGET
@@ -209,10 +262,6 @@ fn validate_create(output: &str, write: &Value, conflict: &Value, boot: &str) ->
     {
         return Err(bad("demo creation or automatic list source differs"));
     }
-    let details = json_lines(output, "RR:T10:DETAIL ")?;
-    let [created, refused] = details.as_slice() else {
-        return Err(bad("demo must capture creation and conflict details"));
-    };
     let record = &created["output"]["record"];
     let mut events = created["output"]["events"]
         .as_array()
@@ -259,6 +308,7 @@ fn validate_reopen(
     explain: &Value,
     old: &str,
     boot: &str,
+    directories: &[&str],
 ) -> Result<()> {
     let expected_hex = PAYLOAD
         .bytes()
@@ -271,7 +321,16 @@ fn validate_reopen(
         || list["ok"] != true
         || list["output"]["kind"] != "files"
         || list["output"]["more"] != false
-        || entries.len() != 2
+        || entries.len() != 2 + directories.len()
+        || !entries.iter().any(|entry| entry["name"] == "seed.txt")
+        || directories.iter().any(|name| {
+            !entries.iter().any(|entry| {
+                entry["name"] == *name
+                    && entry["reference"]["path"] == format!("/data/{name}")
+                    && entry["kind"] == "Directory"
+                    && entry["reference"]["boot_id"] == boot
+            })
+        })
         || !entries.iter().any(|entry| {
             entry["name"] == NAME
                 && entry["size_bytes"] == PAYLOAD.len()
@@ -309,13 +368,23 @@ mod tests {
         ]}});
         let read = json!({"ok":true,"output":{"kind":"bytes","offset":0,"length":16,"eof":true,"hex":"68656c6c6f20526164697368526f6f74"}});
         let explain = json!({"ok":false,"operation_id":null,"error":{"kind":"ForeignBoot"}});
-        validate_reopen(&list, &read, &explain, previous, boot).unwrap();
+        validate_reopen(&list, &read, &explain, previous, boot, &[]).unwrap();
+        let dirs = workflow::directories(true);
+        assert!(validate_reopen(&list, &read, &explain, previous, boot, dirs).is_err());
+        let mut expanded = list.clone();
+        let rows = expanded["output"]["entries"].as_array_mut().unwrap();
+        for name in dirs {
+            rows.push(json!({"name":name,"kind":"Directory","reference":{"path":format!("/data/{name}"),"boot_id":boot}}));
+        }
+        validate_reopen(&expanded, &read, &explain, previous, boot, dirs).unwrap();
+        expanded["output"]["entries"][3] = expanded["output"]["entries"][2].clone();
+        assert!(validate_reopen(&expanded, &read, &explain, previous, boot, dirs).is_err());
         let mut bad_read = read.clone();
         bad_read["output"]["hex"] = json!("68656c6c6f20526164697368526f6f75");
-        assert!(validate_reopen(&list, &bad_read, &explain, previous, boot).is_err());
+        assert!(validate_reopen(&list, &bad_read, &explain, previous, boot, &[]).is_err());
         let mut unavailable = explain.clone();
         unavailable["error"]["kind"] = json!("OperationUnavailable");
-        assert!(validate_reopen(&list, &read, &unavailable, previous, boot).is_err());
-        assert!(validate_reopen(&list, &read, &explain, &format!("{boot}:3"), boot).is_err());
+        assert!(validate_reopen(&list, &read, &unavailable, previous, boot, &[]).is_err());
+        assert!(validate_reopen(&list, &read, &explain, &format!("{boot}:3"), boot, &[]).is_err());
     }
 }

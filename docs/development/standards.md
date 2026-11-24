@@ -232,7 +232,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 按 [T13 首轮契约](../mvp-plan.md#t13-首轮实施契约)运行两次无窗口 QEMU，使用普通 release 内核、一个只读引导盘和同一份独立 DATA 副本。首启可写，QMP 驱动 guest 键鼠完成创建、自动列表、原操作详情、冲突与正常关机；中间独立读盘；次启只读，校验原内容和旧操作引用被拒后正常关机。QMP 帧、串口、独立 FAT 材料、盘、进程退出状态和工具输出保存在当次 `target/xtask-*`。每次启动上限为 `min(--timeout-secs, 60)` 秒，其他子进程沿用 `--timeout-secs`。入口成功返回 0，行为或数据错误返回 1，参数错误返回 2，进程超时返回 124。自动演示与人工 GUI 和完整 M1 验收分别记录。
 
-同步失败对照沿用 `test --vm --power-cases t12-volume-fail`，使用单独 DATA 和 boot-test 注入。运行前确认本批 VM、专用盘、资源与清理额度。
+自动入口在同两次启动中继续执行 [T18 文件工作流](#t18-自动演示与独立读盘)。Cocoa 人工入口仍按下文的 T13 两窗清单运行。同步失败对照沿用 `test --vm --power-cases t12-volume-fail`，使用单独 DATA 和 boot-test 注入。
 
 ### T13 AT06 命令等价入口
 
@@ -336,6 +336,16 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 ### T18 结果定位宿主验证
 
 `xtask test --host` 使用合成 FAT 盘，从共享工作台的鼠标或 Tab、方向键和 Enter 进入 `Locate`。定位查询复用 FileService 的目录分页，目录结果选取行内原始引用，修改回复选取目标引用。验证包含第 201 项、只读卷、缺字同形名称、FAT 短名、代次变化和删后同路径重建。跨页命中前保留文件区原页，定位失败可区分找不到对象、引用过期及服务错误。实际工作流、同盘重启及独立读盘的门槛见 [T18 结果定位契约](../mvp-plan.md#t18-结果定位契约)。
+
+### T18 自动演示与独立读盘
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask demo --timeout-secs 60
+```
+
+自动 demo 在专用 DATA 的 `archive` 内预置 200 个具名文件，并在启动前用独立工具核对。首启经真实 QEMU 图形键鼠完成 T13 的写入与冲突检查，再由文件区新建 `work`，用终端复制、改名。从改名回复定位到第 201 项，预览其正文，从文件区和终端查回同一笔改名。草稿 `pwd` 仍可提交。选回原复制结果，分别在旧路径消失和同路径同内容重建时核对屏幕提示。点击 `To terminal` 后通过相对路径删除临时副本。
+
+两次启动都要求正常关机。首启退出后用 mtools 核对两个目录、203 个文件及精确字节，运行 `fsck.fat -n` 并比较 DATA 外字节。次启只读打开同一盘，核对留存目录、旧操作的 `ForeignBoot` 和已删文件的 `NotFound`。在终端输出中按实际字形找到并点击第二条记录，定位后再由原终端游标续页，核对末页及预览正文。校验同时使用结构化回复、焦点与选区、实际 PPM 字形和重启前后的整盘摘要。[T18 结果定位契约](../mvp-plan.md#t18-结果定位契约)
 
 ## 5. 视觉与数据材料
 
