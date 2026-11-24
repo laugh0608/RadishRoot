@@ -64,14 +64,24 @@ impl Graphics {
                 return Err(code);
             }
         };
+        let surface_frames = platform_memory::stats().allocated_bytes;
         let mut view = View::new(display.format.geometry);
         view.pitch = display.format.pitch;
         view.shifts = display.format.shifts;
+        let workbench = if facts.mode.starts_with("t07-") {
+            None
+        } else {
+            let memory = platform_memory::input_history(serial, "workbench")?;
+            let shell = radishroot_kernel::shell::Shell::with_history(memory);
+            Some(radishroot_kernel::workbench::View::with_shell(
+                display.format.geometry,
+                shell,
+            ))
+        };
         let mut state = Self {
             display,
             view,
-            workbench: (!facts.mode.starts_with("t07-"))
-                .then(|| radishroot_kernel::workbench::View::new(display_geometry(facts))),
+            workbench,
             decoder: Decoder::new(),
             events: Queue::new(),
             recovered: false,
@@ -97,7 +107,7 @@ impl Graphics {
             state.display.format.pitch,
             state.display.format.geometry.bytes(),
             state.display.page_bytes(),
-            state.initial_frames,
+            surface_frames,
             state.initial_heap,
             state.display.format.shifts[0],
             state.display.format.shifts[1],
@@ -497,8 +507,4 @@ impl Graphics {
         let _ = writeln!(serial);
         Ok(())
     }
-}
-fn display_geometry(facts: &Facts) -> radishroot_kernel::surface::Geometry {
-    radishroot_kernel::surface::Geometry::new(facts.framebuffer.width, facts.framebuffer.height)
-        .expect("validated display geometry")
 }

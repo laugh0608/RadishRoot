@@ -20,6 +20,7 @@ pub enum Purpose {
     PageTable,
     Dma,
     Surface,
+    InputHistory,
     Test,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]

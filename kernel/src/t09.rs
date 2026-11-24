@@ -33,7 +33,7 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
                 .map_err(|_| "SERIAL")?;
             }
             let mut files = FileService::new(backend, id).map_err(|_| "SERVICE")?;
-            let mut console = Console::new();
+            let mut console = Console::new(serial)?;
             console.announce(serial, &files)?;
             if mode == "t09-at06" {
                 writeln!(

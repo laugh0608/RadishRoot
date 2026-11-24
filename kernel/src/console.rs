@@ -4,7 +4,9 @@ use core::fmt::Write;
 use radishroot_kernel::{
     services::{Backend, FileService},
     shell::{
-        Shell,
+        LINE_BYTES, Shell,
+        editor::Edit,
+        history::ENTRIES,
         input::{Action, Input},
         render,
     },
@@ -17,14 +19,14 @@ pub struct Console {
     escape_since: Option<u64>,
 }
 impl Console {
-    pub fn new() -> Self {
-        Self {
-            shell: Shell::new(),
+    pub fn new(serial: &mut Serial) -> Result<Self, &'static str> {
+        Ok(Self {
+            shell: Shell::with_history(crate::platform_memory::input_history(serial, "com1")?),
             input: Input::new(),
             received: 0,
             completed: 0,
             escape_since: None,
-        }
+        })
     }
     pub fn announce<B: Backend>(
         &self,
@@ -33,7 +35,7 @@ impl Console {
     ) -> Result<(), &'static str> {
         writeln!(
             serial,
-            "RR:CONSOLE:READY boot_id={:032x} line_bytes=1024 history=16 cwd=/data",
+            "RR:CONSOLE:READY boot_id={:032x} line_bytes={LINE_BYTES} history={ENTRIES} cwd=/data",
             u128::from_be_bytes(files.boot_id().0)
         )
         .map_err(|_| "SERIAL")
@@ -46,13 +48,27 @@ impl Console {
     ) -> Result<(), &'static str> {
         match action {
             Action::None => (),
-            Action::Changed => {
+            Action::Changed(edit) => {
+                write!(
+                    serial,
+                    "RR:CONSOLE:EDIT {{\"seq\":{},\"cursor\":{},",
+                    self.received,
+                    self.input.editor.cursor()
+                )
+                .map_err(|_| "SERIAL")?;
+                match edit {
+                    Edit::Insert(c) => writeln!(serial, "\"insert_scalar\":{}}}", u32::from(c)),
+                    _ => writeln!(serial, "\"edit\":\"{edit:?}\"}}"),
+                }
+                .map_err(|_| "SERIAL")?;
+            }
+            Action::Recalled => {
                 write!(
                     serial,
                     "RR:CONSOLE:EDIT {{\"seq\":{},\"cursor\":{},\"history_evicted\":{},\"line\":",
                     self.received,
                     self.input.editor.cursor(),
-                    self.input.editor.evicted
+                    self.shell.history().evicted()
                 )
                 .map_err(|_| "SERIAL")?;
                 render::string(serial, self.input.editor.text()).map_err(|_| "SERIAL")?;
@@ -105,7 +121,7 @@ impl Console {
                 }
             };
             self.received = self.received.checked_add(1).ok_or("INPUT_SEQUENCE")?;
-            let action = self.input.receive(byte);
+            let action = self.input.receive(byte, self.shell.history());
             self.action(action, serial, files)?;
             if self.input.pending_escape() {
                 self.escape_since.get_or_insert(now);

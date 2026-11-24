@@ -10,7 +10,7 @@ use crate::{
     services::{self, *},
     shell::{
         self, Shell,
-        editor::{Edit, Editor},
+        editor::{Edit, Editor, Recall},
     },
     surface::Geometry,
 };
@@ -180,13 +180,17 @@ pub struct View {
     pub power_error: Option<SystemError>,
 }
 impl View {
+    #[cfg(not(target_os = "none"))]
     pub fn new(geometry: Geometry) -> Self {
+        Self::with_shell(geometry, Shell::new())
+    }
+    pub fn with_shell(geometry: Geometry, shell: Shell) -> Self {
         Self {
             geometry,
             editor: Editor::new(),
-            shell: Shell::new(),
+            shell,
             directory: Path::root(),
-            path_editor: Editor::new(),
+            path_editor: Editor::path(),
             path_rejected: false,
             file_message: None,
             dialog: None,
@@ -444,11 +448,10 @@ impl View {
                 if self.input_rejected {
                     let _ = self.editor.apply(Edit::Cancel);
                     self.input_rejected = false;
+                    self.notice = Notice::Ready;
                     return;
                 }
-                if let Ok(Some(line)) = self.editor.apply(Edit::Submit)
-                    && !line.trim().is_empty()
-                {
+                if let Ok(Some(line)) = self.editor.apply(Edit::Submit) {
                     self.submitted = Some(line);
                     self.schedule(Intent::Command);
                 }
@@ -662,6 +665,9 @@ impl View {
                         self.focus_control(Focus::Files);
                     }
                     KeyCode::Escape => {
+                        if self.input_rejected {
+                            self.notice = Notice::Ready;
+                        }
                         self.input_rejected = false;
                         let _ = self.editor.apply(Edit::Cancel);
                         self.details = None;
@@ -696,6 +702,12 @@ impl View {
                         Focus::Input | Focus::FilePath | Focus::DialogInput
                     ) && self.pending.is_none() =>
                     {
+                        if self.focus == Focus::Input
+                            && self.input_rejected
+                            && !(code == KeyCode::C && modifiers.control)
+                        {
+                            return;
+                        }
                         let edit = match code {
                             KeyCode::Backspace => Some(Edit::Backspace),
                             KeyCode::Delete => Some(Edit::Delete),
@@ -703,8 +715,14 @@ impl View {
                             KeyCode::ArrowRight => Some(Edit::Right),
                             KeyCode::Home => Some(Edit::Home),
                             KeyCode::End => Some(Edit::End),
-                            KeyCode::ArrowUp if self.focus == Focus::Input => Some(Edit::Previous),
-                            KeyCode::ArrowDown if self.focus == Focus::Input => Some(Edit::Next),
+                            KeyCode::ArrowUp if self.focus == Focus::Input => {
+                                self.editor.recall(Recall::Previous, self.shell.history());
+                                None
+                            }
+                            KeyCode::ArrowDown if self.focus == Focus::Input => {
+                                self.editor.recall(Recall::Next, self.shell.history());
+                                None
+                            }
                             KeyCode::C if modifiers.control => Some(Edit::Cancel),
                             _ => None,
                         };
@@ -723,6 +741,7 @@ impl View {
                             } else {
                                 if edit == Edit::Cancel {
                                     self.input_rejected = false;
+                                    self.notice = Notice::Ready;
                                 }
                                 let _ = self.editor.apply(edit);
                             }

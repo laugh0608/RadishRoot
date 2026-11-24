@@ -1,14 +1,16 @@
 //! 内置命令只转换为共享服务请求；串口和未来图形终端消费同一类型结果。
 pub mod editor;
+pub mod history;
 pub mod input;
 pub mod parser;
 mod preview;
 pub mod render;
 use crate::services::{self, path::Path, *};
 use alloc::{string::String, vec::Vec};
+use history::{History, HistoryMemory};
 use parser::{Command, ParseError};
 pub use preview::{Preview, PreviewKind};
-pub const LINE_BYTES: usize = 1024;
+pub const LINE_BYTES: usize = 4096;
 pub const READ_BYTES: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -60,18 +62,28 @@ pub struct Reply {
     pub result: Result<Output, Error>,
 }
 pub struct Shell {
+    history: HistoryMemory,
     cwd: Path,
     next_command: u64,
     next_page: Option<(String, ListCursor)>,
 }
+#[cfg(not(target_os = "none"))]
 impl Default for Shell {
     fn default() -> Self {
         Self::new()
     }
 }
 impl Shell {
+    #[cfg(not(target_os = "none"))]
     pub fn new() -> Self {
+        Self::with_history(History::host_memory())
+    }
+    pub fn history(&self) -> &History {
+        self.history.as_ref().borrow()
+    }
+    pub fn with_history(history: HistoryMemory) -> Self {
         Self {
+            history,
             cwd: Path::root(),
             next_command: 1,
             next_page: None,
@@ -89,38 +101,49 @@ impl Shell {
         line: &str,
         files: &mut FileService<B>,
     ) -> Result<Reply, Code> {
-        self.execute_parsed(parser::parse(line), files)
+        let id = self.allocate_command_id()?;
+        if line.len() <= LINE_BYTES && !line.trim().is_empty() {
+            self.history.as_mut().borrow_mut().record(id, line);
+        }
+        Ok(self.execute_parsed(id, parser::parse(line), files))
     }
     pub(crate) fn explain<B: Backend>(
         &mut self,
         id: OperationId,
         files: &mut FileService<B>,
     ) -> Result<Reply, Code> {
-        self.execute_parsed(Ok(Command::Explain(id)), files)
+        let command_id = self.allocate_command_id()?;
+        Ok(self.execute_parsed(command_id, Ok(Command::Explain(id)), files))
     }
     pub(crate) fn preview_file<B: Backend>(
         &mut self,
         reference: FileRef,
         files: &mut FileService<B>,
     ) -> Result<Reply, Code> {
-        self.execute_parsed(
+        let command_id = self.allocate_command_id()?;
+        Ok(self.execute_parsed(
+            command_id,
             Ok(Command::Preview {
                 path: String::from(reference.path.as_str()),
                 reference: Some(reference),
             }),
             files,
-        )
+        ))
     }
-    fn execute_parsed<B: Backend>(
-        &mut self,
-        command: Result<Command, ParseError>,
-        files: &mut FileService<B>,
-    ) -> Result<Reply, Code> {
+    fn allocate_command_id(&mut self) -> Result<u64, Code> {
         if self.next_command == u64::MAX {
             return Err(Code::IdentityExhausted);
         }
         let command_id = self.next_command;
         self.next_command += 1;
+        Ok(command_id)
+    }
+    fn execute_parsed<B: Backend>(
+        &mut self,
+        command_id: u64,
+        command: Result<Command, ParseError>,
+        files: &mut FileService<B>,
+    ) -> Reply {
         let mut operation_id = None;
         let result = (|| {
             let command = command.map_err(Error::Parse)?;
@@ -258,11 +281,11 @@ impl Shell {
                 services::Output::File(_) => unreachable!("lookup is a file pane request"),
             })
         })();
-        Ok(Reply {
+        Reply {
             command_id,
             operation_id,
             result,
-        })
+        }
     }
 }
 #[cfg(test)]

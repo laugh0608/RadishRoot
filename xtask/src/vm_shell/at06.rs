@@ -18,14 +18,15 @@ const HOST_BOOT: [u8; 16] = [1; 16];
 const NOTE: &str = "at06 note.txt";
 const PATH: &str = "/data/at06 note.txt";
 const CREATE: &str = "write \"at06 note.txt\" ";
-const BODY_LEN: usize = 1024 - CREATE.len();
+pub(crate) const LINE_BYTES: usize = 4096;
+const BODY_LEN: usize = LINE_BYTES - CREATE.len();
 const OVERFLOW: &str = "write overflow.txt ";
 
 pub(crate) fn input() -> Vec<u8> {
     format!(
         "ls /data\rwrite bad\runknown-at06\r{CREATE}{}\r{CREATE}again\r{OVERFLOW}{}\rcat \"{NOTE}\"\rls /data\roperations\r",
         "x".repeat(BODY_LEN),
-        "y".repeat(1025 - OVERFLOW.len()),
+        "y".repeat(LINE_BYTES + 1 - OVERFLOW.len()),
     )
     .into_bytes()
 }
@@ -106,7 +107,7 @@ pub(super) fn trace(s: &str, id: [u8; 16]) -> Result<Vec<Event>> {
     let reference = json!({"boot_id": boot, "volume": volume, "generation": 1, "path": PATH});
     need(
         replies[3]["output"] == json!({"kind": "created", "reference": reference}),
-        "1024-byte line created the expected file",
+        "4096-byte line created the expected file",
     )?;
     validate::error(replies[4], "AlreadyExists", "Create")?;
     validate::bytes(replies[5], &vec![b'x'; BODY_LEN])?;

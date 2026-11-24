@@ -1,5 +1,8 @@
 //! 有界 UART 行解码；输入损坏后丢弃整行，不能提交剩余文本。
-use super::editor::{Edit, Editor};
+use super::{
+    editor::{Edit, Editor, Recall},
+    history::History,
+};
 use alloc::string::String;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputError {
@@ -11,7 +14,8 @@ pub enum InputError {
 }
 pub enum Action {
     None,
-    Changed,
+    Changed(Edit),
+    Recalled,
     Submitted(String),
     Rejected(InputError),
 }
@@ -57,7 +61,7 @@ impl Input {
     fn edit(&mut self, e: Edit) -> Action {
         match self.editor.apply(e) {
             Ok(Some(line)) => Action::Submitted(line),
-            Ok(None) => Action::Changed,
+            Ok(None) => Action::Changed(e),
             Err(_) => self.reject(InputError::Capacity),
         }
     }
@@ -77,7 +81,11 @@ impl Input {
             Action::None
         }
     }
-    pub fn receive(&mut self, b: u8) -> Action {
+    fn recall(&mut self, direction: Recall, history: &History) -> Action {
+        self.editor.recall(direction, history);
+        Action::Recalled
+    }
+    pub fn receive(&mut self, b: u8, history: &History) -> Action {
         if b == b'\n' && self.skip_lf {
             self.skip_lf = false;
             return Action::None;
@@ -106,8 +114,8 @@ impl Input {
                     self.escape = 3;
                     return Action::None;
                 }
-                (2, b'A') => Edit::Previous,
-                (2, b'B') => Edit::Next,
+                (2, b'A') => return self.recall(Recall::Previous, history),
+                (2, b'B') => return self.recall(Recall::Next, history),
                 (2, b'C') => Edit::Right,
                 (2, b'D') => Edit::Left,
                 (2, b'H') => Edit::Home,
@@ -155,8 +163,8 @@ impl Input {
             5 => self.edit(Edit::End),
             2 => self.edit(Edit::Left),
             6 => self.edit(Edit::Right),
-            16 => self.edit(Edit::Previous),
-            14 => self.edit(Edit::Next),
+            16 => self.recall(Recall::Previous, history),
+            14 => self.recall(Recall::Next, history),
             4 => self.edit(Edit::Delete),
             32..=126 => self.edit(Edit::Insert(b as char)),
             0xc2..=0xdf => {

@@ -54,7 +54,11 @@ impl Session {
         for (index, line) in lines.enumerate() {
             match index {
                 3 | 5 => {
-                    let (key, n) = if index == 3 { ('x', 1024) } else { ('y', 1025) };
+                    let (key, n) = if index == 3 {
+                        ('x', at06::LINE_BYTES)
+                    } else {
+                        ('y', at06::LINE_BYTES + 1)
+                    };
                     if line.len() != n || !line.ends_with(key) {
                         return Err(bad("AT06 fixture boundary"));
                     }
@@ -63,7 +67,7 @@ impl Session {
                     self.repeat_at06_key(&key.to_string(), line.len() - prefix.len())?;
                     let state = self.state()?;
                     let frame = fields(&state)?;
-                    if number(&frame, "input_bytes")? != 1024
+                    if number(&frame, "input_bytes")? != at06::LINE_BYTES as u64
                         || (frame.get("notice") == Some(&"InputFull")) != (index == 5)
                     {
                         return Err(bad("AT06 draft size or overflow notice"));
@@ -149,7 +153,7 @@ pub(super) fn validate_input(output: &str, boot: [u8; 16], snapshots: &[Snapshot
         return Err(bad("AT06 guest keyboard receipt differs from host fixture"));
     }
     for (name, bytes, count, show_notice) in [
-        (OVERFLOW_FRAME, 1024, 5, Some(true)),
+        (OVERFLOW_FRAME, at06::LINE_BYTES as u64, 5, Some(true)),
         (CLEARED_FRAME, 0, 5, None),
         (RECOVERY_FRAME, 0, 6, Some(false)),
     ] {

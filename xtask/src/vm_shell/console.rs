@@ -179,9 +179,21 @@ impl Session {
             return Err(Error::new("shell-input", "acknowledged unsent bytes"));
         }
         if acknowledged == self.sent && self.sent < self.input.len() {
-            match stream.write(&self.input[self.sent..self.sent + 1]) {
-                Ok(1) => {
-                    self.sent += 1;
+            // 长行按小批次送入 16550 的 16 字节 FIFO。每批的最后一个字节
+            // 也得到 guest 回执后才送下一批，验证器仍逐个核对完整回执序列。
+            let batch = if self
+                .shell_case
+                .as_ref()
+                .is_some_and(|case| case.mode == super::at06::MODE)
+            {
+                8
+            } else {
+                1
+            };
+            let end = (self.sent + batch).min(self.input.len());
+            match stream.write(&self.input[self.sent..end]) {
+                Ok(n) if n > 0 => {
+                    self.sent += n;
                     self.last_progress = Instant::now()
                 }
                 Ok(_) => return Err(Error::new("shell-input", "zero write")),

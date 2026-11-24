@@ -677,7 +677,7 @@ impl View {
                     self.output_scroll,
                     if text.truncated { " DISPLAY LIMIT" } else { "" },
                     if text.missing_glyphs { "?" } else { "ASCII" },
-                    self.editor.evicted
+                    self.shell.history().evicted()
                 ),
                 style::MUTED,
                 l.cw,

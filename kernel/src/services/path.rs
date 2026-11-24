@@ -1,6 +1,8 @@
 use crate::storage::fat::{self, NameError};
 use alloc::{string::String, vec::Vec};
 
+pub const PATH_BYTES: usize = 1024;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path(String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +22,7 @@ impl Path {
         if input.is_empty() {
             return Err(PathError::Empty);
         }
-        if input.len() > 1024 {
+        if input.len() > PATH_BYTES {
             return Err(PathError::Length);
         }
         if input.contains("//") {
@@ -60,7 +62,7 @@ impl Path {
             }
         }
         let joined = parts.join("/");
-        if joined.len() + 6 > 1024 {
+        if joined.len() + 6 > PATH_BYTES {
             return Err(PathError::Length);
         }
         Ok(if joined.is_empty() {

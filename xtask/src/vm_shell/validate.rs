@@ -21,7 +21,7 @@ pub fn validate_default(s: &str, id: [u8; 16]) -> Result<()> {
     require(
         one(s, "RR:CONSOLE:READY ")?
             == format!(
-                "RR:CONSOLE:READY boot_id={:032x} line_bytes=1024 history=16 cwd=/data",
+                "RR:CONSOLE:READY boot_id={:032x} line_bytes=4096 history=100 cwd=/data",
                 u128::from_be_bytes(id)
             ),
         "console identity/capacity",

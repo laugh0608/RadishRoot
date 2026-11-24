@@ -1,6 +1,6 @@
 #![no_std]
 #![no_main]
-#![feature(abi_x86_interrupt, alloc_error_handler)]
+#![feature(abi_x86_interrupt, alloc_error_handler, allocator_ext)]
 extern crate alloc;
 
 mod block_driver;

@@ -48,7 +48,7 @@ fn quoted_arguments_and_control_syntax_are_explicit() {
     ] {
         assert_eq!(parse(line), Err(error), "{line}");
     }
-    assert_eq!(parse(&"x".repeat(1025)), Err(ParseError::Length));
+    assert_eq!(parse(&"x".repeat(4097)), Err(ParseError::Length));
     assert_eq!(parse("help a b c d e f g h"), Err(ParseError::Arguments));
 }
 
@@ -418,7 +418,9 @@ fn directory_commands_validate_fat_and_keep_pagination_after_failed_cd() {
     );
 }
 #[test]
-fn editor_uses_unicode_boundaries_and_restores_draft_with_history_limits() {
+fn editor_uses_unicode_boundaries_and_restores_draft() {
+    let mut shell = Shell::new();
+    let mut files = service(false, false);
     let mut e = Editor::new();
     for c in "a萝b".chars() {
         e.apply(Edit::Insert(c)).unwrap();
@@ -429,20 +431,20 @@ fn editor_uses_unicode_boundaries_and_restores_draft_with_history_limits() {
     e.apply(Edit::Insert('卜')).unwrap();
     e.apply(Edit::Home).unwrap();
     e.apply(Edit::Delete).unwrap();
-    assert_eq!(e.apply(Edit::Submit).unwrap().unwrap(), "卜b");
+    let submitted = e.apply(Edit::Submit).unwrap().unwrap();
+    assert_eq!(submitted, "卜b");
+    shell.execute(&submitted, &mut files).unwrap();
     for c in "draft".chars() {
         e.apply(Edit::Insert(c)).unwrap();
     }
-    e.apply(Edit::Previous).unwrap();
+    e.apply(Edit::Left).unwrap();
+    e.recall(editor::Recall::Previous, shell.history());
     assert_eq!(e.text(), "卜b");
-    e.apply(Edit::Next).unwrap();
-    assert_eq!(e.text(), "draft");
+    e.apply(Edit::Backspace).unwrap();
+    assert_eq!(shell.history().get(0), Some((1, "卜b")));
+    e.recall(editor::Recall::Next, shell.history());
+    assert_eq!((e.text(), e.cursor()), ("draft", 4));
     e.apply(Edit::Cancel).unwrap();
-    for _ in 0..17 {
-        e.apply(Edit::Insert('x')).unwrap();
-        e.apply(Edit::Submit).unwrap();
-    }
-    assert_eq!((e.history_len(), e.evicted), (16, 2));
     for _ in 0..LINE_BYTES {
         e.apply(Edit::Insert('a')).unwrap();
     }
@@ -450,47 +452,100 @@ fn editor_uses_unicode_boundaries_and_restores_draft_with_history_limits() {
     assert_eq!(e.text().len(), LINE_BYTES);
 }
 #[test]
+fn growing_recalled_input_and_its_draft_stay_within_4_kib_each() {
+    let mut shell = Shell::new();
+    let mut files = service(false, false);
+    let original = "x".repeat(3000);
+    shell.execute(&original, &mut files).unwrap();
+    let mut editor = Editor::new();
+    for _ in 0..4095 {
+        editor.apply(Edit::Insert('d')).unwrap();
+    }
+    editor.recall(editor::Recall::Previous, shell.history());
+    for _ in 3000..4096 {
+        editor.apply(Edit::Insert('a')).unwrap();
+    }
+    editor.recall(editor::Recall::Next, shell.history());
+    let draft = editor.apply(Edit::Submit).unwrap().unwrap();
+    assert_eq!(draft, "d".repeat(4095));
+    assert!(draft.capacity() <= 4096);
+    editor.recall(editor::Recall::Previous, shell.history());
+    editor.apply(Edit::Insert('界')).unwrap();
+    let edited = editor.apply(Edit::Submit).unwrap().unwrap();
+    assert_eq!(edited, format!("{original}界"));
+    assert!(edited.capacity() <= 4096);
+}
+
+#[test]
+fn exhausted_command_ids_do_not_append_or_execute() {
+    let mut shell = Shell::new();
+    let mut files = service(false, false);
+    shell.next_command = u64::MAX - 1;
+    let reply = shell.execute("help", &mut files).unwrap();
+    assert_eq!(reply.command_id, u64::MAX - 1);
+    assert!(matches!(
+        shell.execute("write lost x", &mut files),
+        Err(Code::IdentityExhausted)
+    ));
+    assert_eq!(shell.history().len(), 1);
+    assert_eq!(shell.history().get(0), Some((u64::MAX - 1, "help")));
+    assert_eq!(files.operations.iter().count(), 0);
+}
+
+#[test]
 fn uart_rejects_damaged_lines_and_recovers_without_submitting_suffix() {
+    let shell = Shell::new();
     let mut input = Input::new();
     let mut submitted = Vec::new();
     for b in b"write a x\xffbad\r\nhelp\r\n" {
-        if let Action::Submitted(s) = input.receive(*b) {
+        if let Action::Submitted(s) = input.receive(*b, shell.history()) {
             submitted.push(s)
         }
     }
     assert_eq!(submitted, vec!["help"]);
     for b in "write '萝卜.txt' hi".bytes() {
-        input.receive(b);
+        input.receive(b, shell.history());
     }
-    assert!(matches!(input.receive(b'\n'),Action::Submitted(s) if s=="write '萝卜.txt' hi"));
+    assert!(
+        matches!(input.receive(b'\n', shell.history()),Action::Submitted(s) if s=="write '萝卜.txt' hi")
+    );
     for b in b"helx\x1b[D\x1b[3~p\r" {
-        if let Action::Submitted(s) = input.receive(*b) {
+        if let Action::Submitted(s) = input.receive(*b, shell.history()) {
             assert_eq!(s, "help");
         }
     }
     for b in b"bad\x1b" {
-        input.receive(*b);
+        input.receive(*b, shell.history());
     }
     input.escape_timeout();
     assert!(input.editor.text().is_empty());
-    input.receive(0xe0);
-    input.receive(0x80);
+    input.receive(0xe0, shell.history());
+    input.receive(0x80, shell.history());
     assert!(matches!(
-        input.receive(0x80),
+        input.receive(0x80, shell.history()),
         Action::Rejected(InputError::Utf8)
     ));
-    assert!(!matches!(input.receive(b'\n'), Action::Submitted(_)));
+    assert!(!matches!(
+        input.receive(b'\n', shell.history()),
+        Action::Submitted(_)
+    ));
     for _ in 0..LINE_BYTES {
-        input.receive(b'a');
+        input.receive(b'a', shell.history());
     }
     assert!(matches!(
-        input.receive(b'b'),
+        input.receive(b'b', shell.history()),
         Action::Rejected(InputError::Capacity)
     ));
-    assert!(!matches!(input.receive(b'\n'), Action::Submitted(_)));
-    input.receive(b'x');
+    assert!(!matches!(
+        input.receive(b'\n', shell.history()),
+        Action::Submitted(_)
+    ));
+    input.receive(b'x', shell.history());
     input.transport_error();
-    assert!(!matches!(input.receive(b'\n'), Action::Submitted(_)));
+    assert!(!matches!(
+        input.receive(b'\n', shell.history()),
+        Action::Submitted(_)
+    ));
 }
 struct Memory {
     data: BTreeMap<String, Vec<u8>>,
@@ -914,8 +969,9 @@ fn at06_console_trace() {
     )
     .unwrap();
     std::println!(
-        "\nRR:CONSOLE:READY boot_id={:032x} line_bytes={LINE_BYTES} history=16 cwd=/data",
-        u128::from_be_bytes(files.boot_id().0)
+        "\nRR:CONSOLE:READY boot_id={:032x} line_bytes={LINE_BYTES} history={} cwd=/data",
+        u128::from_be_bytes(files.boot_id().0),
+        history::ENTRIES
     );
     std::println!(
         "RR:AT06:VOLUME {:032x}",
@@ -925,7 +981,7 @@ fn at06_console_trace() {
     let mut shell = Shell::new();
     let mut completed = 0;
     for byte in bytes {
-        match input.receive(byte) {
+        match input.receive(byte, shell.history()) {
             Action::Submitted(line) => {
                 let reply = shell.execute(&line, &mut files).unwrap();
                 let mut json = String::new();
@@ -936,7 +992,7 @@ fn at06_console_trace() {
             Action::Rejected(error) => {
                 std::println!("RR:CONSOLE:INPUT_ERROR code={error:?} line_discarded=1");
             }
-            Action::None | Action::Changed => (),
+            Action::None | Action::Changed(_) | Action::Recalled => (),
         }
     }
     std::println!(

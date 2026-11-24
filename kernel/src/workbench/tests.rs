@@ -1,3 +1,4 @@
+mod terminal;
 use super::*;
 use crate::{
     services::{
@@ -846,7 +847,7 @@ fn overflow_is_not_submitted_and_output_history_is_bounded() {
     v.execute_pending(&mut files);
     for c in "write shortened "
         .chars()
-        .chain(core::iter::repeat_n('x', 1024))
+        .chain(core::iter::repeat_n('x', 4096))
     {
         v.event(Event::Text(c));
     }

@@ -132,15 +132,20 @@ pub fn run(
             files.volume().mount_state
         );
     }
-    let mut console = crate::console::Console::new();
+
     let mut power = facts
         .filter(|_| files.is_some())
         .map(crate::platform_power::Controller::new);
-    if let Some(files) = files.as_deref() {
-        console.announce(serial, files).unwrap_or_else(|code| {
-            interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console-init\n"))
-        });
-    }
+    let mut console = files.as_deref().map(|files| {
+        crate::console::Console::new(serial)
+            .and_then(|console| {
+                console.announce(serial, files)?;
+                Ok(console)
+            })
+            .unwrap_or_else(|code| {
+                interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console-init\n"))
+            })
+    });
     let mut graphics = None;
     let mut events = Queue::new();
     if mode == "t06-overflow" {
@@ -298,13 +303,14 @@ pub fn run(
                 interrupts::fatal(format_args!("RR:T07:FAIL code={code} stage=loop\n"))
             })
         });
-        let console_pending = if let Some(files) = files.as_deref_mut() {
-            console.turn(serial, files, now()).unwrap_or_else(|code| {
-                interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console\n"))
-            })
-        } else {
-            false
-        };
+        let console_pending =
+            if let (Some(console), Some(files)) = (&mut console, files.as_deref_mut()) {
+                console.turn(serial, files, now()).unwrap_or_else(|code| {
+                    interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console\n"))
+                })
+            } else {
+                false
+            };
         if let (Some(power), Some(files)) = (&mut power, files.as_deref_mut()) {
             power.turn(serial, files, current);
         }
