@@ -47,8 +47,27 @@ impl Text {
             column: 0,
         }
     }
+    pub(super) fn width(&self) -> usize {
+        self.width
+    }
+    pub(super) fn output_status(&self, scroll: usize, evicted: u64) -> String {
+        let mut status = String::new();
+        if self.truncated {
+            if self.bytes >= BYTES {
+                let _ = write!(status, "Truncated: {} KiB | ", BYTES / 1024);
+            } else {
+                let _ = write!(status, "Truncated: {ROWS} rows | ");
+            }
+        }
+        let glyph = if self.missing_glyphs { "?" } else { "ASCII" };
+        let _ = write!(status, "out:{scroll} history-drop:{evicted} glyph:{glyph}");
+        status
+    }
     pub(super) fn last_row(&self) -> usize {
         self.row
+    }
+    pub(super) fn last_page_start(&self, rows: usize) -> usize {
+        self.row.saturating_sub(rows - 1)
     }
     pub(super) fn preview_content(&mut self, content: &str) {
         let mut parts = content.split('\r');

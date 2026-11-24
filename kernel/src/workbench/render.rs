@@ -666,7 +666,12 @@ impl View {
                 style::TEXT,
                 l.cw,
             );
-            let text = self.output_text();
+            let mut text = self.output_window(&l, self.output_scroll);
+            let last_page = text.last_page_start(l.output_rows());
+            if self.output_scroll > last_page {
+                self.output_scroll = last_page;
+                text = self.output_window(&l, last_page);
+            }
             lines(s, l.output, &text, 0, &l);
             editor_line(s, l.input, &self.editor, self.focus == Focus::Input, &l);
             label(
@@ -675,14 +680,12 @@ impl View {
                     l.input.top_left + Point::new(0, l.row as i32),
                     Size::new(l.input.size.width, l.row),
                 ),
-                &format!(
-                    "out:{}{} glyph:{} history-drop:{}",
-                    self.output_scroll,
-                    if text.truncated { " DISPLAY LIMIT" } else { "" },
-                    if text.missing_glyphs { "?" } else { "ASCII" },
-                    self.shell.history().evicted()
-                ),
-                style::MUTED,
+                &text.output_status(self.output_scroll, self.shell.history().evicted()),
+                if text.truncated {
+                    style::WARNING
+                } else {
+                    style::MUTED
+                },
                 l.cw,
             );
         }

@@ -1,4 +1,5 @@
 mod session_commands;
+mod tables;
 mod terminal;
 use super::*;
 use crate::{

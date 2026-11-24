@@ -5,6 +5,7 @@ mod navigation;
 mod render;
 pub mod replay;
 mod results;
+mod table;
 mod text;
 use crate::{
     input::{Event, KeyCode, Modifiers, Phase},
@@ -487,9 +488,9 @@ impl View {
             }
             Focus::FilesUp => self.move_file(false),
             Focus::FilesDown => self.move_file(true),
-            Focus::OutputUp => self.output_scroll = self.output_scroll.saturating_sub(5),
-            Focus::OutputDown => {
-                self.output_scroll = (self.output_scroll + 5).min(self.output_text().last_row())
+            Focus::OutputUp | Focus::OutputDown => {
+                self.scroll_output(focus == Focus::OutputDown, 5);
+                self.focus_control(Focus::Input);
             }
             Focus::DetailsUp => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(self.detail_step());
@@ -606,7 +607,9 @@ impl View {
                 });
                 if down && !self.left {
                     self.pressed = hit;
-                    if let Some((focus, _)) = hit {
+                    if let Some((focus, _)) = hit
+                        && !matches!(focus, Focus::OutputUp | Focus::OutputDown)
+                    {
                         self.focus_control(focus);
                     }
                 }
@@ -681,6 +684,14 @@ impl View {
                     }
                     KeyCode::ArrowUp if self.focus == Focus::Files => self.move_file(false),
                     KeyCode::ArrowDown if self.focus == Focus::Files => self.move_file(true),
+                    KeyCode::PageUp | KeyCode::PageDown
+                        if self.focus == Focus::Input && self.pending.is_none() =>
+                    {
+                        self.scroll_output(
+                            code == KeyCode::PageDown,
+                            Layout::new(self).output_rows(),
+                        );
+                    }
                     KeyCode::Home | KeyCode::End
                         if self.preview_path.is_some()
                             && matches!(
@@ -752,13 +763,23 @@ impl View {
             _ => (),
         }
     }
+    fn scroll_output(&mut self, down: bool, step: usize) {
+        self.output_scroll = if down {
+            let layout = Layout::new(self);
+            // 空窗口只计量行数，滚动定位无需另存一屏文字。
+            let last_page = self
+                .output_window(&layout, usize::MAX)
+                .last_page_start(layout.output_rows());
+            self.output_scroll.saturating_add(step).min(last_page)
+        } else {
+            self.output_scroll.saturating_sub(step)
+        };
+    }
     pub fn output_text(&self) -> Text {
-        let layout = Layout::new(self);
-        let mut text = Text::bounded_window(
-            layout.output_columns(),
-            self.output_scroll,
-            layout.output_rows(),
-        );
+        self.output_window(&Layout::new(self), self.output_scroll)
+    }
+    fn output_window(&self, layout: &Layout, start: usize) -> Text {
+        let mut text = Text::bounded_window(layout.output_columns(), start, layout.output_rows());
         if let Some(r) = self.results.get(self.selected) {
             let _ = writeln!(text, "> {}", r.line);
             describe(&mut text, &r.reply);
@@ -822,15 +843,7 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");
         }
-        Ok(shell::Output::History(rows)) => {
-            let _ = writeln!(text, "History (evicted={}):", rows.evicted());
-            for (id, line) in rows.entries() {
-                if text.truncated {
-                    break;
-                }
-                let _ = writeln!(text, "{id}  {line}");
-            }
-        }
+        Ok(shell::Output::History(rows)) => table::history(text, rows),
         Ok(shell::Output::Cleared) => (),
         Ok(shell::Output::Synced) => {
             let _ = writeln!(text, "SYNCED: filesystem closed; device flush confirmed.");
@@ -841,25 +854,11 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
                 "PREPARED {action:?}: sync confirmed; power is not complete.\nSee live power state and original operation details."
             );
         }
-        Ok(shell::Output::Help) => {
-            for c in shell::parser::COMMANDS {
-                let _ = writeln!(text, "{}", c.usage);
-            }
-        }
+        Ok(shell::Output::Help) => table::help(text),
         Ok(shell::Output::Directory(path)) => {
             let _ = writeln!(text, "{}", path.as_str());
         }
-        Ok(shell::Output::Files(page)) => {
-            let _ = writeln!(
-                text,
-                "Files: {}  more={}",
-                page.entries.len(),
-                page.next.is_some()
-            );
-            for e in &page.entries {
-                let _ = writeln!(text, "{}  {:?}  {:?}", e.name, e.kind, e.size_bytes);
-            }
-        }
+        Ok(shell::Output::Files(page)) => table::files(text, page),
         Ok(shell::Output::Bytes { bytes, eof, offset }) => {
             let _ = writeln!(text, "Bytes: {} offset={offset} eof={eof}", bytes.len());
             if let Ok(s) = core::str::from_utf8(bytes) {
@@ -938,18 +937,7 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             );
         }
         Ok(shell::Output::Operations { records, evicted }) => {
-            let _ = writeln!(text, "Operations (evicted={evicted}):");
-            for r in records {
-                let _ = writeln!(
-                    text,
-                    "{:032x}:{} {:?} {:?} {:?}",
-                    u128::from_be_bytes(r.id.boot.0),
-                    r.id.sequence,
-                    r.status,
-                    r.stage,
-                    r.target.as_ref().map(Path::as_str)
-                );
-            }
+            table::operations(text, records, *evicted)
         }
         Ok(shell::Output::Explanation {
             record,
@@ -982,9 +970,7 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
                     record.partial_effect.written_bytes
                 );
             }
-            for e in events {
-                let _ = writeln!(text, "{} {:?} {:?}", e.seq, e.stage, e.status);
-            }
+            table::events(text, events);
         }
     }
 }

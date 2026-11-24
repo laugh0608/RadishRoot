@@ -286,7 +286,7 @@ fn clear_preserves_the_directory_cursor_file_pane_and_original_operation() {
 fn full_history_snapshots_fit_the_budget_and_only_project_visible_rows() {
     let (mut disk, layout) = formatted();
     let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
-    let mut view = view();
+    let mut view = View::new(Geometry::new(1600, 768).unwrap());
     view.execute_pending(&mut files);
     let fill = "x".repeat(4093);
     for n in 1..=100 {
@@ -321,13 +321,26 @@ fn full_history_snapshots_fit_the_budget_and_only_project_visible_rows() {
     let text = view.output_text();
     assert!(text.truncated && text.lines.len() <= Layout::new(&view).output_rows());
     assert_eq!(text.last_row(), 511);
-    // 宽行会先触及 64 KiB；翻过前面的行也不能绕开展示限额。
-    let mut wide = Text::bounded_window(8192, 10, 2);
-    describe(&mut wide, reply);
-    assert!(wide.truncated && wide.last_row() < 20);
-    assert_eq!(wide.lines.len(), 2);
-    view.activate(Focus::OutputDown);
-    assert_eq!(view.output_scroll, 5);
+    assert!(text.output_status(0, 1).starts_with("Truncated: 512 rows"));
+    assert!(json(reply).ends_with(&format!(
+        r#"{{"command_id":101,"line":"{long_history}"}}]}}}}"#
+    )));
+    assert!(warning_in_terminal_footer(&mut view));
+    for _ in 0..32 {
+        key(&mut view, KeyCode::PageDown);
+    }
+    let narrow_last_page = view.output_scroll;
+    // 同一快照切到单面板后每行较宽，先触及字节限额。
+    click(&mut view, Focus::Panels, 0);
+    assert!(warning_in_terminal_footer(&mut view));
+    let wide = view.output_text();
+    let visible = Layout::new(&view).output_rows();
+    assert_eq!(view.output_scroll, wide.last_row() + 1 - visible);
+    assert!(view.output_scroll < narrow_last_page && wide.lines.len() == visible);
+    assert!(
+        wide.output_status(view.output_scroll, 1)
+            .starts_with("Truncated: 64 KiB")
+    );
     let old_count = view.results.len();
     let old_evicted = view.evicted;
     command(&mut view, &mut files, &long_history);
@@ -351,9 +364,24 @@ fn full_history_snapshots_fit_the_budget_and_only_project_visible_rows() {
     let evicted = view.evicted;
     command(&mut view, &mut files, "clear");
     assert!(view.results.is_empty());
+    assert!(!warning_in_terminal_footer(&mut view));
     assert_eq!(view.evicted, evicted);
     command(&mut view, &mut files, "history");
     assert!(
         matches!(&view.results[0].reply.result, Ok(shell::Output::History(rows)) if rows.evicted() == 5 && rows.entries().last() == Some((105, "history")))
     );
+}
+
+fn warning_in_terminal_footer(view: &mut View) -> bool {
+    let layout = Layout::new(view);
+    let geometry = view.geometry;
+    let mut pixels = alloc::vec![0; geometry.pixels()];
+    view.render(&mut Surface::new(geometry, &mut pixels).unwrap());
+    let x = layout.input.top_left.x as usize;
+    let y = layout.input.top_left.y as usize + layout.row as usize;
+    let warning = crate::surface::rgb(crate::input_view::style::WARNING);
+    (y..y + layout.row as usize).any(|row| {
+        let start = row * geometry.width() as usize + x;
+        pixels[start..start + layout.input.size.width as usize].contains(&warning)
+    })
 }
