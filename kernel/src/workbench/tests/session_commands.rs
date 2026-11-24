@@ -385,3 +385,34 @@ fn warning_in_terminal_footer(view: &mut View) -> bool {
         pixels[start..start + layout.input.size.width as usize].contains(&warning)
     })
 }
+
+#[test]
+fn query_preflight_reports_the_same_stage_and_token_on_both_inputs() {
+    let (mut disk, layout) = formatted();
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    let (mut input, mut serial) = (Input::new(), Shell::new());
+    let mut view = view();
+    settle(&mut view, &mut files);
+    let operations = files.operations.iter().count();
+    for (i, (line, error)) in [
+        ("ls | select name | sort size_bytes", r#"{"kind":"query","stage":3,"code":"UnknownField","token":"size_bytes"}"#),
+        (r#"help | sort 'x"y'"#, r#"{"kind":"query","stage":2,"code":"UnknownField","token":"x\"y"}"#),
+        ("ls ../bad | sort name", r#"{"kind":"query","stage":1,"code":"InvalidPath","cause":"OutsideVolume","token":"../bad"}"#),
+        ("help | where modifies == false | select name", r#"{"kind":"QueryExecutionUnavailable"}"#),
+    ].into_iter().enumerate() {
+        let expected = format!(r#"{{"schema":"radishroot.command.v1","command_id":{},"operation_id":null,"ok":false,"error":{error}}}"#, i+1);
+        assert_eq!(gui(&mut view, &mut files, line), expected);
+        assert_eq!(uart(&mut input, &mut serial, &mut files, line), expected);
+        if i == 0 {
+            let output = view.output_text();
+            assert!(output.lines.iter().any(|row| row.contains("Query stage 3")));
+            assert!(output.lines.join(" ").contains("size_bytes"));
+        }
+    }
+    assert_eq!(view.results.len(), 4);
+    assert_eq!(files.operations.iter().count(), operations);
+    assert_eq!(files.generation(), 0);
+    let pwd = frame(5, r#"{"kind":"directory","path":"/data"}"#);
+    assert_eq!(gui(&mut view, &mut files, "pwd"), pwd);
+    assert_eq!(uart(&mut input, &mut serial, &mut files, "pwd"), pwd);
+}

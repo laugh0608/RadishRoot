@@ -347,6 +347,12 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 两次启动都要求正常关机。首启退出后用 mtools 核对两个目录、203 个文件及精确字节，运行 `fsck.fat -n` 并比较 DATA 外字节。次启只读打开同一盘，核对留存目录、旧操作的 `ForeignBoot` 和已删文件的 `NotFound`。在终端输出中按实际字形找到并点击第二条记录，定位后再由原终端游标续页，核对末页及预览正文。校验同时使用结构化回复、焦点与选区、实际 PPM 字形和重启前后的整盘摘要。[T18 结果定位契约](../mvp-plan.md#t18-结果定位契约)
 
+### T19 共享查询预检
+
+查询源在 `shell::parser::COMMANDS` 中显式关联字段定义。共享 Shell 对 `ls [path]`、`help` 及后续所有阶段先生成类型化计划。相对路径由当前终端目录和共享路径层解析。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
+
+`xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。预检错误的结构化回复给出 `kind="query"`、从 1 起算的 `stage`、`code` 和 `token`，词法和路径错误另含 `cause`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

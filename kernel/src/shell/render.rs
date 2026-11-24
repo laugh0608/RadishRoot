@@ -124,7 +124,23 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                     service_error(w, e)?;
                     w.write_char('}')?
                 }
+                Error::Parse(super::parser::ParseError::Query(e)) => {
+                    write!(w, "{{\"kind\":\"query\",\"stage\":{},", e.stage)?;
+                    if let super::query::QueryCode::InvalidPath(cause) = e.code {
+                        write!(w, "\"code\":\"InvalidPath\",\"cause\":\"{cause:?}\",")?;
+                    } else if let super::query::QueryCode::Syntax(cause) = e.code {
+                        write!(w, "\"code\":\"Syntax\",\"cause\":\"{cause:?}\",")?;
+                    } else {
+                        write!(w, "\"code\":\"{:?}\",", e.code)?;
+                    }
+                    w.write_str("\"token\":")?;
+                    string(w, &e.token)?;
+                    w.write_char('}')?;
+                }
                 Error::Parse(e) => write!(w, "{{\"kind\":\"parse\",\"code\":\"{e:?}\"}}")?,
+                Error::QueryExecutionUnavailable => {
+                    w.write_str("{\"kind\":\"QueryExecutionUnavailable\"}")?
+                }
                 Error::ServiceIdentity(e) => {
                     write!(w, "{{\"kind\":\"identity\",\"code\":\"{e:?}\"}}")?
                 }

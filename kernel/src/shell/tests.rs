@@ -3,6 +3,7 @@ use alloc::{collections::BTreeMap, format, string::ToString, vec, vec::Vec};
 use editor::{Edit, Editor};
 use input::{Action, Input, InputError};
 use parser::{Command, ParseError, parse};
+mod queries;
 #[test]
 fn quoted_arguments_and_control_syntax_are_explicit() {
     assert_eq!(
@@ -31,7 +32,14 @@ fn quoted_arguments_and_control_syntax_are_explicit() {
         ("write a \"bad", ParseError::Quote),
         ("write a \\q", ParseError::Escape),
         ("write a x;ls", ParseError::Operator),
-        ("ls | cat", ParseError::Operator),
+        (
+            "ls | cat",
+            ParseError::Query(query::QueryError {
+                stage: 2,
+                code: query::QueryCode::UnsupportedTransform,
+                token: "cat".into(),
+            }),
+        ),
         ("help extra", ParseError::Arguments),
         ("cd", ParseError::Arguments),
         ("pwd extra", ParseError::Arguments),
@@ -551,7 +559,7 @@ struct Memory {
     data: BTreeMap<String, Vec<u8>>,
     readonly: bool,
     fail: bool,
-    calls: usize,
+    calls: alloc::rc::Rc<core::cell::Cell<usize>>,
 }
 impl Backend for Memory {
     fn volume(&self) -> VolumeInfo {
@@ -569,7 +577,7 @@ impl Backend for Memory {
         request: BackendRequest<'_>,
         p: &mut Progress,
     ) -> Result<Data, Cause> {
-        self.calls += 1;
+        self.calls.set(self.calls.get() + 1);
         p.enter(Stage::Mount, Status::Running);
         p.mounted = true;
         p.completed();
@@ -661,12 +669,19 @@ impl Backend for Memory {
     }
 }
 fn service(readonly: bool, fail: bool) -> FileService<Memory> {
+    service_with_calls(readonly, fail, Default::default())
+}
+fn service_with_calls(
+    readonly: bool,
+    fail: bool,
+    calls: alloc::rc::Rc<core::cell::Cell<usize>>,
+) -> FileService<Memory> {
     FileService::new(
         Memory {
             data: BTreeMap::new(),
             readonly,
             fail,
-            calls: 0,
+            calls,
         },
         BootId([1; 16]),
     )

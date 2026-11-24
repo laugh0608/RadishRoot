@@ -1,7 +1,10 @@
-use super::LINE_BYTES;
-use crate::services::{BootId, FileRef, OperationId};
+use super::{
+    LINE_BYTES, lexer,
+    query::{self, Plan, QueryError, SourceKind},
+};
+use crate::services::{BootId, FileRef, OperationId, path::Path};
 use alloc::{string::String, vec::Vec};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
     Empty,
     Length,
@@ -13,9 +16,11 @@ pub enum ParseError {
     UnknownCommand,
     Number,
     Identity,
+    Query(QueryError),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    Query(Plan),
     Power(crate::services::power::Action),
     Help,
     History,
@@ -59,187 +64,136 @@ pub struct CommandSpec {
     pub usage: &'static str,
     pub modifies: bool,
     pub result: &'static str,
+    pub query_source: Option<SourceKind>,
 }
 pub const COMMANDS: [CommandSpec; 18] = [
     CommandSpec {
         name: "sync",
         usage: "sync",
+        query_source: None,
         modifies: true,
         result: "synced",
     },
     CommandSpec {
         name: "reboot",
         usage: "reboot",
+        query_source: None,
         modifies: true,
         result: "power-prepared",
     },
     CommandSpec {
         name: "shutdown",
         usage: "shutdown",
+        query_source: None,
         modifies: true,
         result: "power-prepared",
     },
     CommandSpec {
         name: "help",
         usage: "help",
+        query_source: Some(SourceKind::Help),
         modifies: false,
         result: "help",
     },
     CommandSpec {
         name: "history",
         usage: "history",
+        query_source: None,
         modifies: false,
         result: "history",
     },
     CommandSpec {
         name: "clear",
         usage: "clear",
+        query_source: None,
         modifies: false,
         result: "cleared",
     },
     CommandSpec {
         name: "cd",
         usage: "cd <path>",
+        query_source: None,
         modifies: false,
         result: "directory",
     },
     CommandSpec {
         name: "pwd",
         usage: "pwd",
+        query_source: None,
         modifies: false,
         result: "directory",
     },
     CommandSpec {
         name: "ls",
         usage: "ls [path] | ls --next",
+        query_source: Some(SourceKind::Files),
         modifies: false,
         result: "files",
     },
     CommandSpec {
         name: "write",
         usage: "write [--overwrite] <path> <text> (overwrite requires an existing file)",
+        query_source: None,
         modifies: true,
         result: "created | overwritten",
     },
     CommandSpec {
         name: "mkdir",
         usage: "mkdir <path> (parent must exist)",
+        query_source: None,
         modifies: true,
         result: "created",
     },
     CommandSpec {
         name: "rm",
         usage: "rm <path> (file or empty directory, no trash)",
+        query_source: None,
         modifies: true,
         result: "removed",
     },
     CommandSpec {
         name: "mv",
         usage: "mv <source> <destination> (file on same volume, no overwrite)",
+        query_source: None,
         modifies: true,
         result: "renamed",
     },
     CommandSpec {
         name: "cp",
         usage: "cp [--overwrite] <source> <destination> (single file, same volume)",
+        query_source: None,
         modifies: true,
         result: "copied",
     },
     CommandSpec {
         name: "cat",
         usage: "cat <path> [offset] (up to 4096 bytes)",
+        query_source: None,
         modifies: false,
         result: "bytes",
     },
     CommandSpec {
         name: "preview",
         usage: "preview <path> (first 64 KiB)",
+        query_source: None,
         modifies: false,
         result: "preview",
     },
     CommandSpec {
         name: "operations",
         usage: "operations",
+        query_source: None,
         modifies: false,
         result: "operations",
     },
     CommandSpec {
         name: "explain",
         usage: "explain <boot-hex:sequence>",
+        query_source: None,
         modifies: false,
         result: "explanation",
     },
 ];
-fn words(line: &str) -> Result<Vec<String>, ParseError> {
-    if line.len() > LINE_BYTES {
-        return Err(ParseError::Length);
-    }
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote = None;
-    let mut started = false;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c.is_control() && c != '\t' {
-            return Err(ParseError::Control);
-        }
-        if c == '\\' && quote != Some('\'') {
-            let escaped = match chars.next().ok_or(ParseError::Escape)? {
-                '\\' => '\\',
-                '"' => '"',
-                '\'' => '\'',
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                _ => return Err(ParseError::Escape),
-            };
-            word.push(escaped);
-            started = true;
-            continue;
-        }
-        if let Some(q) = quote {
-            if c == q {
-                quote = None
-            } else {
-                word.push(c)
-            };
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            started = true;
-            continue;
-        }
-        if c == ' ' || c == '\t' {
-            if started {
-                words.push(core::mem::take(&mut word));
-                started = false;
-                if words.len() > 8 {
-                    return Err(ParseError::Arguments);
-                }
-            }
-        } else {
-            if matches!(c, '|' | ';' | '&' | '<' | '>' | '$' | '`') {
-                return Err(ParseError::Operator);
-            }
-            word.push(c);
-            started = true
-        }
-    }
-    if quote.is_some() {
-        return Err(ParseError::Quote);
-    }
-    if started {
-        words.push(word)
-    }
-    if words.len() > 8 {
-        return Err(ParseError::Arguments);
-    }
-    if words.is_empty() {
-        return Err(ParseError::Empty);
-    }
-    Ok(words)
-}
 fn number(text: &str) -> Result<u64, ParseError> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(ParseError::Number);
@@ -262,9 +216,40 @@ fn identity(text: &str) -> Result<OperationId, ParseError> {
     })
 }
 pub fn parse(line: &str) -> Result<Command, ParseError> {
-    let w = words(line)?;
-    let a: Vec<&str> = w.iter().map(String::as_str).collect();
-    Ok(match a.as_slice() {
+    parse_in(line, &Path::root())
+}
+
+pub(super) fn parse_in(line: &str, cwd: &Path) -> Result<Command, ParseError> {
+    if line.len() > LINE_BYTES {
+        return Err(ParseError::Length);
+    }
+    let mut chars = line.chars();
+    let first = lexer::segment(&mut chars);
+    if first.more
+        || first
+            .words
+            .first()
+            .is_some_and(|w| query::is_transform(&w.text))
+    {
+        return query::compile(first, &mut chars, cwd)
+            .map(Command::Query)
+            .map_err(ParseError::Query);
+    }
+    if let Some((error, _)) = first.error {
+        return Err(match error {
+            lexer::LexError::Arguments => ParseError::Arguments,
+            lexer::LexError::Quote => ParseError::Quote,
+            lexer::LexError::Escape => ParseError::Escape,
+            lexer::LexError::Control => ParseError::Control,
+            lexer::LexError::Operator => ParseError::Operator,
+        });
+    }
+    if first.words.iter().any(|w| w.angle) {
+        return Err(ParseError::Operator);
+    }
+    let args: Vec<_> = first.words.iter().map(|w| w.text.as_str()).collect();
+    Ok(match args.as_slice() {
+        [] => return Err(ParseError::Empty),
         ["sync"] => Command::Power(crate::services::power::Action::Sync),
         ["reboot"] => Command::Power(crate::services::power::Action::Reboot),
         ["shutdown"] => Command::Power(crate::services::power::Action::Shutdown),

@@ -888,6 +888,12 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
                 e.partial_effect
             );
         }
+        Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => {
+            let _ = writeln!(text, "Query stage {}: {:?} {:?}", e.stage, e.code, e.token);
+        }
+        Err(shell::Error::QueryExecutionUnavailable) => {
+            let _ = writeln!(text, "Query validated. Execution unavailable.");
+        }
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");
         }

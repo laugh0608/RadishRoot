@@ -2,8 +2,10 @@
 pub mod editor;
 pub mod history;
 pub mod input;
+mod lexer;
 pub mod parser;
 mod preview;
+pub mod query;
 pub mod render;
 use crate::services::{self, path::Path, *};
 use alloc::{string::String, vec::Vec};
@@ -18,6 +20,7 @@ pub enum Error {
     Service(SystemError),
     ServiceIdentity(Code),
     ResourceLimit { evicted_results: usize },
+    QueryExecutionUnavailable,
     NoNextPage,
     ForeignBoot,
     OperationUnavailable { evicted: u64 },
@@ -126,7 +129,7 @@ impl Shell {
         if line.len() <= LINE_BYTES && !line.trim().is_empty() {
             self.history.as_mut().borrow_mut().record(id, line);
         }
-        Ok(self.execute_parsed(id, parser::parse(line), files, capture))
+        Ok(self.execute_parsed(id, parser::parse_in(line, &self.cwd), files, capture))
     }
     pub(crate) fn explain<B: Backend>(
         &mut self,
@@ -182,6 +185,7 @@ impl Shell {
         let result = (|| {
             let command = command.map_err(Error::Parse)?;
             let request = match command {
+                Command::Query(_) => return Err(Error::QueryExecutionUnavailable),
                 Command::Power(action) => Request::Power(action),
                 Command::History => return capture(self.history()).map(Output::History),
                 Command::Clear => return Ok(Output::Cleared),

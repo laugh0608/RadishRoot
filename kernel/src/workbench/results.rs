@@ -109,6 +109,7 @@ fn reply_bytes(r: &shell::Reply) -> usize {
             record_bytes(record) + events.capacity() * core::mem::size_of::<OperationEvent>()
         }
         Err(shell::Error::Service(e)) => error_bytes(e),
+        Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => e.token.capacity(),
         _ => 0,
     }
 }
