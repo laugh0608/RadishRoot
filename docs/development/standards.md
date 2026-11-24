@@ -349,9 +349,9 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 ### T19 共享查询预检
 
-查询源在 `shell::parser::COMMANDS` 中显式关联字段定义。共享 Shell 对 `ls [path]`、`help` 及后续所有阶段先生成类型化计划。相对路径由当前终端目录和共享路径层解析。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
+查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]` 或 `help`，后段支持 `where`、`select` 和 `sort`。每段最多 8 个词元，含命令名。`select` 中未加引号的列分隔逗号也占一个词元。整行仍限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
 
-`xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。预检错误的结构化回复给出 `kind="query"`、从 1 起算的 `stage`、`code` 和 `token`，词法和路径错误另含 `cause`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
+`xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。合法计划的执行进度见 [T19 任务状态](../mvp-plan.md#t19-查询-schema-与-where--select--sort)。
 
 ## 5. 视觉与数据材料
 
