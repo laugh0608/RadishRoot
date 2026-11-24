@@ -1,0 +1,117 @@
+//! 图形终端的结果队列，按实际容器和负载容量计量。
+use super::*;
+use alloc::collections::TryReserveError;
+use shell::history::{History, HistoryRows};
+
+impl View {
+    pub(super) fn execute_command<B: Backend, R>(
+        &mut self,
+        files: &mut FileService<B>,
+        capture: impl FnOnce(&History) -> Result<HistoryRows<'static>, TryReserveError>,
+        report: impl FnOnce(&shell::Reply) -> R,
+    ) -> Option<R> {
+        let line = self.submitted.take().expect("submitted command intent");
+        let results = &mut self.results;
+        let evicted = &mut self.evicted;
+        let previous_count = results.len();
+        let reply = self.shell.execute_with_history(&line, files, |history| {
+            make_room(results, evicted, line.capacity() + history.snapshot_bytes())?;
+            capture(history).map_err(|_| shell::Error::ResourceLimit { evicted_results: 0 })
+        });
+        let Ok(mut reply) = reply else {
+            self.notice = Notice::IdentityExhausted;
+            return None;
+        };
+        if matches!(reply.result, Ok(shell::Output::Cleared)) {
+            results.clear();
+            self.selected = 0;
+            self.output_scroll = 0;
+            if self.details_from == DetailsFrom::Terminal {
+                self.details = None;
+                self.detail_scroll = 0;
+            }
+            self.focus = Focus::Input;
+            return Some(report(&reply));
+        }
+        if let Err(error) = make_room(results, evicted, line.capacity() + reply_bytes(&reply)) {
+            reply.result = Err(error);
+            // 单行与固定队列一定放得下；释放超额回复后，按同一规则容纳错误项。
+            make_room(results, evicted, line.capacity()).expect("bounded command line");
+        }
+        if let Err(shell::Error::ResourceLimit { evicted_results }) = &mut reply.result {
+            *evicted_results = previous_count - results.len();
+        }
+        let reported = report(&reply);
+        results.push_back(CommandResult { line, reply });
+        self.selected = results.len() - 1;
+        self.output_scroll = 0;
+        Some(reported)
+    }
+}
+
+// VecDeque 启动时已预留 COMMANDS 个槽；空闲槽仍占空间。计入所有嵌套容器的容量。
+fn make_room(
+    results: &mut VecDeque<CommandResult>,
+    evicted: &mut u64,
+    incoming: usize,
+) -> Result<(), shell::Error> {
+    let fixed = results.capacity() * size_of::<CommandResult>();
+    if fixed + incoming > RESULT_BYTES {
+        return Err(shell::Error::ResourceLimit { evicted_results: 0 });
+    }
+    let mut bytes = fixed + incoming + results.iter().map(result_bytes).sum::<usize>();
+    while results.len() >= COMMANDS || bytes > RESULT_BYTES {
+        let oldest = results
+            .pop_front()
+            .expect("incoming result fits empty queue");
+        bytes -= result_bytes(&oldest);
+        *evicted = evicted.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn path_bytes(path: Option<&Path>) -> usize {
+    path.map_or(0, |p| p.capacity())
+}
+fn error_bytes(error: &SystemError) -> usize {
+    path_bytes(error.object.as_ref()) + path_bytes(error.source.as_ref())
+}
+fn record_bytes(r: &OperationRecord) -> usize {
+    path_bytes(r.target.as_ref())
+        + path_bytes(r.source.as_ref())
+        + r.error.as_ref().map_or(0, error_bytes)
+}
+fn reply_bytes(r: &shell::Reply) -> usize {
+    match &r.result {
+        Ok(shell::Output::History(rows)) => rows.allocated_bytes(),
+        Ok(shell::Output::Directory(path) | shell::Output::Removed(path)) => path.capacity(),
+        Ok(shell::Output::Files(p)) => {
+            p.directory.capacity()
+                + p.entries.capacity() * core::mem::size_of::<FileEntry>()
+                + p.entries
+                    .iter()
+                    .map(|e| e.name.capacity() + e.reference.path.capacity())
+                    .sum::<usize>()
+                + p.next.as_ref().map_or(0, |c| c.directory.path.capacity())
+        }
+        Ok(shell::Output::Preview(preview)) => preview.bytes().len(),
+        Ok(shell::Output::Bytes { bytes, .. }) => bytes.capacity(),
+        Ok(shell::Output::Created(r) | shell::Output::Overwritten(r)) => r.path.capacity(),
+        Ok(
+            shell::Output::Renamed { source, target }
+            | shell::Output::Copied { source, target, .. },
+        ) => path_bytes(Some(source)) + path_bytes(Some(&target.path)),
+        Ok(shell::Output::Operations { records, .. }) => {
+            records.capacity() * core::mem::size_of::<OperationRecord>()
+                + records.iter().map(record_bytes).sum::<usize>()
+        }
+        Ok(shell::Output::Explanation { record, events, .. }) => {
+            record_bytes(record) + events.capacity() * core::mem::size_of::<OperationEvent>()
+        }
+        Err(shell::Error::Service(e)) => error_bytes(e),
+        _ => 0,
+    }
+}
+pub(super) fn result_bytes(r: &CommandResult) -> usize {
+    r.line.capacity() + reply_bytes(&r.reply)
+}

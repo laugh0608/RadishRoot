@@ -983,7 +983,7 @@ fn at06_console_trace() {
     for byte in bytes {
         match input.receive(byte, shell.history()) {
             Action::Submitted(line) => {
-                let reply = shell.execute(&line, &mut files).unwrap();
+                let reply = shell.execute_borrowed(&line, &mut files).unwrap();
                 let mut json = String::new();
                 render::reply(&mut json, &reply).unwrap();
                 std::println!("RR:CONSOLE:REPLY {json}");

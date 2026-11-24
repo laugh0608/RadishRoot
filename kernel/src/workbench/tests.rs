@@ -1,3 +1,4 @@
+mod session_commands;
 mod terminal;
 use super::*;
 use crate::{
@@ -860,7 +861,7 @@ fn overflow_is_not_submitted_and_output_history_is_bounded() {
         command(&mut v, &mut files, "help");
     }
     assert_eq!((v.results.len(), v.evicted), (16, 4));
-    assert!(v.results.iter().map(result_bytes).sum::<usize>() <= RESULT_BYTES);
+    assert!(v.results.iter().map(results::result_bytes).sum::<usize>() <= RESULT_BYTES);
     let before = v.selected;
     v.activate(Focus::PreviousResult);
     assert_eq!(v.selected, before - 1);

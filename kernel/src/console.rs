@@ -84,7 +84,7 @@ impl Console {
             Action::Submitted(line) => {
                 let reply = self
                     .shell
-                    .execute(&line, files)
+                    .execute_borrowed(&line, files)
                     .map_err(|_| "COMMAND_IDENTITY")?;
                 write!(serial, "RR:CONSOLE:REPLY ").map_err(|_| "SERIAL")?;
                 render::reply(serial, &reply).map_err(|_| "SERIAL")?;

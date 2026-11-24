@@ -128,6 +128,10 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                 Error::ServiceIdentity(e) => {
                     write!(w, "{{\"kind\":\"identity\",\"code\":\"{e:?}\"}}")?
                 }
+                Error::ResourceLimit { evicted_results } => write!(
+                    w,
+                    "{{\"kind\":\"ResourceLimit\",\"evicted_results\":{evicted_results}}}"
+                )?,
                 Error::NoNextPage => w.write_str("{\"kind\":\"NoNextPage\"}")?,
                 Error::ForeignBoot => w.write_str("{\"kind\":\"ForeignBoot\"}")?,
                 Error::OperationUnavailable { evicted } => write!(
@@ -139,6 +143,23 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
         Ok(output) => {
             w.write_str(",\"ok\":true,\"output\":")?;
             match output {
+                Output::Cleared => w.write_str("{\"kind\":\"cleared\"}")?,
+                Output::History(rows) => {
+                    write!(
+                        w,
+                        "{{\"kind\":\"history\",\"evicted\":{},\"entries\":[",
+                        rows.evicted()
+                    )?;
+                    for (i, (id, line)) in rows.entries().enumerate() {
+                        if i != 0 {
+                            w.write_char(',')?;
+                        }
+                        write!(w, "{{\"command_id\":{id},\"line\":")?;
+                        string(w, line)?;
+                        w.write_char('}')?;
+                    }
+                    w.write_str("]}")?;
+                }
                 Output::Help => {
                     w.write_str("{\"kind\":\"help\",\"commands\":[")?;
                     for (i, c) in COMMANDS.iter().enumerate() {

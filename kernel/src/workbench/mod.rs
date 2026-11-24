@@ -4,6 +4,7 @@ mod mutations;
 mod navigation;
 mod render;
 pub mod replay;
+mod results;
 mod text;
 use crate::{
     input::{Event, KeyCode, Modifiers, Phase},
@@ -103,6 +104,12 @@ pub enum Notice {
     InputUnavailable,
     IdentityExhausted,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetailsFrom {
+    FilePane,
+    Terminal,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Intent {
     List(bool),
@@ -127,12 +134,12 @@ enum Intent {
         target: FileRef,
     },
     Command,
-    Details(OperationId),
+    Details(OperationId, DetailsFrom),
     Preview(FileRef),
 }
 pub struct CommandResult {
     pub line: String,
-    pub reply: shell::Reply,
+    pub reply: shell::Reply<'static>,
 }
 pub struct View {
     geometry: Geometry,
@@ -154,7 +161,8 @@ pub struct View {
     pub file_scroll: usize,
     pub output_scroll: usize,
     pub detail_scroll: usize,
-    pub details: Option<shell::Reply>,
+    pub details: Option<shell::Reply<'static>>,
+    details_from: DetailsFrom,
     preview_path: Option<Path>,
     pub focus: Focus,
     pub notice: Notice,
@@ -202,7 +210,7 @@ impl View {
             list_operation: None,
             list_generation: 0,
             volume: None,
-            results: VecDeque::new(),
+            results: VecDeque::with_capacity(COMMANDS),
             evicted: 0,
             selected: 0,
             file_row: 0,
@@ -210,6 +218,7 @@ impl View {
             output_scroll: 0,
             detail_scroll: 0,
             details: None,
+            details_from: DetailsFrom::FilePane,
             preview_path: None,
             focus: Focus::Input,
             notice: Notice::Executing,
@@ -257,12 +266,21 @@ impl View {
     }
     /// 调用者必须先绘制 Executing；每轮至多执行一个已有服务界限内的请求。
     pub fn execute_pending<B: Backend>(&mut self, files: &mut FileService<B>) {
+        self.execute_pending_with_reply(files, |_| ());
+    }
+
+    pub fn execute_pending_with_reply<B: Backend, R>(
+        &mut self,
+        files: &mut FileService<B>,
+        report: impl FnOnce(&shell::Reply) -> R,
+    ) -> Option<R> {
         let Some(intent) = self.pending.take() else {
             self.refresh_step(files);
             self.observe_changes(files);
-            return;
+            return None;
         };
         self.notice = Notice::Ready;
+        let mut reported = None;
         match intent {
             Intent::List(next) => {
                 self.refresh = None;
@@ -318,30 +336,10 @@ impl View {
                 },
             ),
             Intent::Command => {
-                let line = self.submitted.take().expect("submitted command intent");
-                match self.shell.execute(&line, files) {
-                    Ok(reply) => {
-                        // 服务边界限制单个结果；最多保留 16 个结果，旧快照不会被刷新改写。
-                        while self.results.len() == COMMANDS
-                            || self.results.iter().map(result_bytes).sum::<usize>()
-                                + reply_bytes(&reply)
-                                + line.capacity()
-                                > RESULT_BYTES
-                        {
-                            if self.results.is_empty() {
-                                break;
-                            }
-                            self.results.pop_front();
-                            self.evicted = self.evicted.saturating_add(1);
-                        }
-                        self.results.push_back(CommandResult { line, reply });
-                        self.selected = self.results.len() - 1;
-                        self.output_scroll = 0;
-                    }
-                    Err(_) => self.notice = Notice::IdentityExhausted,
-                }
+                reported = self.execute_command(files, shell::history::History::snapshot, report);
             }
-            Intent::Details(id) => {
+            Intent::Details(id, source) => {
+                self.details_from = source;
                 self.preview_path = None;
                 self.details = Some(match self.shell.explain(id, files) {
                     Ok(reply) => reply,
@@ -355,6 +353,7 @@ impl View {
                 self.focus = Focus::CloseDetails;
             }
             Intent::Preview(reference) => {
+                self.details_from = DetailsFrom::FilePane;
                 self.preview_path = Some(reference.path.clone());
                 self.details = Some(match self.shell.preview_file(reference, files) {
                     Ok(reply) => reply,
@@ -372,6 +371,7 @@ impl View {
         self.volume = Some(files.volume());
         self.observe_changes(files);
         self.dirty = true;
+        reported
     }
     fn visible(&self, focus: Focus) -> bool {
         focus.in_dialog() == self.dialog.is_some()
@@ -474,7 +474,7 @@ impl View {
                         _ => r.reply.operation_id,
                     });
                 if let Some(id) = id {
-                    self.schedule(Intent::Details(id));
+                    self.schedule(Intent::Details(id, DetailsFrom::Terminal));
                 }
             }
             Focus::PreviousResult => {
@@ -489,8 +489,7 @@ impl View {
             Focus::FilesDown => self.move_file(true),
             Focus::OutputUp => self.output_scroll = self.output_scroll.saturating_sub(5),
             Focus::OutputDown => {
-                self.output_scroll =
-                    (self.output_scroll + 5).min(self.output_text().lines.len().saturating_sub(1))
+                self.output_scroll = (self.output_scroll + 5).min(self.output_text().last_row())
             }
             Focus::DetailsUp => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(self.detail_step());
@@ -755,11 +754,15 @@ impl View {
     }
     pub fn output_text(&self) -> Text {
         let layout = Layout::new(self);
-        let mut text = Text::new(layout.output_columns());
+        let mut text = Text::bounded_window(
+            layout.output_columns(),
+            self.output_scroll,
+            layout.output_rows(),
+        );
         if let Some(r) = self.results.get(self.selected) {
             let _ = writeln!(text, "> {}", r.line);
             describe(&mut text, &r.reply);
-        } else {
+        } else if self.shell.history().is_empty() {
             let _ = writeln!(
                 text,
                 "Type help, then Enter.\nBuilt-in commands; /data is shared."
@@ -819,6 +822,16 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");
         }
+        Ok(shell::Output::History(rows)) => {
+            let _ = writeln!(text, "History (evicted={}):", rows.evicted());
+            for (id, line) in rows.entries() {
+                if text.truncated {
+                    break;
+                }
+                let _ = writeln!(text, "{id}  {line}");
+            }
+        }
+        Ok(shell::Output::Cleared) => (),
         Ok(shell::Output::Synced) => {
             let _ = writeln!(text, "SYNCED: filesystem closed; device flush confirmed.");
         }
@@ -974,57 +987,6 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             }
         }
     }
-}
-
-// 将字符串按最多双倍分配保守计入；Vec 元素容量和内联结构另计，避免只按条数限额。
-fn path_bytes(path: Option<&Path>) -> usize {
-    path.map_or(0, |p| p.as_str().len() * 2)
-}
-fn error_bytes(error: &SystemError) -> usize {
-    path_bytes(error.object.as_ref()) + path_bytes(error.source.as_ref())
-}
-fn record_bytes(r: &OperationRecord) -> usize {
-    path_bytes(r.target.as_ref())
-        + path_bytes(r.source.as_ref())
-        + r.error.as_ref().map_or(0, error_bytes)
-}
-fn reply_bytes(r: &shell::Reply) -> usize {
-    core::mem::size_of::<shell::Reply>()
-        + match &r.result {
-            Ok(shell::Output::Directory(path) | shell::Output::Removed(path)) => {
-                path.as_str().len()
-            }
-            Ok(shell::Output::Files(p)) => {
-                p.directory.capacity()
-                    + p.entries.capacity() * core::mem::size_of::<FileEntry>()
-                    + p.entries
-                        .iter()
-                        .map(|e| e.name.capacity() + e.reference.path.capacity())
-                        .sum::<usize>()
-                    + p.next.as_ref().map_or(0, |c| c.directory.path.capacity())
-            }
-            Ok(shell::Output::Preview(preview)) => preview.bytes().len(),
-            Ok(shell::Output::Bytes { bytes, .. }) => bytes.capacity(),
-            Ok(shell::Output::Created(r) | shell::Output::Overwritten(r)) => {
-                r.path.as_str().len() * 2
-            }
-            Ok(
-                shell::Output::Renamed { source, target }
-                | shell::Output::Copied { source, target, .. },
-            ) => path_bytes(Some(source)) + path_bytes(Some(&target.path)),
-            Ok(shell::Output::Operations { records, .. }) => {
-                records.capacity() * core::mem::size_of::<OperationRecord>()
-                    + records.iter().map(record_bytes).sum::<usize>()
-            }
-            Ok(shell::Output::Explanation { record, events, .. }) => {
-                record_bytes(record) + events.capacity() * core::mem::size_of::<OperationEvent>()
-            }
-            Err(shell::Error::Service(e)) => error_bytes(e),
-            _ => 0,
-        }
-}
-fn result_bytes(r: &CommandResult) -> usize {
-    r.line.capacity() + reply_bytes(&r.reply)
 }
 
 #[cfg(test)]

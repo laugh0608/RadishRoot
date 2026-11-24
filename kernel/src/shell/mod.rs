@@ -7,7 +7,7 @@ mod preview;
 pub mod render;
 use crate::services::{self, path::Path, *};
 use alloc::{string::String, vec::Vec};
-use history::{History, HistoryMemory};
+use history::{History, HistoryMemory, HistoryRows};
 use parser::{Command, ParseError};
 pub use preview::{Preview, PreviewKind};
 pub const LINE_BYTES: usize = 4096;
@@ -17,14 +17,17 @@ pub enum Error {
     Parse(ParseError),
     Service(SystemError),
     ServiceIdentity(Code),
+    ResourceLimit { evicted_results: usize },
     NoNextPage,
     ForeignBoot,
     OperationUnavailable { evicted: u64 },
 }
-pub enum Output {
+pub enum Output<'a> {
     Synced,
     PowerPrepared(services::power::Action),
     Help,
+    History(HistoryRows<'a>),
+    Cleared,
     Directory(Path),
     Files(ListPage),
     Preview(Preview),
@@ -56,10 +59,10 @@ pub enum Output {
         events_evicted: u64,
     },
 }
-pub struct Reply {
+pub struct Reply<'a> {
     pub command_id: u64,
     pub operation_id: Option<OperationId>,
-    pub result: Result<Output, Error>,
+    pub result: Result<Output<'a>, Error>,
 }
 pub struct Shell {
     history: HistoryMemory,
@@ -100,26 +103,49 @@ impl Shell {
         &mut self,
         line: &str,
         files: &mut FileService<B>,
-    ) -> Result<Reply, Code> {
+    ) -> Result<Reply<'static>, Code> {
+        self.execute_with_history(line, files, Self::capture_history)
+    }
+
+    /// 立即消费的回复可以直接借用历史环，借用结束后才能再次提交。
+    pub fn execute_borrowed<B: Backend>(
+        &mut self,
+        line: &str,
+        files: &mut FileService<B>,
+    ) -> Result<Reply<'_>, Code> {
+        self.execute_with_history(line, files, |history| Ok(HistoryRows::Session(history)))
+    }
+
+    pub(crate) fn execute_with_history<'s, 'r, B: Backend>(
+        &'s mut self,
+        line: &str,
+        files: &mut FileService<B>,
+        capture: impl FnOnce(&'s History) -> Result<HistoryRows<'r>, Error>,
+    ) -> Result<Reply<'r>, Code> {
         let id = self.allocate_command_id()?;
         if line.len() <= LINE_BYTES && !line.trim().is_empty() {
             self.history.as_mut().borrow_mut().record(id, line);
         }
-        Ok(self.execute_parsed(id, parser::parse(line), files))
+        Ok(self.execute_parsed(id, parser::parse(line), files, capture))
     }
     pub(crate) fn explain<B: Backend>(
         &mut self,
         id: OperationId,
         files: &mut FileService<B>,
-    ) -> Result<Reply, Code> {
+    ) -> Result<Reply<'static>, Code> {
         let command_id = self.allocate_command_id()?;
-        Ok(self.execute_parsed(command_id, Ok(Command::Explain(id)), files))
+        Ok(self.execute_parsed(
+            command_id,
+            Ok(Command::Explain(id)),
+            files,
+            Self::capture_history,
+        ))
     }
     pub(crate) fn preview_file<B: Backend>(
         &mut self,
         reference: FileRef,
         files: &mut FileService<B>,
-    ) -> Result<Reply, Code> {
+    ) -> Result<Reply<'static>, Code> {
         let command_id = self.allocate_command_id()?;
         Ok(self.execute_parsed(
             command_id,
@@ -128,8 +154,15 @@ impl Shell {
                 reference: Some(reference),
             }),
             files,
+            Self::capture_history,
         ))
     }
+    fn capture_history(history: &History) -> Result<HistoryRows<'static>, Error> {
+        history
+            .snapshot()
+            .map_err(|_| Error::ResourceLimit { evicted_results: 0 })
+    }
+
     fn allocate_command_id(&mut self) -> Result<u64, Code> {
         if self.next_command == u64::MAX {
             return Err(Code::IdentityExhausted);
@@ -138,17 +171,20 @@ impl Shell {
         self.next_command += 1;
         Ok(command_id)
     }
-    fn execute_parsed<B: Backend>(
-        &mut self,
+    fn execute_parsed<'s, 'r, B: Backend>(
+        &'s mut self,
         command_id: u64,
         command: Result<Command, ParseError>,
         files: &mut FileService<B>,
-    ) -> Reply {
+        capture: impl FnOnce(&'s History) -> Result<HistoryRows<'r>, Error>,
+    ) -> Reply<'r> {
         let mut operation_id = None;
         let result = (|| {
             let command = command.map_err(Error::Parse)?;
             let request = match command {
                 Command::Power(action) => Request::Power(action),
+                Command::History => return capture(self.history()).map(Output::History),
+                Command::Clear => return Ok(Output::Cleared),
                 Command::Help => return Ok(Output::Help),
                 Command::PrintDirectory => return Ok(Output::Directory(self.cwd.clone())),
                 Command::Operations => {

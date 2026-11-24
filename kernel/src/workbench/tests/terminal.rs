@@ -8,7 +8,7 @@ fn serial_submit<B: Backend>(
     shell: &mut Shell,
     files: &mut FileService<B>,
     line: &str,
-) -> Option<shell::Reply> {
+) -> Option<shell::Reply<'static>> {
     let mut reply = None;
     for byte in line.bytes().chain(*b"\r\n") {
         if let Action::Submitted(line) = input.receive(byte, shell.history()) {

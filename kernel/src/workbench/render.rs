@@ -221,6 +221,9 @@ impl Layout {
         (visible_row < self.file_rows() && row < view.page.as_ref().ok()?.entries.len())
             .then_some(row)
     }
+    pub(super) fn output_rows(&self) -> usize {
+        (self.output.size.height / self.row).max(1) as usize
+    }
     pub fn output_columns(&self) -> usize {
         (self.output.size.width / self.cw).max(1) as usize
     }
@@ -664,7 +667,7 @@ impl View {
                 l.cw,
             );
             let text = self.output_text();
-            lines(s, l.output, &text, self.output_scroll, &l);
+            lines(s, l.output, &text, 0, &l);
             editor_line(s, l.input, &self.editor, self.focus == Focus::Input, &l);
             label(
                 s,

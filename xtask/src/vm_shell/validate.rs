@@ -190,6 +190,8 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
                             Some("reboot"),
                             Some("shutdown"),
                             Some("help"),
+                            Some("history"),
+                            Some("clear"),
                             Some("cd"),
                             Some("pwd"),
                             Some("ls"),

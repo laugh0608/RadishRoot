@@ -219,17 +219,14 @@ impl Graphics {
             let before_list = view.list_operation;
             if view.pending() {
                 writeln!(serial, "RR:T10:STEP execute").map_err(|_| "SERIAL")?;
-                let before = view.results.len() as u64 + view.evicted;
                 let detail_before = view.details.as_ref().map(|r| r.command_id);
-                view.execute_pending(files);
-                if view.results.len() as u64 + view.evicted > before
-                    && let Some(result) = view.results.back()
-                {
-                    write!(serial, "RR:T10:REPLY ").map_err(|_| "SERIAL")?;
-                    radishroot_kernel::shell::render::reply(serial, &result.reply)
-                        .map_err(|_| "SERIAL")?;
-                    writeln!(serial).map_err(|_| "SERIAL")?;
-                }
+                view.execute_pending_with_reply(files, |reply| {
+                    write!(serial, "RR:T10:REPLY ")?;
+                    radishroot_kernel::shell::render::reply(serial, reply)?;
+                    writeln!(serial)
+                })
+                .transpose()
+                .map_err(|_| "SERIAL")?;
                 if view.details.as_ref().map(|r| r.command_id) != detail_before
                     && let Some(reply) = &view.details
                 {

@@ -18,6 +18,8 @@ pub enum ParseError {
 pub enum Command {
     Power(crate::services::power::Action),
     Help,
+    History,
+    Clear,
     ChangeDirectory(String),
     PrintDirectory,
     List(String),
@@ -58,7 +60,7 @@ pub struct CommandSpec {
     pub modifies: bool,
     pub result: &'static str,
 }
-pub const COMMANDS: [CommandSpec; 16] = [
+pub const COMMANDS: [CommandSpec; 18] = [
     CommandSpec {
         name: "sync",
         usage: "sync",
@@ -82,6 +84,18 @@ pub const COMMANDS: [CommandSpec; 16] = [
         usage: "help",
         modifies: false,
         result: "help",
+    },
+    CommandSpec {
+        name: "history",
+        usage: "history",
+        modifies: false,
+        result: "history",
+    },
+    CommandSpec {
+        name: "clear",
+        usage: "clear",
+        modifies: false,
+        result: "cleared",
     },
     CommandSpec {
         name: "cd",
@@ -255,6 +269,8 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         ["reboot"] => Command::Power(crate::services::power::Action::Reboot),
         ["shutdown"] => Command::Power(crate::services::power::Action::Shutdown),
         ["help"] => Command::Help,
+        ["history"] => Command::History,
+        ["clear"] => Command::Clear,
         ["cd", path] => Command::ChangeDirectory(String::from(*path)),
         ["pwd"] => Command::PrintDirectory,
         ["ls"] => Command::List(String::from(".")),

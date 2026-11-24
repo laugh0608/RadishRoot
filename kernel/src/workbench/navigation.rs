@@ -108,7 +108,7 @@ impl View {
 
     pub(super) fn open_file_details(&mut self) {
         if let Some(id) = self.file_detail_operation() {
-            self.schedule(Intent::Details(id));
+            self.schedule(Intent::Details(id, DetailsFrom::FilePane));
         }
     }
 
