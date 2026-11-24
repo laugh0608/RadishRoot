@@ -93,6 +93,28 @@ pub fn create(
     kernel: &Path,
     fault: &str,
 ) -> Result<PathBuf> {
+    create_display(
+        root,
+        runner,
+        manifest,
+        kernel,
+        fault,
+        if fault == "t07-resolution" {
+            "800x600x32"
+        } else {
+            "1024x768x32"
+        },
+    )
+}
+
+pub(super) fn create_display(
+    root: &Path,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    kernel: &Path,
+    fault: &str,
+    resolution: &str,
+) -> Result<PathBuf> {
     if ![
         "",
         "unsupported-protocol",
@@ -214,11 +236,7 @@ pub fn create(
         inputs.join("limine.conf"),
         format!(
             "timeout: 0\nserial: yes\n\n/RadishRoot\n    protocol: limine\n    path: boot():/kernel.elf\n    resolution: {}\n    cmdline: {fault}\n",
-            if fault == "t07-resolution" {
-                "800x600x32"
-            } else {
-                "1024x768x32"
-            }
+            resolution
         ),
     )?;
     let name = format!(

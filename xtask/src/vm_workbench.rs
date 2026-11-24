@@ -4,6 +4,7 @@ pub(super) mod at07;
 pub(super) mod at08;
 mod cases;
 mod demo;
+pub(super) mod history;
 mod link;
 pub(super) mod measurement;
 mod power;
@@ -52,6 +53,8 @@ fn key_event(key: &str, down: bool) -> Value {
 }
 pub struct Session {
     serial: PathBuf,
+    frame_offset: u64,
+    frame: String,
     socket: PathBuf,
     directory: PathBuf,
     client: Option<Client>,
@@ -78,6 +81,8 @@ impl Session {
     ) -> Self {
         Self {
             serial: serial.into(),
+            frame_offset: 0,
+            frame: String::new(),
             socket: socket.into(),
             directory: directory.into(),
             client: None,
@@ -93,22 +98,26 @@ impl Session {
             snapshots: vec![],
         }
     }
-    fn state(&self) -> Result<String> {
-        last_frame(&read_serial(&self.serial)?)
-            .map(str::to_owned)
-            .ok_or_else(|| bad("no workbench frame"))
+    fn state(&mut self) -> Result<String> {
+        let fresh = crate::vm_graphics::read_serial_from(&self.serial, self.frame_offset)?;
+        if fresh.contains(":FAIL ") {
+            return Err(bad("guest failure during workbench input"));
+        }
+        self.frame_offset += fresh.len() as u64;
+        if let Some(frame) = last_frame(&fresh) {
+            self.frame = frame.to_owned();
+        }
+        if self.frame.is_empty() {
+            return Err(bad("no workbench frame"));
+        }
+        Ok(self.frame.clone())
     }
-    fn wait(&self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
+    fn wait(&mut self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
         let deadline = (Instant::now() + Duration::from_secs(3)).min(self.deadline);
         loop {
-            let serial = read_serial(&self.serial)?;
-            if serial.contains(":FAIL ") {
-                return Err(bad("guest failure during workbench input"));
-            }
-            if let Ok(s) = self.state()
-                && predicate(&s)?
-            {
-                return Ok(s);
+            let state = self.state()?;
+            if predicate(&state)? {
+                return Ok(state);
             }
             if Instant::now() >= deadline {
                 return Err(bad("workbench input deadline"));
@@ -116,11 +125,11 @@ impl Session {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    fn wait_for_focus(&self, focus: &str) -> Result<()> {
+    fn wait_for_focus(&mut self, focus: &str) -> Result<()> {
         self.wait(|state| Ok(fields(state)?.get("focus") == Some(&focus)))?;
         Ok(())
     }
-    fn wait_for_file_count(&self, entries: u64) -> Result<()> {
+    fn wait_for_file_count(&mut self, entries: u64) -> Result<()> {
         self.wait(|state| {
             let frame = fields(state)?;
             Ok(number(&frame, "pending")? == 0
@@ -155,6 +164,35 @@ impl Session {
         self.key(key, true)?;
         self.key(key, false)
     }
+    fn repeat_text_key(&mut self, key: &str, mut count: usize) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        // 保持同一个实体键按下。每批最多八个 make，产生至多一轮的十六个 Key/Text 事件。
+        let before = self.state()?;
+        let before = fields(&before)?;
+        let releases = number(&before, "releases")?;
+        let mut events = number(&before, "events")?;
+        while count > 0 {
+            let batch = count.min(8);
+            events += 2 * batch as u64;
+            self.send(Value::Array(
+                (0..batch).map(|_| key_event(key, true)).collect(),
+            ))?;
+            self.wait(|state| {
+                let f = fields(state)?;
+                if number(&f, "resets")? != 0
+                    || number(&f, "events")? > events
+                    || number(&f, "releases")? != releases
+                {
+                    return Err(bad("unexpected keyboard repeat events"));
+                }
+                Ok(number(&f, "events")? == events)
+            })?;
+            count -= batch;
+        }
+        self.key(key, false)
+    }
     fn type_text(&mut self, line: &str) -> Result<()> {
         for c in line.chars() {
             let s = c.to_ascii_lowercase().to_string();
@@ -183,8 +221,14 @@ impl Session {
             .console_socket
             .as_ref()
             .ok_or_else(|| bad("external console socket missing"))?;
-        let mut console =
-            crate::vm_shell::Session::for_input(socket, &self.serial, &self.directory, input)?;
+        let mut console = crate::vm_shell::Session::for_input(
+            socket,
+            &self.serial,
+            &self.directory,
+            input,
+            0,
+            1,
+        )?;
         while !console.poll()? {
             if Instant::now() >= self.deadline {
                 return Err(bad("external input case deadline"));
@@ -297,6 +341,9 @@ impl Session {
         if at08::is_directory_case(&self.mode) {
             return self.directory_poll(state);
         }
+        if history::is_case(&self.mode) {
+            return self.history_poll(state);
+        }
         if self.mode == previews::MODE {
             return self.preview_poll(state);
         }
@@ -361,14 +408,14 @@ impl Session {
         Ok(true)
     }
 }
-fn independent(image: &Ppm, frame: &str) -> Result<()> {
+fn independent(image: &Ppm, frame: &str, expected: (usize, usize)) -> Result<()> {
     let f = fields(frame)?;
     let (w, h) = (
         number(&f, "width")? as usize,
         number(&f, "height")? as usize,
     );
     let (x, y) = (number(&f, "x")? as usize, number(&f, "y")? as usize);
-    if (w, h) != (1024, 768) || image.width != w || image.height != h || x >= w || y >= h {
+    if (w, h) != expected || image.width != w || image.height != h || x >= w || y >= h {
         return Err(bad("workbench screenshot geometry"));
     }
     let pixel = |x: usize, y: usize| &image.pixels[(y * w + x) * 3..(y * w + x) * 3 + 3];
@@ -400,6 +447,7 @@ pub fn verify(
 ) -> Result<()> {
     let exit_reason = if session.demo.is_some()
         || at08::is_directory_case(&session.mode)
+        || history::is_case(&session.mode)
         || session.mode == previews::MODE
         || transfers::normal_shutdown(&session.mode)
     {
@@ -426,12 +474,14 @@ pub fn verify(
         Some(DemoBoot::Reopen { .. }) if session.gui => InputEvidence::Keyboard,
         _ if full
             || session.gui
+            || session.mode == history::MODE
             || session.mode == previews::MODE
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
             InputEvidence::KeyboardAndPointer
         }
+        _ if session.mode == history::RECOVERY => InputEvidence::Keyboard,
         _ if transfers::is_transfer_case(&session.mode) => InputEvidence::KeyboardAndPointer,
         _ if session.mode == measurement::MODE => InputEvidence::Keyboard,
         _ => InputEvidence::None,
@@ -452,6 +502,8 @@ pub fn verify(
         at07::validate(output, &session.snapshots)?;
     } else if at08::is_directory_case(&session.mode) {
         at08::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if history::is_case(&session.mode) {
+        history::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if session.mode == previews::MODE {
         previews::validate(output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
@@ -471,9 +523,14 @@ pub fn verify(
         return Err(bad("workbench ready identity"));
     }
     let mut report = vec![];
+    let geometry = if history::is_case(&session.mode) {
+        (1440, 900)
+    } else {
+        (1024, 768)
+    };
     for snapshot in session.snapshots {
         let image = Ppm::read(&snapshot.path)?;
-        independent(&image, &snapshot.frame)?;
+        independent(&image, &snapshot.frame, geometry)?;
         let compare_host = session.demo.is_none()
             && matches!(
                 session.mode.as_str(),
@@ -520,7 +577,7 @@ pub fn verify(
         let x = number(&f, "x")? as usize;
         let y = number(&f, "y")? as usize;
         damaged.pixels[(y * image.width + x) * 3] ^= 1;
-        if independent(&damaged, &snapshot.frame).is_ok() {
+        if independent(&damaged, &snapshot.frame, geometry).is_ok() {
             return Err(bad("damaged workbench screenshot accepted"));
         }
         crate::digest(&snapshot.path, runner)?;

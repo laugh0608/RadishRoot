@@ -8,6 +8,7 @@ use linked_list_allocator::Heap;
 pub struct Allocator(Exclusive<Heap>);
 #[global_allocator]
 pub static HEAP: Allocator = Allocator(Exclusive::new(Heap::empty()));
+static PEAK_USED: AtomicUsize = AtomicUsize::new(0);
 static LAST_USED: AtomicUsize = AtomicUsize::new(0);
 // SAFETY: 同一固定 RAM 范围由 frames 独占保留且永不释放；所有堆操作受互斥守卫保护。
 unsafe impl GlobalAlloc for Allocator {
@@ -16,6 +17,7 @@ unsafe impl GlobalAlloc for Allocator {
         let result = heap
             .allocate_first_fit(layout)
             .map_or(core::ptr::null_mut(), NonNull::as_ptr);
+        PEAK_USED.fetch_max(heap.used(), Ordering::Relaxed);
         LAST_USED.store(heap.used(), Ordering::Relaxed);
         result
     }
@@ -38,6 +40,9 @@ pub unsafe fn init(base: *mut u8, bytes: usize) {
 }
 pub fn used() -> usize {
     HEAP.0.lock().used()
+}
+pub fn peak_used() -> usize {
+    PEAK_USED.load(Ordering::Relaxed)
 }
 pub fn last_used() -> usize {
     LAST_USED.load(Ordering::Relaxed)

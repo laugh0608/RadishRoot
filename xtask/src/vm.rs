@@ -80,7 +80,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     } else {
         selected.map_or("", |cases| cases[0])
     };
-    let disk = boot_image::create(&context.root, runner, &manifest, &kernel, first_mode)?;
+    let disk = if *action == Action::TestWorkbenchHistory {
+        boot_image::create_display(&context.root, runner, &manifest, &kernel, "", "1440x900x32")?
+    } else {
+        boot_image::create(&context.root, runner, &manifest, &kernel, first_mode)?
+    };
     if *action == Action::Image {
         return Ok(());
     }
@@ -125,6 +129,9 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     }
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchHistory {
+        return crate::vm_workbench::history::execute(context, runner, &manifest, &machine, &disk);
     }
     if *action == Action::TestWorkbenchPreviews {
         return crate::vm_workbench::previews::execute(context, runner, &manifest, &machine, &disk);
@@ -668,7 +675,9 @@ fn boot_configured(
         } else {
             fault
         },
-        if fault == "t07-resolution" {
+        if crate::vm_workbench::history::is_case(workbench_mode) {
+            (1440, 900)
+        } else if fault == "t07-resolution" {
             (800, 600)
         } else {
             (1024, 768)

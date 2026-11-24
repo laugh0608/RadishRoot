@@ -1,5 +1,5 @@
 //! AT06 的工作台入口对照：真实 PS/2 回执、图形拒绝、结构化回复与独立读盘。
-use super::{Ppm, Session, Snapshot, bad, cases, fields, json_lines, key_event, number};
+use super::{Ppm, Session, Snapshot, bad, cases, fields, json_lines, number};
 use crate::{
     boot_image::Manifest,
     config::Context,
@@ -9,7 +9,7 @@ use crate::{
     vm_shell::at06::{self, Event},
     vm_storage,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 pub(crate) const MODE: &str = "t10-at06";
@@ -64,7 +64,7 @@ impl Session {
                     }
                     let prefix = line.trim_end_matches(key);
                     self.type_text(prefix)?;
-                    self.repeat_at06_key(&key.to_string(), line.len() - prefix.len())?;
+                    self.repeat_text_key(&key.to_string(), line.len() - prefix.len())?;
                     let state = self.state()?;
                     let frame = fields(&state)?;
                     if number(&frame, "input_bytes")? != at06::LINE_BYTES as u64
@@ -95,33 +95,6 @@ impl Session {
                     }
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn repeat_at06_key(&mut self, key: &str, mut count: usize) -> Result<()> {
-        while count > 0 {
-            // 四次普通键入最多产生 12 个 PS/2 字节和 12 个解码事件。
-            let batch = count.min(4);
-            let state = self.state()?;
-            let before = fields(&state)?;
-            let releases = number(&before, "releases")? + batch as u64;
-            let events = number(&before, "events")? + 3 * batch as u64;
-            let pair = [key_event(key, true), key_event(key, false)];
-            self.send(Value::Array(
-                (0..batch).flat_map(|_| pair.iter().cloned()).collect(),
-            ))?;
-            self.wait(|state| {
-                let f = fields(state)?;
-                if number(&f, "resets")? != 0
-                    || number(&f, "events")? > events
-                    || number(&f, "releases")? > releases
-                {
-                    return Err(bad("AT06 unexpected keyboard events"));
-                }
-                Ok(number(&f, "releases")? == releases && number(&f, "events")? == events)
-            })?;
-            count -= batch;
         }
         Ok(())
     }

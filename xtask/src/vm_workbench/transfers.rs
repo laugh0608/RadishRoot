@@ -176,7 +176,7 @@ impl Session {
         Ok(false)
     }
 
-    fn file_row(&self, row: u64) -> Result<()> {
+    fn file_row(&mut self, row: u64) -> Result<()> {
         self.wait(|state| Ok(number(&fields(state)?, "file_row")? == row))?;
         Ok(())
     }

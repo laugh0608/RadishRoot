@@ -83,7 +83,7 @@ pub fn execute(
     r.record("T11 four automatic-link cases complete; no manual refresh, full suite or normal power claim")
 }
 impl Session {
-    pub(super) fn wait_for_visible(&self, name: &str, generation: u64) -> Result<()> {
+    pub(super) fn wait_for_visible(&mut self, name: &str, generation: u64) -> Result<()> {
         self.wait(|s| {
             let f = fields(s)?;
             Ok(number(&f, "pending")? == 0 && f.get("update") == Some(&"refreshed"))

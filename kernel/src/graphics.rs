@@ -401,7 +401,7 @@ impl Graphics {
             let count = view.page.as_ref().map_or(0, |p| p.entries.len());
             let _ = writeln!(
                 serial,
-                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={}",
+                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} heap_peak={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={}",
                 self.display.presents,
                 view.geometry().width(),
                 view.geometry().height(),
@@ -426,6 +426,7 @@ impl Graphics {
                 u8::from(view.terminal),
                 platform_memory::stats().allocated_bytes,
                 heap::stats().allocated_bytes,
+                heap::peak_used(),
                 end - start,
                 view.update.label(),
                 view.change_operation.map_or(0, |id| id.sequence),
