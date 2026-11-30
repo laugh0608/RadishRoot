@@ -1087,7 +1087,7 @@ guest 确认设备停止后由宿主结束 QEMU。随后 mtools / dosfstools 独
 
 ### 2.47 T23 GPT / FAT 故障查询实际验收
 
-2026-11-30，以本地 `dev` 的 `1bae0c2` 加本批工作树构建普通 release 内核。沿用 nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB、1024 × 768 与锁定固件。最终记录为 `target/xtask-9013-1796045557738508000-0/`，release ELF SHA-256 为 `bd094bfd55f5fe884e8e03bcfaeb47ec2adc146ad75bc7d8670e3e840e978294`。[验收入口](standards.md#t23-gpt--fat-故障查询)
+2026-11-30，以本地 `dev` 的 `1bae0c2` 加本批工作树构建普通 release 内核，验收所用的实现随后提交为 `8ec9976`。沿用 nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB、1024 × 768 与锁定固件。最终记录为 `target/xtask-9013-1796045557738508000-0/`，release ELF SHA-256 为 `bd094bfd55f5fe884e8e03bcfaeb47ec2adc146ad75bc7d8670e3e840e978294`。[验收入口](standards.md#t23-gpt--fat-故障查询)
 
 | 损坏范围 | 工作台与 COM1 的实际结果 | 独立验证 |
 | --- | --- | --- |
