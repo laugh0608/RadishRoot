@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>RadishRoot · 架构与进度图</title>
+<style>
+:root {
+  --ink: #172d26; --muted: #52665d; --line: #cfd9cf; --light: #f6f8f3;
+  --accent: #a93435; --deep: #193a30; --focus: #08778a;
+  --sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+* {box-sizing: border-box}
+body {margin: 0; background: var(--light); color: var(--ink); font: 14px/1.55 var(--sans)}
+button,input,select {font: inherit; color: inherit}
+button,select,summary {cursor: pointer}
+button {border: 0; background: none}
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible,
+[tabindex]:focus-visible, summary:focus-visible {outline: 3px solid var(--focus); outline-offset: 2px}
+a {color: #305a47; text-decoration-color: #b4c4b8; text-underline-offset: 3px}
+.frame {max-width: 1760px; margin: 0 auto; padding: 0 clamp(16px, 3.3vw, 60px)}
+header {background: #fbfcf8; border-bottom: 1px solid var(--line)}
+.mast {height: 58px; display: flex; align-items: center; gap: 12px}
+.brand {font-size: 20px; font-weight: 750; letter-spacing: -.7px}
+.mark {width: 29px; height: 30px; display: inline-block; position: relative}
+.mark::before {content: ""; position: absolute; width: 19px; height: 23px; border-radius: 11px 11px 14px 2px; background: #b74949; transform: rotate(-15deg); left: 4px; bottom: 0}
+.mark::after {content: ""; position: absolute; width: 12px; height: 7px; border-radius: 0 100% 0 95%; top: 0; left: 12px; background: #4e7356; transform: rotate(-38deg)}
+.mast nav {margin-left: auto; display: flex; gap: clamp(12px, 2.6vw, 40px); font-size: 13px}
+nav a {text-decoration: none; font-weight: 570}
+.hero {display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 29px 0 21px}
+h1,h2,h3,p {margin: 0}
+h1 {font-size: clamp(29px, 3.1vw, 48px); line-height: 1.18; letter-spacing: -.055em}
+.hero p {color: var(--muted); margin-top: 8px}
+.stamp {font: 12px/1.5 var(--mono); color: var(--muted); white-space: nowrap}
+.phases {display: grid; grid-template-columns: repeat(6, 1fr); margin-bottom: 18px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fff}
+.phase {padding: 10px 15px; border-left: 1px solid var(--line); text-align: left; position: relative}
+.phase:first-child {border: none}
+.phase:hover {background: #f1f5ee}
+.phase[aria-pressed="true"] {background: #e6eee5; box-shadow: inset 0 -3px #386446}
+.phase-head,.phase-name {display: flex; align-items: center; gap: 8px}
+.phase-head {justify-content: space-between}
+.phase-head b,.code {font: 600 12px var(--mono); letter-spacing: .04em}
+.phase-name {margin-top: 3px; font-weight: 650}
+.phase:focus-visible {outline-offset: -3px}
+.state {--tone: #55635c; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--tone); white-space: nowrap}
+.state::before {content: ""; height: 7px; width: 7px; flex: 0 0 7px; background: currentColor; border-radius: 50%}
+[data-state="本地已验"] {--tone: #246343}
+[data-state="进行中"] {--tone: #a03631}
+[data-state="部分交付"] {--tone: #8a5a1e}
+[data-state="已接入"] {--tone: #24677b}
+[data-state="候选"] {--tone: #755a86}
+[data-state="阻塞"],[data-state="暂停"],[data-state="待验收"] {--tone: #8a542c}
+.workspace {display: grid; grid-template-columns: minmax(0, 1fr) clamp(264px, 23vw, 350px); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: #fff}
+.board {min-width: 0}
+.board-top,.filters {display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 17px; border-bottom: 1px solid var(--line)}
+.board-top h2 {font-size: 16px; font-weight: 720}
+.tree-sign {font: 19px var(--mono); color: #46725a; margin-right: 2px}
+#count,.quiet {color: var(--muted); font-size: 12px}
+.tools {display: flex; align-items: center; gap: 6px; margin-left: auto}
+.control,.zoom {min-height: 30px; border: 1px solid var(--line); border-radius: 5px; background: #fff; padding: 3px 9px; font-size: 12px}
+.control:hover,.zoom:hover,.rel:hover,.fold:hover {background: #edf3ea}
+.zoom {width: 30px; font: 16px var(--mono); padding: 0}
+.zoom:disabled {opacity: .4; cursor: default}
+#scale {min-width: 35px; text-align: center; font: 11px var(--mono)}
+.filters {padding-block: 9px; background: #fafbf8}
+.find {display: flex; align-items: center; gap: 7px; flex: 1; min-width: 155px; height: 33px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--muted)}
+.lens {width: 12px; height: 12px; border: 1.5px solid currentColor; border-radius: 50%; position: relative; flex: none; margin-right: 2px}
+.lens::after {content: ""; height: 1.5px; width: 6px; background: currentColor; position: absolute; right: -5px; bottom: -2px; transform: rotate(45deg)}
+input {width: 100%; border: 0; background: transparent; font-size: 13px}
+select {max-width: 100%; height: 33px; border-radius: 5px; border: 1px solid var(--line); background: #fff; font-size: 13px; padding-inline: 8px}
+#viewport {height: clamp(400px, 53vh, 720px); overflow: auto; background-color: #f8faf6; background-image: radial-gradient(#d4ded0 .85px, transparent .85px); background-size: 16px 16px; overscroll-behavior: contain; scrollbar-color: #a8b6a8 transparent}
+#diagram {--gap: 24px; --wire: #a9b9ab; width: max-content; min-width: 100%; padding: 15px 22px}
+.group {display: flex; align-items: center; position: relative}
+.branches {display: flex; flex-direction: column; margin: 0; padding: 0 0 0 var(--gap); position: relative; list-style: none}
+.branches::before {content: ""; position: absolute; left: 0; top: 50%; width: var(--gap); border-top: 1px solid var(--wire)}
+.limb {position: relative; padding: 4px 0 4px var(--gap)}
+.limb::before {content: ""; position: absolute; height: 100%; left: 0; top: 0; border-left: 1px solid var(--wire)}
+.limb:first-child::before {top: 50%; height: 50%}
+.limb:last-child::before {height: 50%}
+.limb:only-child::before {display: none}
+.limb::after {content: ""; position: absolute; top: 50%; left: 0; width: var(--gap); border-top: 1px solid var(--wire)}
+.card {display: flex; align-items: stretch; width: 184px; min-height: 53px; border: 1px solid #b9c8bb; border-radius: 7px; background: #fff; box-shadow: 0 2px 4px #263d2a0a; position: relative}
+.pick {text-align: left; flex: 1; min-width: 0; padding: 7px 9px; border-radius: 6px}
+.node-name {font-size: 13px; font-weight: 680; line-height: 1.35; display: block; overflow-wrap: anywhere}
+.meta {display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px}
+.card .state,.card .code {font-size: 10px}
+.card .code {color: var(--muted)}
+.fold {width: 27px; padding: 0; font: 16px var(--mono); color: #45664e; border-left: 1px solid #dce4da; border-radius: 0 6px 6px 0}
+.card.selected {border: 1px solid #496e55; box-shadow: 0 0 0 2px #a3baa467}
+.card[data-id="root"] {background: var(--deep); color: #fff; border-color: var(--deep); width: 158px}
+.card[data-id="root"] .code,.card[data-id="root"] .fold {color: #dfecdf}
+.card[data-id="root"] .state {color: #f2d3a0}
+.card[data-id="root"] .fold {border-color: #426554}
+.card[data-id="root"] .fold:hover {background: #355849}
+.card.match {border-color: #648963}
+.card.context {background: #f3f6f0}
+.empty {max-width: 330px; margin: 42px 5px; padding: 18px; background: #fff; border: 1px solid var(--line); border-radius: 8px}
+.empty button {margin-top: 12px}
+.inspector {background: #fcfdfa; min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0}
+.side-head {font-size: 13px; padding: 17px 19px; border-bottom: 1px solid var(--line); font-weight: 680; display: flex; align-items: center; justify-content: space-between}
+#detail {flex: 1 1 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 17px 19px}
+#detail h2 {font-size: 24px; line-height: 1.25; letter-spacing: -.04em; margin: 6px 0}
+#detail .meta {margin: 8px 0 12px}
+#detail p {font-size: 13px; line-height: 1.7}
+.path {font-size: 11px; color: var(--muted)}
+.section {border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px}
+.section h3 {font-size: 12px; margin-bottom: 7px; color: #496250}
+.links {display: flex; flex-wrap: wrap; gap: 5px}
+.rel {border: 1px solid #cddacd; background: #f4f7f0; font-size: 12px; padding: 4px 7px; border-radius: 4px; text-align: left}
+.source {display: block; margin: 4px 0; font-size: 12px; overflow-wrap: anywhere}
+footer {color: var(--muted); font-size: 12px; padding: 13px 0 22px}
+footer p {max-width: 900px; margin: 6px 0}
+.mobile-back {display: none}
+@media (min-width: 1500px) {.card {width: 214px} #diagram {--gap: 31px} .pick {padding: 9px 12px}}
+@media (max-width: 1000px) {.phase {padding: 9px 10px} .phase-head {align-items: start; gap: 2px; flex-wrap: wrap} .state {font-size: 11px} #diagram {--gap: 17px} .card {width: 165px} .frame {padding: 0 18px}}
+@media (max-width: 760px) {
+  .frame {padding: 0 12px} .mast {height: 49px; gap: 5px} .brand {font-size: 17px} .mast nav {font-size: 12px}
+  .hero {padding: 18px 0 12px; display: block} .hero p {font-size: 12px; margin: 5px 0} .stamp {font-size: 10px}
+  .phases {grid-template-columns: repeat(3, 1fr); margin-bottom: 12px} .phase:nth-child(4) {border-left: 0}
+  .phase:nth-child(n+4) {border-top: 1px solid var(--line)} .phase {padding: 7px 10px} .phase-name {font-size: 12px}
+  .workspace {display: block} .board-top,.filters {padding: 8px 10px} .board-top {gap: 5px}
+  .tools {gap: 3px} .zoom {width: 25px} .find {min-width: 120px} #viewport {height: 390px}
+  #diagram {padding: 12px; --gap: 13px} .card {width: 160px} .card[data-id="root"] {width: 142px}
+  .inspector {display: block; border-left: 0; border-top: 1px solid var(--line)} .mobile-back {display: inline-block}
+  .side-head {padding: 9px 14px} #detail {padding: 14px; overflow: visible} #detail h2 {font-size: 21px}
+}
+</style>
+</head>
+<body>
+<header><div class="frame mast">
+  <span class="mark" aria-hidden="true"></span><span class="brand">RadishRoot</span>
+  <nav aria-label="项目文档"><a href="../README.md">文档导航 ↗</a><a href="../status/current.md">当前状态 ↗</a></nav>
+</div></header>
+<main class="frame">
+  <section class="hero"><div><h1>架构与进度图</h1><p>沿树查看模块归属，点选节点追踪依赖、实现与验收证据。</p></div><span class="stamp">最近复核 <time id="reviewed"></time></span></section>
+  <nav class="phases" id="phases" aria-label="按里程碑筛选"></nav>
+  <div class="workspace">
+    <section class="board" aria-label="架构树">
+      <div class="board-top"><span class="tree-sign" aria-hidden="true">⑂</span><h2>模块关系</h2><span id="count" aria-live="polite"></span>
+        <div class="tools"><button class="control" id="expand">展开全树</button><button id="minus" class="zoom" aria-label="缩小">−</button><span id="scale"></span><button id="plus" class="zoom" aria-label="放大">+</button></div>
+      </div>
+      <div class="filters"><label class="find"><span class="lens" aria-hidden="true"></span><input id="search" type="search" aria-label="搜索节点" placeholder="搜索模块、任务、实现路径…"></label>
+        <select id="status" aria-label="按状态筛选"><option value="">全部状态</option></select><button class="control" id="reset">返回总览</button></div>
+      <div id="viewport" tabindex="0" aria-label="可横向及纵向滚动的架构树"><div id="diagram"></div></div>
+    </section>
+    <aside class="inspector" aria-label="节点详情"><div class="side-head">节点详情<button class="control mobile-back" id="back">返回图中节点 ↑</button></div><div id="detail" tabindex="-1"></div></aside>
+  </div>
+  <noscript>打开交互树需要浏览器启用 JavaScript。<a href="../mvp-plan.md#capability-map">MVP 能力地图</a>提供同一套任务入口。</noscript>
+  <footer><details><summary>状态口径与同步规则</summary>
+    <p>树枝表示归属。详情中的上下游连接直接依赖的模块或任务前置。关联验收编号只表示覆盖范围。“本地已验”限于节点注明的阶段和环境，“已接入”表示已有实现，“部分交付”保留尚待完成的范围。</p>
+    <p>任务数据从 <a href="../mvp-plan.md#planning-state-sources">MVP 规划</a>生成。模块与证据随变更更新，每周最后一次收工按<a href="../governance/agent-collaboration.md#架构与进度图同步">协作约定</a>复核。单文件可离线浏览，依据链接在仓库目录内打开。</p>
+  </details></footer>
+</main>
+<!-- 架构归属、运行时依赖、阶段判断与最近复核日期在此维护。路径相对于本 HTML。 -->
+<script type="application/json" id="architecture">
+{"reviewed":"2026-11-30",
+"phases": [{"id": "M0", "title": "真实存储", "status": "本地已验"}, {"id": "M1", "title": "内部预览", "status": "本地已验"}, {"id": "M2", "title": "文件工作流", "status": "本地已验"}, {"id": "M3", "title": "查询与解释", "status": "进行中"}, {"id": "M4", "title": "稳定性复验", "status": "待开始"}, {"id": "M5", "title": "安装与交付", "status": "待开始"}],
+"nodes": [
+{"id": "root", "parent": null, "title": "RadishRoot OS", "status": "部分交付", "stage": "M3", "note": "在固定虚拟机里，文件管理器和结构化终端共用一套真实文件服务。M2 的文件工作流已经通过同盘重启和独立读盘。当前在 M3 接入查询执行器。", "refs": {"当前状态": "../status/current.md", "总体架构": "../mvp-plan.md#3-系统架构与责任边界", "能力归属": "../mvp-plan.md#capability-map"}},
+{"id": "kernel-devices", "parent": "root", "title": "内核与设备", "status": "本地已验", "stage": "M0 / M1", "note": "固定 x86_64 平台的引导、内存、设备输入和单核事件循环已验。复制负载下的时延和完整故障恢复另在后续阶段验证。", "refs": {"能力专题": "../mvp-plan.md#kernel-devices"}, "up": ["workspace"]},
+{"id": "storage-files", "parent": "root", "title": "存储与文件服务", "status": "本地已验", "stage": "M0 / M1 / M2", "note": "从 VirtIO 块请求到 DATA 卷上的文件操作，已覆盖正常写回、拒绝路径和同盘读回。满卷与设备故障矩阵归 M3、M4。", "refs": {"能力专题": "../mvp-plan.md#storage-files"}, "up": ["kernel-devices"]},
+{"id": "workbench-terminal", "parent": "root", "title": "工作台与终端", "status": "部分交付", "stage": "M1 / M2 / M3", "note": "文件区、图形终端及操作详情已联动。查询预检已有宿主证据，执行与双入口查询表格待接入。", "refs": {"能力专题": "../mvp-plan.md#workbench-terminal"}, "up": ["kernel-devices", "storage-files", "records"]},
+{"id": "operations-recovery", "parent": "root", "title": "操作解释与恢复", "status": "部分交付", "stage": "M1 / M2 / M3", "note": "已有操作编号、阶段、已知副作用与旧引用拒绝。M3 将扩展真实系统查询、记录淘汰、事件缺口和故障恢复。", "refs": {"能力专题": "../mvp-plan.md#operations-recovery"}, "up": ["kernel-devices", "storage-files"]},
+{"id": "installation-lifecycle", "parent": "root", "title": "安装与系统生命周期", "status": "部分交付", "stage": "M0 / M1 / M2 / M3 / M4 / M5", "note": "已有开发盘、正常电源、自动演示与独立读盘。后续收敛候选、验证安装介质和空白盘独立启动。", "refs": {"能力专题": "../mvp-plan.md#installation-lifecycle"}, "up": ["kernel-devices", "storage-files", "workbench-terminal", "operations-recovery"]},
+{"id": "future", "parent": "root", "title": "后续产品方向", "status": "候选", "stage": "MVP 之后", "note": "产品规划列出三个有进入条件的候选方向。版本与先后顺序待后续产品决定。", "refs": {"长期产品路线": "../product-plan.md#5-分阶段产品路线"}},
+{"id": "boot", "parent": "kernel-devices", "title": "启动与故障停止", "status": "本地已验", "stage": "M0", "note": "从 UEFI 进入内核，校验引导响应及必要内存区域，致命失败可由串口诊断。", "refs": {"能力专题": "../mvp-plan.md#kernel-devices", "验收记录 · §2.11": "../development/environment.md#211-t02-引导与失败验收"}, "up": ["dev-image", "firmware"]},
+{"id": "firmware", "parent": "boot", "title": "QEMU q35 · OVMF", "status": "本地已验", "stage": "M0", "note": "固定 TCG、1 vCPU、512 MiB 和独立 UEFI 变量盘，提供重复启动的虚拟硬件基线。", "refs": {"xtask/src/config.rs": "../../xtask/src/config.rs", "验收记录 · §2.16": "../development/environment.md#216-m0-干净候选补验与本地收口"}},
+{"id": "limine", "parent": "boot", "title": "Limine 引导契约", "status": "本地已验", "stage": "M0", "note": "Rust 内核从 Limine 取得内存图、直接映射与 framebuffer。协议及必要响应无效时停止启动。", "refs": {"kernel/src/boot.rs": "../../kernel/src/boot.rs", "kernel/src/boot_contract.rs": "../../kernel/src/boot_contract.rs", "验收记录 · §2.11": "../development/environment.md#211-t02-引导与失败验收"}, "up": ["firmware", "dev-image"]},
+{"id": "uart", "parent": "boot", "title": "串口与致命错误输出", "status": "本地已验", "stage": "M0 / M1", "note": "UART 记录早期启动与异常事实，后续串口控制台在同一设备上收发命令。", "refs": {"kernel/src/serial.rs": "../../kernel/src/serial.rs", "验收记录 · §2.11": "../development/environment.md#211-t02-引导与失败验收"}, "up": ["firmware"]},
+{"id": "memory", "parent": "kernel-devices", "title": "内存与设备所有权", "status": "本地已验", "stage": "M0", "note": "物理页、堆、BAR 映射和 VirtIO HAL 提供有明确所有权的内存，设备停止访问后才能回收 DMA 页。", "refs": {"能力专题": "../mvp-plan.md#kernel-devices", "验收记录 · §2.12": "../development/environment.md#212-t03-内存pci-与-dma-边界验收", "验收记录 · §2.16": "../development/environment.md#216-m0-干净候选补验与本地收口"}, "up": ["limine"]},
+{"id": "pages", "parent": "memory", "title": "物理页、地址映射与堆", "status": "本地已验", "stage": "M0 / M1", "note": "从可用物理页中排除保留区域，为堆、设备映射、绘图及历史页提供内存。", "refs": {"kernel/src/memory/frames.rs": "../../kernel/src/memory/frames.rs", "kernel/src/platform_memory.rs": "../../kernel/src/platform_memory.rs", "kernel/src/heap.rs": "../../kernel/src/heap.rs", "验收记录 · §2.12": "../development/environment.md#212-t03-内存pci-与-dma-边界验收"}, "up": ["limine"]},
+{"id": "pci", "parent": "memory", "title": "PCI 发现与 BAR 映射", "status": "本地已验", "stage": "M0", "note": "识别固定虚拟机上的 modern VirtIO PCI 功能，校验并映射设备使用的地址区间。", "refs": {"kernel/src/pci.rs": "../../kernel/src/pci.rs", "kernel/src/pci_contract.rs": "../../kernel/src/pci_contract.rs", "验收记录 · §2.12": "../development/environment.md#212-t03-内存pci-与-dma-边界验收"}, "up": ["firmware", "pages"]},
+{"id": "dma", "parent": "memory", "title": "DMA 所有权与隔离", "status": "本地已验", "stage": "M0", "note": "在提交、完成和停止之间跟踪缓冲区。请求超时时保留设备仍可能访问的页。", "refs": {"kernel/src/memory/dma.rs": "../../kernel/src/memory/dma.rs", "kernel/src/platform_memory.rs": "../../kernel/src/platform_memory.rs", "验收记录 · §2.16": "../development/environment.md#216-m0-干净候选补验与本地收口"}, "up": ["pci", "pages"]},
+{"id": "runtime", "parent": "kernel-devices", "title": "异常、时钟与事件循环", "status": "本地已验", "stage": "M1", "note": "固定平台已完成时钟、中断队列、单核循环以及页错误、分配失败与队列溢出的本地验收。", "refs": {"能力专题": "../mvp-plan.md#kernel-devices", "验收记录 · §2.17": "../development/environment.md#217-t06-异常时钟与事件循环验收"}, "up": ["pages", "clock"]},
+{"id": "clock", "parent": "runtime", "title": "ACPI 与 HPET 时钟", "status": "本地已验", "stage": "M1", "note": "解析 ACPI 表并映射 HPET，提供单调时间及等待预算。", "refs": {"kernel/src/acpi.rs": "../../kernel/src/acpi.rs", "kernel/src/clock.rs": "../../kernel/src/clock.rs", "验收记录 · §2.17": "../development/environment.md#217-t06-异常时钟与事件循环验收"}, "up": ["limine", "pages"]},
+{"id": "events", "parent": "runtime", "title": "中断、异常与单核分发", "status": "本地已验", "stage": "M1", "note": "中断采集事件，主循环驱动输入、服务与重绘。异常路径保留故障信息。", "refs": {"kernel/src/interrupts.rs": "../../kernel/src/interrupts.rs", "kernel/src/runtime.rs": "../../kernel/src/runtime.rs", "kernel/src/runtime_contract.rs": "../../kernel/src/runtime_contract.rs", "验收记录 · §2.17": "../development/environment.md#217-t06-异常时钟与事件循环验收"}, "up": ["clock", "uart"]},
+{"id": "graphics", "parent": "kernel-devices", "title": "图形输入与绘制基础", "status": "本地已验", "stage": "M1", "note": "真实 PS/2 输入和 framebuffer 输出与宿主共享解码、视图和绘制契约。", "refs": {"能力专题": "../mvp-plan.md#kernel-devices", "验收记录 · §2.18": "../development/environment.md#218-t07-图形输入与窗口验收"}, "up": ["events", "pages"]},
+{"id": "ps2", "parent": "graphics", "title": "PS/2 键盘与鼠标", "status": "本地已验", "stage": "M1", "note": "i8042 接入扫描码、鼠标包与输入恢复；向工作台交付键、指针和重置事件。", "refs": {"kernel/src/ps2.rs": "../../kernel/src/ps2.rs", "kernel/src/input.rs": "../../kernel/src/input.rs", "验收记录 · §2.18": "../development/environment.md#218-t07-图形输入与窗口验收"}, "up": ["events"]},
+{"id": "surface", "parent": "graphics", "title": "Framebuffer 与软件绘制", "status": "本地已验", "stage": "M1", "note": "后备页与 Surface 校验 stride、像素格式及裁剪，把软件绘制结果提交至屏幕。", "refs": {"kernel/src/graphics.rs": "../../kernel/src/graphics.rs", "kernel/src/surface.rs": "../../kernel/src/surface.rs", "验收记录 · §2.18": "../development/environment.md#218-t07-图形输入与窗口验收"}, "up": ["limine", "pages"]},
+{"id": "block", "parent": "storage-files", "title": "块设备与分区边界", "status": "本地已验", "stage": "M0", "note": "有界块请求检查读写、刷新与只读约束；主备 GPT 界定 DATA，非法结构可拒绝。", "refs": {"能力专题": "../mvp-plan.md#storage-files", "验收记录 · §2.13": "../development/environment.md#213-t04-块存储与-gpt-验收"}, "up": ["pci", "dma"]},
+{"id": "virtio", "parent": "block", "title": "VirtIO-blk 块设备", "status": "本地已验", "stage": "M0 / M1", "note": "驱动提交有界请求并确认完成，支持真实设备 flush 与错误传播。", "refs": {"kernel/src/block_driver.rs": "../../kernel/src/block_driver.rs", "kernel/src/storage/block.rs": "../../kernel/src/storage/block.rs", "验收记录 · §2.13": "../development/environment.md#213-t04-块存储与-gpt-验收"}, "up": ["pci", "dma"]},
+{"id": "gpt", "parent": "block", "title": "GPT 与 DATA 分区", "status": "本地已验", "stage": "M0", "note": "核对主备表、CRC 和分区边界，在 DATA 范围内向文件系统提供扇区访问。", "refs": {"kernel/src/storage/gpt.rs": "../../kernel/src/storage/gpt.rs", "验收记录 · §2.13": "../development/environment.md#213-t04-块存储与-gpt-验收"}, "up": ["virtio"]},
+{"id": "fat", "parent": "storage-files", "title": "FAT 持久化", "status": "本地已验", "stage": "M0", "note": "字节流将分区扇区适配为 FAT32 文件系统读写；文件、卷与设备写回各自保留失败阶段。", "refs": {"能力专题": "../mvp-plan.md#storage-files", "验收记录 · §2.14": "../development/environment.md#214-t05-fat-持久化与独立读盘验收", "验收记录 · §2.16": "../development/environment.md#216-m0-干净候选补验与本地收口"}, "up": ["gpt"]},
+{"id": "stream", "parent": "fat", "title": "分区字节流与读改写", "status": "本地已验", "stage": "M0", "note": "将非扇区对齐的字节读写约束于 DATA 内，并锁存首个 I/O 错误。", "refs": {"kernel/src/storage/stream.rs": "../../kernel/src/storage/stream.rs", "验收记录 · §2.14": "../development/environment.md#214-t05-fat-持久化与独立读盘验收"}, "up": ["gpt"]},
+{"id": "fat-backend", "parent": "fat", "title": "FAT32 后端与写回", "status": "本地已验", "stage": "M0 / M1 / M2", "note": "FileService 通过 FatBackend 枚举、复制与修改文件。正常关机后数据由宿主工具独立读取。", "refs": {"kernel/src/services/fat.rs": "../../kernel/src/services/fat.rs", "kernel/src/services/fat/writes.rs": "../../kernel/src/services/fat/writes.rs", "验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收"}, "up": ["stream"]},
+{"id": "file-flow", "parent": "storage-files", "title": "共享文件服务与文件工作流", "status": "本地已验", "stage": "M1 / M2", "note": "两个应用共用路径、FileRef、分页、拒绝和覆盖规则。T14–T16 已用真实输入及独立读盘验收。", "refs": {"能力专题": "../mvp-plan.md#storage-files", "验收记录 · §2.36": "../development/environment.md#236-t14-目录工作流实际验收", "验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收", "验收记录 · §2.38": "../development/environment.md#238-t16-预览与分页实际验收"}, "up": ["fat-backend", "types"]},
+{"id": "types", "parent": "file-flow", "title": "共享类型与路径契约", "status": "已接入", "stage": "M1 / M2", "note": "公共类型位于 kernel 库。请求、回复、FileRef 和结构化错误让两种入口共享路径与结果语义。", "refs": {"kernel/src/services/types.rs": "../../kernel/src/services/types.rs", "kernel/src/services/path.rs": "../../kernel/src/services/path.rs", "总体架构": "../mvp-plan.md#3-系统架构与责任边界"}},
+{"id": "service", "parent": "file-flow", "title": "FileService 请求入口", "status": "本地已验", "stage": "M1 / M2", "note": "接受类型化请求，绑定启动、卷与目录代次。生产入口连接真实 FAT 后端。", "refs": {"kernel/src/services/mod.rs": "../../kernel/src/services/mod.rs", "kernel/src/file_runtime.rs": "../../kernel/src/file_runtime.rs", "验收记录 · §2.20": "../development/environment.md#220-t08-共享文件服务验收"}, "up": ["types", "fat-backend"]},
+{"id": "preview", "parent": "file-flow", "title": "分页与只读预览", "status": "本地已验", "stage": "M2", "note": "按服务游标跨过 200 项页边界。最多预览 64 KiB，原始 UTF-8 名称与字形显示分开保存。", "refs": {"kernel/src/shell/preview.rs": "../../kernel/src/shell/preview.rs", "验收记录 · §2.38": "../development/environment.md#238-t16-预览与分页实际验收"}, "up": ["service"]},
+{"id": "mutations", "parent": "file-flow", "title": "目录修改、复制与覆盖", "status": "本地已验", "stage": "M2", "note": "创建、重命名、删除和显式覆盖均经共享服务。覆盖中途失败保留原阶段和已知写入。", "refs": {"kernel/src/services/fat/writes.rs": "../../kernel/src/services/fat/writes.rs", "验收记录 · §2.36": "../development/environment.md#236-t14-目录工作流实际验收", "验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收"}, "up": ["service"]},
+{"id": "terminal", "parent": "workbench-terminal", "title": "终端输入与结构化查询", "status": "部分交付", "stage": "M1 / M2 / M3", "note": "命令行编辑、历史、表格展示与串口回复已有本地证据。M3 查询需完成执行、容量边界和真实 guest 验收。", "refs": {"能力专题": "../mvp-plan.md#workbench-terminal", "T17 任务契约": "../mvp-plan.md#t17-行编辑历史与结构化表格", "T19 任务契约": "../mvp-plan.md#t19-查询-schema-与-where--select--sort"}, "up": ["service"]},
+{"id": "shell", "parent": "terminal", "title": "共享 Shell 与内置命令", "status": "本地已验", "stage": "M1 / M2", "note": "命令注册、词法和参数解析统一转换为请求。串口和图形终端各有会话状态。", "refs": {"kernel/src/shell/mod.rs": "../../kernel/src/shell/mod.rs", "kernel/src/shell/parser.rs": "../../kernel/src/shell/parser.rs", "kernel/src/console.rs": "../../kernel/src/console.rs", "验收记录 · §2.21": "../development/environment.md#221-t09-最小终端与操作记录验收"}, "up": ["service"]},
+{"id": "history", "parent": "terminal", "title": "行编辑与会话历史", "status": "本地已验", "stage": "M2", "note": "按 UTF-8 边界编辑 4096 字节输入，每个会话保留 100 条独立历史和当前草稿。", "refs": {"kernel/src/shell/editor.rs": "../../kernel/src/shell/editor.rs", "kernel/src/shell/history.rs": "../../kernel/src/shell/history.rs", "验收记录 · §2.39": "../development/environment.md#239-t17-输入历史表格与堆峰值实际验收"}, "up": ["pages", "shell"]},
+{"id": "table", "parent": "terminal", "title": "串口编码与工作台表格", "status": "本地已验", "stage": "M2", "note": "两种入口展示结构化命令结果；长历史、截断提示以及清屏后的分页恢复已验收。", "refs": {"kernel/src/shell/render.rs": "../../kernel/src/shell/render.rs", "kernel/src/workbench/table.rs": "../../kernel/src/workbench/table.rs", "验收记录 · §2.39": "../development/environment.md#239-t17-输入历史表格与堆峰值实际验收"}, "up": ["shell", "history"]},
+{"id": "preflight", "parent": "terminal", "title": "查询管道预检", "status": "已接入", "stage": "M3", "note": "ls 和 help 支持 where、select、sort 的整管道校验。宿主已核对错误阶段、零后端调用与会话游标。", "refs": {"kernel/src/shell/query.rs": "../../kernel/src/shell/query.rs", "查询契约": "../mvp-plan.md#t19-查询管道契约", "宿主预检记录": "../devlogs/2026-11.md#2026-11-24-t19-共享-shell-全管道预检"}, "up": ["shell"]},
+{"id": "executor", "parent": "terminal", "title": "查询执行器", "status": "待开始", "stage": "M3", "note": "合法计划当前返回 QueryExecutionUnavailable。执行器需独立读完目录页、稳定排序，并核对最终行数与 JSON 字节上限。", "refs": {"查询契约": "../mvp-plan.md#t19-查询管道契约", "当前状态": "../status/current.md"}, "up": ["preflight", "service"]},
+{"id": "panels", "parent": "workbench-terminal", "title": "双面板与文件列表", "status": "本地已验", "stage": "M1", "note": "文件区与终端共享工作台视图。双面板切换、焦点、鼠标和键盘布局有真实 QEMU 与宿主重放证据。", "refs": {"能力专题": "../mvp-plan.md#workbench-terminal", "验收记录 · §2.22": "../development/environment.md#222-t10-双面板工作台验收", "验收记录 · §2.31": "../development/environment.md#231-t13-at07-工作台交互验收"}, "up": ["ps2", "surface", "service", "shell"]},
+{"id": "workbench", "parent": "panels", "title": "工作台视图、焦点与渲染", "status": "本地已验", "stage": "M1 / M2", "note": "同一视图处理输入和重绘；从双面板切换到单应用，再回到列表或结果区。", "refs": {"kernel/src/workbench/mod.rs": "../../kernel/src/workbench/mod.rs", "kernel/src/workbench/render.rs": "../../kernel/src/workbench/render.rs", "验收记录 · §2.31": "../development/environment.md#231-t13-at07-工作台交互验收"}, "up": ["ps2", "surface"]},
+{"id": "browser", "parent": "panels", "title": "文件管理器", "status": "本地已验", "stage": "M1 / M2", "note": "直接提交目录导航和变更请求，处理新建、删除、覆盖确认与预览；已覆盖真实鼠标和键盘操作。", "refs": {"kernel/src/workbench/navigation.rs": "../../kernel/src/workbench/navigation.rs", "kernel/src/workbench/mutations.rs": "../../kernel/src/workbench/mutations.rs", "验收记录 · §2.36": "../development/environment.md#236-t14-目录工作流实际验收", "验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收"}, "up": ["workbench", "service", "preview", "mutations"]},
+{"id": "gui-terminal", "parent": "panels", "title": "图形终端与结果队列", "status": "本地已验", "stage": "M1 / M2", "note": "将输入送入独立 Shell 会话，保存结果快照和关联操作，可在清屏后继续分页。", "refs": {"kernel/src/workbench/results.rs": "../../kernel/src/workbench/results.rs", "验收记录 · §2.30": "../development/environment.md#230-t13-at06-图形终端补验", "验收记录 · §2.39": "../development/environment.md#239-t17-输入历史表格与堆峰值实际验收"}, "up": ["workbench", "table"]},
+{"id": "linking", "parent": "workbench-terminal", "title": "双应用联动与定位", "status": "本地已验", "stage": "M1 / M2", "note": "变更通知触发文件区刷新，显式动作同步目录。历史结果可定位原目标，旧身份会被拒绝。", "refs": {"能力专题": "../mvp-plan.md#workbench-terminal", "验收记录 · §2.23": "../development/environment.md#223-t11-自动刷新与操作联动验收", "验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}, "up": ["browser", "gui-terminal", "records"]},
+{"id": "refresh", "parent": "linking", "title": "变更事件与自动刷新", "status": "本地已验", "stage": "M1", "note": "用服务的变更事件刷新可见目录，保留原修改的操作 ID；完整缺口恢复归 T22。", "refs": {"kernel/src/workbench/changes.rs": "../../kernel/src/workbench/changes.rs", "验收记录 · §2.23": "../development/environment.md#223-t11-自动刷新与操作联动验收"}, "up": ["service", "browser"]},
+{"id": "locate", "parent": "linking", "title": "结果定位与目录同步", "status": "本地已验", "stage": "M2", "note": "从终端快照跨页定位文件，预览并查回原操作。路径消失和同名重建显示不同原因。", "refs": {"kernel/src/workbench/locate.rs": "../../kernel/src/workbench/locate.rs", "验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}, "up": ["gui-terminal", "browser", "records"]},
+{"id": "explain", "parent": "operations-recovery", "title": "系统状态与失败解释", "status": "部分交付", "stage": "M1 / M2 / M3", "note": "已有基础操作记录和错误阶段。T20 的完整系统查询与 T21 的故障材料仍待实施。", "refs": {"能力专题": "../mvp-plan.md#operations-recovery", "T20 任务契约": "../mvp-plan.md#t20-真实系统状态与对象查询", "T21 任务契约": "../mvp-plan.md#t21-失败阶段与部分修改解释"}, "up": ["service"]},
+{"id": "records", "parent": "explain", "title": "操作记录与身份", "status": "本地已验", "stage": "M1 / M2", "note": "FileService 生成操作编号、阶段事件与已知副作用，使用 boot_id 隔离不同启动期的内存记录。", "refs": {"kernel/src/services/mod.rs": "../../kernel/src/services/mod.rs", "kernel/src/platform_identity.rs": "../../kernel/src/platform_identity.rs", "验收记录 · §2.20": "../development/environment.md#220-t08-共享文件服务验收", "验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}, "up": ["service"]},
+{"id": "details", "parent": "explain", "title": "共享操作详情", "status": "本地已验", "stage": "M1 / M2", "note": "explain 和工作台抽屉读取同一操作，定位创建、冲突和写回失败的真实阶段。", "refs": {"kernel/src/workbench/results.rs": "../../kernel/src/workbench/results.rs", "验收记录 · §2.23": "../development/environment.md#223-t11-自动刷新与操作联动验收", "验收记录 · §2.35": "../development/environment.md#235-m1-候选-cocoa-预填复验"}, "up": ["records", "workbench", "shell"]},
+{"id": "system-state", "parent": "explain", "title": "系统与对象查询", "status": "待开始", "stage": "M3", "note": "T20 规划 system、memory、disks、volumes 和对象检查，从实际测量或驱动状态形成字段。", "refs": {"T20 任务契约": "../mvp-plan.md#t20-真实系统状态与对象查询"}, "up": ["pages", "virtio", "service", "records"]},
+{"id": "partial-error", "parent": "explain", "title": "部分修改与失败边界", "status": "部分交付", "stage": "M2 / M3", "note": "覆盖失败已有首错、部分写入和拒绝关机证据；M3 将补满卷、中途失败与两端一致解释。", "refs": {"验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收", "T21 任务契约": "../mvp-plan.md#t21-失败阶段与部分修改解释"}, "up": ["mutations", "records"]},
+{"id": "recovery", "parent": "operations-recovery", "title": "代次、记录与设备故障恢复", "status": "部分交付", "stage": "M0 / M2 / M3", "note": "已有超时隔离和旧引用校验，后续需覆盖事件缺口、操作淘汰，以及长操作期间的可观察状态。", "refs": {"能力专题": "../mvp-plan.md#operations-recovery", "T22 任务契约": "../mvp-plan.md#t22-代次事件缺口与记录淘汰", "T23 任务契约": "../mvp-plan.md#t23-长操作响应与设备故障收口"}, "up": ["dma", "records"]},
+{"id": "stale", "parent": "recovery", "title": "旧引用与变更缺口恢复", "status": "部分交付", "stage": "M2 / M3", "note": "重命名、删除后重建和跨启动旧引用已有证据。第 257 条操作淘汰与丢失 ChangeEvent 后重查归 T22。", "refs": {"验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收", "T22 任务契约": "../mvp-plan.md#t22-代次事件缺口与记录淘汰"}, "up": ["records", "refresh"]},
+{"id": "device-recovery", "parent": "recovery", "title": "长操作与设备离线", "status": "部分交付", "stage": "M0 / M2 / M3", "note": "已有块请求超时隔离、分块复制基础。故障期间持续查询、输入响应与设备离线收口归 T23。", "refs": {"验收记录 · §2.13": "../development/environment.md#213-t04-块存储与-gpt-验收", "验收记录 · §2.37": "../development/environment.md#237-t15-复制重命名与覆盖实际验收", "T23 任务契约": "../mvp-plan.md#t23-长操作响应与设备故障收口"}, "up": ["dma", "virtio", "mutations"]},
+{"id": "build", "parent": "installation-lifecycle", "title": "构建与环境基线", "status": "本地已验", "stage": "M0", "note": "Cargo workspace 隔离内核、宿主 runner 与 xtask。工具链和镜像材料有锁定清单。", "refs": {"能力专题": "../mvp-plan.md#installation-lifecycle", "验收记录 · §2.10": "../development/environment.md#210-t01-工作区与真实链接验证"}},
+{"id": "workspace", "parent": "build", "title": "Cargo 工作区与裸机链接", "status": "本地已验", "stage": "M0", "note": "kernel 以 no_std 构建；host-runner 与 xtask 留在宿主，内核与宿主工具分别链接。", "refs": {"Cargo.toml": "../../Cargo.toml", "kernel/linker.ld": "../../kernel/linker.ld", "rust-toolchain.toml": "../../rust-toolchain.toml", "验收记录 · §2.10": "../development/environment.md#210-t01-工作区与真实链接验证"}},
+{"id": "xtask", "parent": "build", "title": "xtask 构建与验证入口", "status": "已接入", "stage": "M0 / M1 / M2", "note": "统一调度构建、开发盘、QEMU、宿主模拟、自动 demo 和测试，记录失败阶段、退出码和时限。", "refs": {"xtask/src/cli.rs": "../../xtask/src/cli.rs", "xtask/src/process.rs": "../../xtask/src/process.rs", "运行入口": "../development/standards.md"}, "up": ["workspace"]},
+{"id": "dev-image", "parent": "build", "title": "开发镜像与工具材料", "status": "本地已验", "stage": "M0", "note": "用固定 Debian 工具组合、引导资产和 GPT/FAT 工具制备开发盘，保留来源与独立核验入口。", "refs": {"tools/boot/manifest.tsv": "../../tools/boot/manifest.tsv", "tools/debian-image/packages.tsv": "../../tools/debian-image/packages.tsv", "xtask/src/boot_image.rs": "../../xtask/src/boot_image.rs", "验收记录 · §2.16": "../development/environment.md#216-m0-干净候选补验与本地收口"}, "up": ["xtask"]},
+{"id": "host", "parent": "build", "title": "host-runner 视图重放", "status": "本地已验", "stage": "M1 / M2", "note": "无窗口渲染与 SDL 验证共用内核视图、输入和绘制契约。QEMU 和独立读盘分别留证。", "refs": {"host-runner/src/main.rs": "../../host-runner/src/main.rs", "host-runner/src/workbench.rs": "../../host-runner/src/workbench.rs", "验收记录 · §2.18": "../development/environment.md#218-t07-图形输入与窗口验收", "验收记录 · §2.31": "../development/environment.md#231-t13-at07-工作台交互验收"}, "up": ["workspace", "surface", "workbench"]},
+{"id": "governance", "parent": "build", "title": "仓库检查、CI 与来源", "status": "已接入", "stage": "M0", "note": "仓库检查、Rust CI 与候选质量门禁分别核验。引导资产、工具与宿主依赖的来源在许可专题登记。", "refs": {"scripts/check-repo.py": "../../scripts/check-repo.py", "scripts/ci-rust.py": "../../scripts/ci-rust.py", ".github/workflows/pr-check.yml": "../../.github/workflows/pr-check.yml", "仓库治理": "../governance/repository-governance.md", "来源与许可": "../governance/licensing-and-sources.md"}, "up": ["workspace"]},
+{"id": "power", "parent": "installation-lifecycle", "title": "正常同步与电源", "status": "本地已验", "stage": "M1", "note": "共享服务先同步文件和设备，再准备 ACPI 电源操作；退出事件与同盘重启由宿主独立核对。", "refs": {"能力专题": "../mvp-plan.md#installation-lifecycle", "验收记录 · §2.24": "../development/environment.md#224-t12-正常同步与电源验收"}, "up": ["fat-backend"]},
+{"id": "power-service", "parent": "power", "title": "同步与电源状态机", "status": "本地已验", "stage": "M1", "note": "写回失败时保留首错并拒绝正常关机；仍可查看已有操作和诊断。", "refs": {"kernel/src/services/power.rs": "../../kernel/src/services/power.rs", "验收记录 · §2.24": "../development/environment.md#224-t12-正常同步与电源验收"}, "up": ["service", "records"]},
+{"id": "acpi-power", "parent": "power", "title": "ACPI 关机与受控重启", "status": "本地已验", "stage": "M1", "note": "在固定平台提交关机或 reset。受控重启链覆盖两个进程的退出、同盘重开和启动身份变更。", "refs": {"kernel/src/platform_power.rs": "../../kernel/src/platform_power.rs", "kernel/src/acpi/power.rs": "../../kernel/src/acpi/power.rs", "验收记录 · §2.24": "../development/environment.md#224-t12-正常同步与电源验收"}, "up": ["power-service", "firmware"]},
+{"id": "acceptance", "parent": "installation-lifecycle", "title": "整体验收与候选收口", "status": "部分交付", "stage": "M1 / M2 / M3 / M4 / M5", "note": "M1 内部预览和 M2 文件工作流有候选证据。压力、故障矩阵与最终安装候选按后续任务收口。", "refs": {"能力专题": "../mvp-plan.md#installation-lifecycle", "里程碑门槛": "../mvp-plan.md#9-里程碑与完成规则", "当前状态": "../status/current.md"}, "up": ["vm-tests", "independent"]},
+{"id": "vm-tests", "parent": "acceptance", "title": "QEMU、QMP 与输入证据", "status": "本地已验", "stage": "M1 / M2", "note": "编排真实 guest、键鼠、串口和屏幕采样。宿主独立期望核对可见状态与退出事件。", "refs": {"xtask/src/qmp.rs": "../../xtask/src/qmp.rs", "xtask/src/screen.rs": "../../xtask/src/screen.rs", "xtask/src/vm_workbench.rs": "../../xtask/src/vm_workbench.rs", "验收记录 · §2.34": "../development/environment.md#234-m1-候选无窗口复验与空间盘点"}, "up": ["xtask", "firmware"]},
+{"id": "independent", "parent": "acceptance", "title": "独立 FAT 与同盘读回", "status": "本地已验", "stage": "M0 / M1 / M2", "note": "guest 退出后核对原始路径、文件字节、FAT 与分区外区域。M2 自动演示再从同一 DATA 只读启动。", "refs": {"tools/boot/check-fat.sh": "../../tools/boot/check-fat.sh", "xtask/src/vm_fat.rs": "../../xtask/src/vm_fat.rs", "验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}, "up": ["dev-image"]},
+{"id": "demo", "parent": "acceptance", "title": "内部预览与文件工作流演示", "status": "本地已验", "stage": "M1 / M2", "note": "M1 候选完成无窗口与 Cocoa 两窗。M2 自动演示覆盖跨页定位、同盘重启及独立 FAT 核验。", "refs": {"xtask/src/vm_workbench/demo.rs": "../../xtask/src/vm_workbench/demo.rs", "验收记录 · §2.34": "../development/environment.md#234-m1-候选无窗口复验与空间盘点", "验收记录 · §2.35": "../development/environment.md#235-m1-候选-cocoa-预填复验", "验收记录 · §2.40": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}, "up": ["vm-tests", "independent", "locate", "acpi-power"]},
+{"id": "stress", "parent": "acceptance", "title": "压力、延迟与候选回归", "status": "待开始", "stage": "M4", "note": "将在固定负载下复测循环、资源回收、复制时的输入响应及故障回归；已有 M1 空闲采样可对照。", "refs": {"T25 任务契约": "../mvp-plan.md#t25-资源循环与输入响应测量", "T26 任务契约": "../mvp-plan.md#t26-关键故障回归与交互复核", "验收记录 · §2.32": "../development/environment.md#232-t13-m1-空闲输入与内存测量"}, "up": ["vm-tests", "independent", "device-recovery"]},
+{"id": "install", "parent": "installation-lifecycle", "title": "安装与交付材料", "status": "待开始", "stage": "M5", "note": "形成发行镜像、Linux Live 安装载体、目标保护与安装后验证，再交完整候选审查。", "refs": {"能力专题": "../mvp-plan.md#installation-lifecycle", "安装契约": "../mvp-plan.md#安装介质", "T30 任务契约": "../mvp-plan.md#t30-安装失败与独立启动验收"}, "up": ["dev-image"]},
+{"id": "package", "parent": "install", "title": "发行镜像与校验清单", "status": "待开始", "stage": "M5", "note": "由干净构建产出标准磁盘镜像并核对 GPT、ESP、DATA 和启动，隔离开发盘。", "refs": {"T28 任务契约": "../mvp-plan.md#t28-完整发行镜像与校验清单"}, "up": ["dev-image", "stress"]},
+{"id": "installer", "parent": "install", "title": "Linux Live 安装与写前保护", "status": "待开始", "stage": "M5", "note": "识别源和专用空白目标，先核验来源，再写入、刷新和读回比对。", "refs": {"T29 任务契约": "../mvp-plan.md#t29-linux-live-安装载体与目标保护", "安装契约": "../mvp-plan.md#安装介质"}, "up": ["package"]},
+{"id": "installed", "parent": "install", "title": "移除介质后独立启动", "status": "待开始", "stage": "M5", "note": "使用全新 UEFI 变量启动安装盘，覆盖非空盘拒绝、坏源、中断及重新安装。", "refs": {"T30 任务契约": "../mvp-plan.md#t30-安装失败与独立启动验收"}, "up": ["installer", "independent"]},
+{"id": "handover", "parent": "install", "title": "交付材料与最终候选", "status": "待开始", "stage": "M5", "note": "锁定来源与许可，按同一候选收集 AT01–AT24、安装后回归和可复现材料。", "refs": {"T31 任务契约": "../mvp-plan.md#t31-整理操作说明与交付来源", "T32 任务契约": "../mvp-plan.md#t32-完整候选端到端复验与交付审查"}, "up": ["installed", "governance"]},
+{"id": "usage", "parent": "future", "title": "可持续使用", "status": "候选", "stage": "候选 A", "note": "依据真实使用问题评估中文显示与输入、回收站或版本、诊断导出。", "refs": {"长期产品路线": "../product-plan.md#5-分阶段产品路线"}},
+{"id": "isolation", "parent": "future", "title": "系统隔离", "status": "候选", "stage": "候选 B", "note": "出现第三方应用需求时，评估用户态隔离、应用装载、系统调用及权限模型。", "refs": {"长期产品路线": "../product-plan.md#5-分阶段产品路线"}},
+{"id": "platform", "parent": "future", "title": "平台与连接", "status": "候选", "stage": "候选 C", "note": "取得平台与驱动可行性证据后，再评估 ARM、真机、网络及受限应用交互。", "refs": {"长期产品路线": "../product-plan.md#5-分阶段产品路线"}}
+]}
+</script>
+<!-- 以下快照由 scripts/sync-architecture-map.py 从 docs/mvp-plan.md 生成。 -->
+<script type="application/json" id="plan-snapshot">
+{"topics": {"boot": "FR01", "memory": "FR08、FR11", "runtime": "FR08、FR09", "graphics": "FR03", "block": "FR11", "fat": "FR11", "file-flow": "FR04、FR05、FR11", "terminal": "FR06、FR07、FR09", "panels": "FR03、FR04", "linking": "FR03、FR04、FR10", "explain": "FR08、FR09、FR11", "recovery": "FR08、FR09、FR10", "build": "FR12", "power": "FR02、FR11", "acceptance": "FR01–FR12（整合验收）", "install": "FR01、FR12"},
+"tasks": [
+{"id": "T01", "parent": "build", "title": "建立可编译工作区与环境清单", "stage": "M0", "status": "本地已验", "note": "本地实现与必要验证通过；新增 Linux CI 配置已同步但远端未执行。实际证据与限制见当前状态及开发环境清单第 2.10 节。", "scope": "Cargo workspace、固定工具链、目标配置和实际 build / host 检查入口；环境与来源记录。第一批没有第三方 crate，原创许可仍待定。", "tags": "AT01、AT23", "up": [], "refs": {"任务契约": "../mvp-plan.md#t01-建立可编译工作区与环境清单", "当前状态": "../status/current.md", "开发环境清单第 2.10 节": "../development/environment.md#210-t01-工作区与真实链接验证"}},
+{"id": "T02", "parent": "boot", "title": "引导、串口与最小故障停止", "stage": "M0", "status": "本地已验", "note": "本地实现与真实 QEMU 验证通过；连续 10 次正常启动及 4 类注入失败均有独立证据，见环境清单第 2.11 节。", "scope": "Limine 开发镜像、内存图 / framebuffer 校验、串口及最小 panic 输出。", "tags": "AT01", "up": ["T01"], "refs": {"任务契约": "../mvp-plan.md#t02-引导串口与最小故障停止", "环境清单第 2.11 节": "../development/environment.md#211-t02-引导与失败验收"}},
+{"id": "T03", "parent": "memory", "title": "最小内存、PCI 与 DMA 所有权", "stage": "M0", "status": "本地已验", "note": "本地实现与真实 QEMU 验证通过，原批证据见环境清单第 2.12 节；后续 T04 / T05 及 M0 收口已补齐固定平台的真实设备 DMA / 块 IO 与 AT03 验收。", "scope": "页分配 / 堆、PCI 发现、BAR 映射及 VirtIO HAL；unsafe 和 DMA 资源清单。", "tags": "AT03", "up": ["T02"], "refs": {"任务契约": "../mvp-plan.md#t03-最小内存pci-与-dma-所有权", "环境清单第 2.12 节": "../development/environment.md#212-t03-内存pci-与-dma-边界验收", "M0 收口": "../development/environment.md#216-m0-干净候选补验与本地收口"}},
+{"id": "T04", "parent": "block", "title": "块读写、flush 与 GPT 边界", "stage": "M0", "status": "本地已验", "note": "本地实现与分组验收通过；块 IO / flush、GPT 与隔离证据见环境清单第 2.13 节，FAT 文件闭环仍在 T05。", "scope": "专用数据盘、块接口、主备 GPT 校验及分区适配；短轮询预算和超时隔离策略。", "tags": "AT02、AT03", "up": ["T03"], "refs": {"任务契约": "../mvp-plan.md#t04-块读写flush-与-gpt-边界", "环境清单第 2.13 节": "../development/environment.md#213-t04-块存储与-gpt-验收"}},
+{"id": "T05", "parent": "fat", "title": "FAT 持久化与独立读盘验证", "stage": "M0", "status": "本地已验", "note": "本地 FAT 写入、flush、同盘重开与独立读取通过，见环境清单第 2.14 节；随后已完成 M0 本地收口。正常电源流程仍留 T12。", "scope": "字节流适配、FAT no_std 配置、预置材料、独立宿主读取流程；兼容矩阵及首批名称语义。", "tags": "AT02、AT03", "up": ["T04"], "refs": {"任务契约": "../mvp-plan.md#t05-fat-持久化与独立读盘验证", "环境清单第 2.14 节": "../development/environment.md#214-t05-fat-持久化与独立读盘验收", "M0 本地收口": "../development/environment.md#216-m0-干净候选补验与本地收口"}},
+{"id": "T06", "parent": "runtime", "title": "异常、时钟与单核事件循环", "stage": "M1", "status": "本地已验", "note": "固定 QEMU 平台 T06 / AT04 本地门槛通过；证据见环境清单第 2.17 节", "scope": "异常诊断、单调时钟、事件队列、内存边界补齐、有界设备等待；内存计量基线。", "tags": "AT04", "up": ["T05"], "refs": {"任务契约": "../mvp-plan.md#t06-异常时钟与单核事件循环", "环境清单第 2.17 节": "../development/environment.md#217-t06-异常时钟与事件循环验收"}},
+{"id": "T07", "parent": "graphics", "title": "键盘鼠标与 framebuffer 基础", "stage": "M1", "status": "本地已验", "note": "共享视图、后台页、PS/2 与宿主 runner 已实现；固定本地平台的自动与窗口基础验收通过，见环境清单第 2.18 节。M1 的 AT07 整合证据见 T13。", "scope": "PS/2 输入、指针范围、DrawTarget、后台缓冲区及宿主同视图 runner。", "tags": "AT07", "up": ["T06"], "refs": {"任务契约": "../mvp-plan.md#t07-键盘鼠标与-framebuffer-基础", "环境清单第 2.18 节": "../development/environment.md#218-t07-图形输入与窗口验收"}},
+{"id": "T08", "parent": "file-flow", "title": "明确类型与最小真实文件服务", "stage": "M1", "status": "本地已验", "note": "最小服务已实现并通过固定平台本地验证。图形接入见 T10，M1 的 AT06 整合证据见 T13。", "scope": "FileEntry、FileRef、VolumeInfo、OperationRecord、SystemError、ChangeEvent；list / read / create-text 真实 FAT 服务和仅测试使用的宿主替身。沿用现有 kernel lib 分层，无新增 crate、依赖或磁盘格式。终端、双面板、覆盖、复制 / 删除、正常电源与完整 AT06 留后续任务。", "tags": "AT06", "up": ["T05", "T06"], "refs": {"任务契约": "../mvp-plan.md#t08-明确类型与最小真实文件服务"}},
+{"id": "T09", "parent": "terminal", "title": "最小终端与共享操作记录", "stage": "M1", "status": "本地已验", "note": "六命令与串口行输入已实现并通过本地验收。图形终端见 T10，M1 的 AT06 整合证据见 T13。", "scope": "help、ls、write、cat、operations、explain 的最小解析、共享行输入状态和类型结果；复用 T08 的 boot_id / operation_id、真实阶段、错误与部分副作用。no_std + alloc 模块接入默认串口控制台；T10 再接图形终端与双面板，不新增依赖或另一套文件语义。", "tags": "AT06", "up": ["T08"], "refs": {"任务契约": "../mvp-plan.md#t09-最小终端与共享操作记录"}},
+{"id": "T10", "parent": "panels", "title": "双面板骨架与最小文件列表", "stage": "M1", "status": "本地已验", "note": "共享工作台已实现并通过固定平台本地验收。真实图形输入、201 项分页、创建 / 冲突 / 部分失败、SDL 失焦及独立磁盘证据见环境清单第 2.22 节。Cocoa 物理输入及 M1 的 AT06、AT07 整合证据见 T13。", "scope": "固定文件区、终端输入 / 输出、基本焦点与操作详情；本地 Workbench 语义样式。", "tags": "AT07", "up": ["T07", "T08", "T09"], "refs": {"任务契约": "../mvp-plan.md#t10-双面板骨架与最小文件列表", "环境清单第 2.22 节": "../development/environment.md#222-t10-双面板工作台验收"}},
+{"id": "T11", "parent": "linking", "title": "命令修改到列表与详情的联动", "stage": "M1", "status": "本地已验", "note": "最小自动刷新与原操作联动已实现并通过固定平台本地验收；105 项宿主测试、本批 19 次无窗口 VM 及最终四例复验见环境清单第 2.23 节。不据此宣称正常电源、完整 AT05 或 M1 通过", "scope": "最小订阅刷新、操作选择、历史快照与状态链接；只刷新受影响目录。", "tags": "AT05", "up": ["T10"], "refs": {"任务契约": "../mvp-plan.md#t11-命令修改到列表与详情的联动", "环境清单第 2.23 节": "../development/environment.md#223-t11-自动刷新与操作联动验收"}},
+{"id": "T12", "parent": "power", "title": "正常 sync、reboot 与 shutdown", "stage": "M1", "status": "本地已验", "note": "固定平台正常 sync / shutdown 与两进程受控 reboot 链已实现并通过本地验收；111 项宿主测试、本批 22 次无窗口 VM、真实退出与独立读盘见环境清单第 2.24 节。不据此宣称同进程连续重启、完整 AT14、安装或 M1 通过", "scope": "关机拒绝新写入、排空在途操作、文件系统 / 设备 flush、固定平台电源适配。", "tags": "AT05、AT14", "up": ["T06", "T08", "T10"], "refs": {"任务契约": "../mvp-plan.md#t12-正常-syncreboot-与-shutdown", "环境清单第 2.24 节": "../development/environment.md#224-t12-正常同步与电源验收"}},
+{"id": "T13", "parent": "acceptance", "title": "M1 演示入口与首轮真实验收", "stage": "M1", "status": "本地已验", "note": "M1 内部预览在 bc27a11 内核候选上通过本地验收。AT05、AT06 和 AT07 的 M1 范围、隔离写回失败、空闲输入延迟与内存采样见候选无窗口复验。同候选的实体键鼠、旧操作 ID 拒绝及正常关机、独立读盘与同盘重开见候选 Cocoa 复验。", "scope": "可复用 demo 故事、最小宿主与 VM 自动断言、人工 GUI 清单、独立磁盘校验报告。", "tags": "AT05、AT06、AT07", "up": ["T11", "T12"], "refs": {"任务契约": "../mvp-plan.md#t13-m1-演示入口与首轮真实验收", "候选无窗口复验": "../development/environment.md#234-m1-候选无窗口复验与空间盘点", "候选 Cocoa 复验": "../development/environment.md#235-m1-候选-cocoa-预填复验"}},
+{"id": "T14", "parent": "file-flow", "title": "目录导航与新增 / 删除流程", "stage": "M2", "status": "本地已验", "note": "本地验收通过。目录导航、创建、删除和确认已通过宿主检查、真实 QEMU 键鼠交互和正常关机后独立 FAT 读盘。见环境清单第 2.36 节。", "scope": "mkdir、rm、cd、pwd、路径栏、上级导航、新建与删除确认；同一服务处理。", "tags": "AT08", "up": ["T13"], "refs": {"任务契约": "../mvp-plan.md#t14-目录导航与新增--删除流程", "环境清单第 2.36 节": "../development/environment.md#236-t14-目录工作流实际验收"}},
+{"id": "T15", "parent": "file-flow", "title": "复制、重命名与覆盖语义", "stage": "M2", "status": "本地已验", "note": "本地验收通过。终端与文件区在真实 QEMU 中完成复制、重命名、显式覆盖及取消。可写启动正常关机后通过独立 FAT 读盘，同盘只读重开再次正常关机，整盘摘要一致。独立故障盘记录覆盖首错、部分写入和关机拒绝。见实际验收记录。", "scope": "cp、mv、显式覆盖标志 / 对话框；分块复制的基本状态推进与冲突规则。", "tags": "AT08、AT12", "up": ["T14"], "refs": {"任务契约": "../mvp-plan.md#t15-复制重命名与覆盖语义", "实际验收记录": "../development/environment.md#237-t15-复制重命名与覆盖实际验收"}},
+{"id": "T16", "parent": "file-flow", "title": "只读预览、分页与 UTF-8 保真", "stage": "M2", "status": "本地已验", "note": "本地验收通过。b14f609 的普通 release 内核已通过真实 QEMU 键鼠预览、201 项分页、正常关机及独立 FAT 读盘，覆盖 AT10 与 AT11 的目录分页子项。见环境清单第 2.38 节。", "scope": "64 KiB 预览、二进制判定、目录每页 200 项、缺字显示与原路径分离。", "tags": "AT10、AT11", "up": ["T14"], "refs": {"任务契约": "../mvp-plan.md#t16-只读预览分页与-utf-8-保真", "环境清单第 2.38 节": "../development/environment.md#238-t16-预览与分页实际验收"}},
+{"id": "T17", "parent": "terminal", "title": "行编辑、历史与结构化表格", "stage": "M2", "status": "本地已验", "note": "T17 已通过本地宿主与真实 QEMU 验收。串口与图形终端各自保留 100 条满长输入，截断提示、输入焦点、清屏后的目录续页与原操作详情均通过。共存堆峰值为 630264 字节。覆盖范围与输入设备边界见实际验收记录。", "scope": "插入 / 删除 / 光标、history / clear、输出滚动、类型表格与结果上限提示。", "tags": "AT06、AT11", "up": ["T09", "T10", "T16"], "refs": {"任务契约": "../mvp-plan.md#t17-行编辑历史与结构化表格", "实际验收记录": "../development/environment.md#239-t17-输入历史表格与堆峰值实际验收"}},
+{"id": "T18", "parent": "linking", "title": "完整双应用定位与文件工作流", "stage": "M2", "status": "本地已验", "note": "本地验收通过。宿主 FAT 与真实 QEMU 验证了双向显式同步、跨页定位、预览、共享操作详情及旧引用拒绝。扩展 demo 在两次正常关机之间独立核对 203 个文件、两个目录和删除结果，同盘只读重启前后整盘摘要一致。实际验收记录", "scope": "在终端打开目录、结果定位文件、预览与共享详情联动；扩展 demo。", "tags": "AT08、AT10、AT22", "up": ["T15", "T16", "T17"], "refs": {"任务契约": "../mvp-plan.md#t18-完整双应用定位与文件工作流", "实际验收记录": "../development/environment.md#240-t18-结果定位与同盘重启实际验收"}},
+{"id": "T19", "parent": "terminal", "title": "查询 schema 与 where / select / sort", "stage": "M3", "status": "进行中", "note": "进行中。86cb221 已实现共享 Shell 的全管道预检。宿主验证了错误阶段、零后端调用、会话游标保留以及串口和工作台回复一致。合法计划当前返回 ok=false、error.kind=\"QueryExecutionUnavailable\"，无操作 ID。下文的成功表格、容量边界及真实 guest 验收属于执行器交付范围。见宿主预检记录。", "scope": "有类型查询管道、全管道参数预检、空值与稳定排序、超限拒绝。", "tags": "AT09、AT11", "up": ["T17", "T18"], "refs": {"任务契约": "../mvp-plan.md#t19-查询-schema-与-where--select--sort", "宿主预检记录": "../devlogs/2026-11.md#2026-11-24-t19-共享-shell-全管道预检"}},
+{"id": "T20", "parent": "explain", "title": "真实系统状态与对象查询", "stage": "M3", "status": "待开始", "note": "未开始", "scope": "system、memory、disks、volumes、inspect；明确对象枚举与覆盖范围。", "tags": "AT24", "up": ["T06", "T08", "T18"], "refs": {"任务契约": "../mvp-plan.md#t20-真实系统状态与对象查询"}},
+{"id": "T21", "parent": "explain", "title": "失败阶段与部分修改解释", "stage": "M3", "status": "待开始", "note": "未开始", "scope": "操作状态机细化、partial_effect、满卷 / I/O 故障材料和用户解释。", "tags": "AT12、AT13、AT14", "up": ["T15", "T19", "T20"], "refs": {"任务契约": "../mvp-plan.md#t21-失败阶段与部分修改解释"}},
+{"id": "T22", "parent": "recovery", "title": "代次、事件缺口与记录淘汰", "stage": "M3", "status": "待开始", "note": "未开始", "scope": "目录代次、ChangeEvent 缺口重查询、boot_id 隔离、操作缓冲区淘汰提示。", "tags": "AT11、AT22", "up": ["T18", "T21"], "refs": {"任务契约": "../mvp-plan.md#t22-代次事件缺口与记录淘汰"}},
+{"id": "T23", "parent": "recovery", "title": "长操作响应与设备故障收口", "stage": "M3", "status": "待开始", "note": "未开始", "scope": "协作分块推进、受限请求等待、超时复位 / 离线与故障后的查询策略。", "tags": "AT15、AT16、AT18", "up": ["T15", "T21", "T22"], "refs": {"任务契约": "../mvp-plan.md#t23-长操作响应与设备故障收口"}},
+{"id": "T24", "parent": "acceptance", "title": "扩展主路径自动化与独立校验", "stage": "M4", "status": "待开始", "note": "未开始", "scope": "实际 host / VM 测试、串口帧格式、时限、非零失败码、独立期望与 GUI 证据关联。", "tags": "AT05、AT06、AT23", "up": ["T19", "T20", "T21", "T22", "T23"], "refs": {"任务契约": "../mvp-plan.md#t24-扩展主路径自动化与独立校验"}},
+{"id": "T25", "parent": "acceptance", "title": "资源、循环与输入响应测量", "stage": "M4", "status": "待开始", "note": "未开始", "scope": "20 次启动关机、100 次复制删除、队列 / 内存 / 渲染及大目录报告。", "tags": "AT17、AT18、AT21", "up": ["T24"], "refs": {"任务契约": "../mvp-plan.md#t25-资源循环与输入响应测量"}},
+{"id": "T26", "parent": "acceptance", "title": "关键故障回归与交互复核", "stage": "M4", "status": "待开始", "note": "未开始", "scope": "异常、只读、满卷、flush、超时、过期对象、覆盖确认和焦点的完整矩阵。", "tags": "AT04、AT07、AT11、AT12、AT13、AT14、AT15、AT16、AT17、AT18、AT22、AT24", "up": ["T24", "T25"], "refs": {"任务契约": "../mvp-plan.md#t26-关键故障回归与交互复核"}},
+{"id": "T27", "parent": "acceptance", "title": "开发镜像候选与范围收口", "stage": "M4", "status": "待开始", "note": "未开始", "scope": "可运行候选、版本 / 环境清单、FR 到 AT 覆盖审查及已知限制。", "tags": "AT23", "up": ["T26"], "refs": {"任务契约": "../mvp-plan.md#t27-开发镜像候选与范围收口"}},
+{"id": "T28", "parent": "install", "title": "完整发行镜像与校验清单", "stage": "M5", "status": "待开始", "note": "未开始", "scope": "标准 1 GiB GPT / ESP / DATA 镜像、实际 image / package 入口；开发盘与产物隔离。", "tags": "AT19、AT23", "up": ["T27"], "refs": {"任务契约": "../mvp-plan.md#t28-完整发行镜像与校验清单"}},
+{"id": "T29", "parent": "install", "title": "Linux Live 安装载体与目标保护", "stage": "M5", "status": "待开始", "note": "未开始", "scope": "选定 Live 来源、依赖 / 许可清单、目标识别和部署薄包装；实际 verify-install 入口。", "tags": "AT19、AT20", "up": ["T28"], "refs": {"任务契约": "../mvp-plan.md#t29-linux-live-安装载体与目标保护"}},
+{"id": "T30", "parent": "install", "title": "安装失败与独立启动验收", "stage": "M5", "status": "待开始", "note": "未开始", "scope": "坏源、非空 / 错容量 / 源目标、写入中断与重新安装的材料和报告。", "tags": "AT19、AT20", "up": ["T29"], "refs": {"任务契约": "../mvp-plan.md#t30-安装失败与独立启动验收"}},
+{"id": "T31", "parent": "install", "title": "整理操作说明与交付来源", "stage": "M5", "status": "待开始", "note": "未开始", "scope": "构建 / 安装 / 使用 / 故障说明、锁定清单、来源与许可、校验文件及候选范围说明。", "tags": "AT23", "up": ["T30"], "refs": {"任务契约": "../mvp-plan.md#t31-整理操作说明与交付来源"}},
+{"id": "T32", "parent": "acceptance", "title": "完整候选端到端复验与交付审查", "stage": "M5", "status": "待开始", "note": "未开始", "scope": "同一候选的 AT01–AT24 报告、自动与人工证据清单、安装后回归及最终 MVP 范围审查。", "tags": "AT01–AT24", "up": ["T31"], "refs": {"任务契约": "../mvp-plan.md#t32-完整候选端到端复验与交付审查"}}
+]}
+</script>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const architecture = JSON.parse(el('architecture').textContent);
+const plan = JSON.parse(el('plan-snapshot').textContent);
+const nodes = [...architecture.nodes, ...plan.tasks];
+const byId = new Map(nodes.map(n => [n.id, n]));
+const children = new Map(nodes.map(n => [n.id, []]));
+const consumers = new Map(nodes.map(n => [n.id, []]));
+for (const n of nodes) {
+  if (n.parent) children.get(n.parent).push(n.id);
+  for (const upstream of n.up || []) consumers.get(upstream).push(n.id);
+}
+const taskIds = new Set(plan.tasks.map(n => n.id));
+const activeTask = plan.tasks.find(n => n.status === '进行中');
+const defaultOpen = activeTask ? lineage(activeTask.id).slice(0, 2) : ['root'];
+let opened = new Set(defaultOpen);
+let selected = 'root';
+let phase = '';
+let zoom = 1;
+const diagram = el('diagram');
+const viewport = el('viewport');
+const search = el('search');
+const status = el('status');
+
+function make(tag, cls, value) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (value) node.textContent = value;
+  return node;
+}
+function button(label, cls, action) {
+  const result = make('button', cls, label);
+  result.type = 'button';
+  result.addEventListener('click', action);
+  return result;
+}
+function badge(state) {
+  const span = make('span', 'state', state);
+  span.dataset.state = state;
+  return span;
+}
+function lineage(id) {
+  const path = [];
+  for (let n = byId.get(id); n; n = byId.get(n.parent)) path.unshift(n.id);
+  return path;
+}
+function title(n) {
+  return taskIds.has(n.id) ? n.id + ' ' + n.title : n.title;
+}
+function section(label) {
+  const node = make('section', 'section');
+  node.append(make('h3', '', label));
+  return node;
+}
+function relations(detail, label, ids) {
+  if (!ids.length) return;
+  const block = section(label);
+  const links = make('div', 'links');
+  for (const id of ids) links.append(button(title(byId.get(id)), 'rel', () => jump(id, true)));
+  block.append(links);
+  detail.append(block);
+}
+function details() {
+  const panel = el('detail');
+  panel.replaceChildren();
+  el('back').disabled = !selected;
+  if (!selected) {
+    panel.append(make('p', 'quiet', '没有符合筛选条件的节点。'));
+    return;
+  }
+  const n = byId.get(selected);
+  const isTask = taskIds.has(selected);
+  const path = lineage(n.id).slice(0, -1).map(id => byId.get(id).title).join(' / ');
+  panel.append(make('div', 'path', path || '项目总览'), make('h2', '', title(n)));
+  const meta = make('div', 'meta');
+  meta.append(badge(n.status), make('span', 'code', n.stage));
+  panel.append(meta, make('p', '', n.note));
+  if (n.id === 'root') {
+    const done = plan.tasks.filter(t => t.status === '本地已验').length;
+    const totals = section('实施任务');
+    totals.append(make('p', '', plan.tasks.length + ' 项任务中，' + done + ' 项已通过各自范围的本地验收。'));
+    panel.append(totals);
+    relations(panel, '进行中的任务', plan.tasks.filter(t => t.status === '进行中').map(t => t.id));
+  }
+  if (n.scope) {
+    const block = section('交付范围');
+    block.append(make('p', '', n.scope));
+    panel.append(block);
+  }
+  if (n.tags || plan.topics[n.id]) {
+    const block = section(isTask ? '关联验收' : '关联需求');
+    block.append(make('p', 'code', n.tags || plan.topics[n.id]));
+    panel.append(block);
+  }
+  relations(panel, isTask ? '上游 · 前置任务' : '上游 · 依赖模块', n.up || []);
+  relations(panel, isTask ? '下游 · 后续任务' : '下游 · 使用方', consumers.get(n.id));
+  const refs = section('依据与实现');
+  for (const [label, url] of Object.entries(n.refs)) {
+    const link = make('a', 'source', label + ' ↗');
+    link.href = url;
+    refs.append(link);
+  }
+  panel.append(refs);
+  relations(panel, '直属节点', children.get(n.id));
+  panel.scrollTop = 0;
+}
+function isMobile() {
+  return window.matchMedia('(max-width: 760px)').matches;
+}
+function selectNode(id, showDetail) {
+  const previous = diagram.querySelector('.selected');
+  if (previous) {
+    previous.classList.remove('selected');
+    previous.querySelector('.pick').setAttribute('aria-pressed', 'false');
+  }
+  selected = id;
+  const card = el('node-' + id);
+  if (card) {
+    card.classList.add('selected');
+    card.querySelector('.pick').setAttribute('aria-pressed', 'true');
+  }
+  history.replaceState(null, '', '#' + id);
+  details();
+  if (showDetail && isMobile()) el('detail').focus();
+}
+function reveal(id, focus) {
+  const card = el('node-' + id);
+  if (!card) return;
+  const rect = card.getBoundingClientRect();
+  const view = viewport.getBoundingClientRect();
+  if (rect.left < view.left || rect.right > view.right || rect.top < view.top || rect.bottom > view.bottom) {
+    viewport.scrollBy(rect.left - view.left - (view.width - rect.width) / 2,
+                      rect.top - view.top - (view.height - rect.height) / 2);
+  }
+  if (focus) card.querySelector('.pick').focus({preventScroll: true});
+}
+function clearFilters() {
+  search.value = status.value = phase = '';
+}
+function jump(id, focus) {
+  if (!byId.has(id)) return;
+  if (!el('node-' + id)) clearFilters();
+  for (const ancestor of lineage(id).slice(0, -1)) opened.add(ancestor);
+  selected = id;
+  draw();
+  selectNode(id, focus);
+  reveal(id, focus && !isMobile());
+}
+function overview() {
+  clearFilters();
+  opened = new Set(defaultOpen);
+  selected = 'root';
+  setZoom(1);
+  draw();
+  selectNode('root', false);
+  viewport.scrollTo(0, 0);
+}
+function fold(id) {
+  if (opened.has(id)) {
+    opened.delete(id);
+    if (lineage(selected).includes(id)) selected = id;
+  } else {
+    opened.add(id);
+  }
+  draw();
+  selectNode(selected, false);
+  el('node-' + id).querySelector('.fold').focus({preventScroll: true});
+  reveal(id, false);
+}
+function branch(n, visible, matches) {
+  const row = make('div', 'group');
+  const card = make('div', 'card');
+  card.id = 'node-' + n.id;
+  card.dataset.id = n.id;
+  if (visible) card.classList.add(matches.has(n.id) ? 'match' : 'context');
+  if (selected === n.id) card.classList.add('selected');
+  const pick = button('', 'pick', () => selectNode(n.id, true));
+  pick.setAttribute('aria-label', title(n) + '，' + n.status);
+  pick.setAttribute('aria-pressed', String(selected === n.id));
+  pick.append(make('span', 'node-name', title(n)));
+  const meta = make('span', 'meta');
+  const stages = n.stage.split(' / ');
+  const compact = stages.length > 2 ? stages[0] + '…' + stages[stages.length - 1] : n.stage;
+  meta.append(badge(n.status), make('span', 'code', compact));
+  pick.append(meta);
+  card.append(pick);
+  row.append(card);
+  const kids = children.get(n.id).filter(id => !visible || visible.has(id));
+  if (kids.length) {
+    const open = visible || opened.has(n.id);
+    if (!visible) {
+      const toggle = button(open ? '−' : '+', 'fold', () => fold(n.id));
+      toggle.setAttribute('aria-label', (open ? '折叠' : '展开') + n.title);
+      toggle.setAttribute('aria-expanded', String(Boolean(open)));
+      card.append(toggle);
+    }
+    if (open) {
+      const list = make('ul', 'branches');
+      for (const id of kids) {
+        const li = make('li', 'limb');
+        li.append(branch(byId.get(id), visible, matches));
+        list.append(li);
+      }
+      row.append(list);
+    }
+  }
+  return row;
+}
+function matchesSearch(n, query) {
+  const fields = [n.id, n.title, n.stage, n.status, n.note, n.scope, n.tags,
+                  plan.topics[n.id], ...Object.values(n.refs)];
+  return fields.join(' ').toLowerCase().includes(query);
+}
+function draw() {
+  const query = search.value.trim().toLowerCase();
+  const filtering = Boolean(query || status.value || phase);
+  const matches = new Set(nodes.filter(n => (!query || matchesSearch(n, query)) &&
+    (!phase || n.stage.split(' / ').includes(phase)) && (!status.value || status.value === n.status)).map(n => n.id));
+  const visible = filtering ? new Set([...matches].flatMap(lineage)) : null;
+  for (const btn of el('phases').children) btn.setAttribute('aria-pressed', String(phase === btn.dataset.phase));
+  el('expand').disabled = filtering;
+  const full = nodes.every(n => !children.get(n.id).length || opened.has(n.id));
+  el('expand').textContent = full ? '收起全树' : '展开全树';
+  diagram.replaceChildren();
+  if (matches.size) {
+    if (!filtering && !selected) selected = 'root';
+    if (filtering && !visible.has(selected)) selected = matches.values().next().value;
+    diagram.append(branch(byId.get('root'), visible, matches));
+  } else {
+    selected = null;
+    const empty = make('div', 'empty');
+    empty.append(make('h3', '', '没有匹配节点'), make('p', 'quiet', '试试模块名称、任务编号或其他状态。'),
+                 button('清除筛选', 'control', overview));
+    diagram.append(empty);
+  }
+  const count = diagram.querySelectorAll('.card').length;
+  el('count').textContent = filtering ? matches.size + ' 项匹配' : count + ' / ' + nodes.length + ' 节点';
+  details();
+}
+function filterChanged() {
+  selected = null;
+  draw();
+  if (selected) {
+    selectNode(selected, false);
+    reveal(selected, false);
+  }
+}
+function setZoom(value) {
+  zoom = Math.max(.5, Math.min(1.6, Math.round(value * 10) / 10));
+  diagram.style.zoom = zoom;
+  el('scale').textContent = Math.round(zoom * 100) + '%';
+  el('minus').disabled = zoom <= .5;
+  el('plus').disabled = zoom >= 1.6;
+}
+el('reviewed').textContent = el('reviewed').dateTime = architecture.reviewed;
+for (const p of architecture.phases) {
+  const btn = button('', 'phase', () => {phase = phase === p.id ? '' : p.id; filterChanged()});
+  btn.dataset.phase = p.id;
+  btn.setAttribute('aria-label', p.id + ' ' + p.title + '，' + p.status);
+  const head = make('span', 'phase-head');
+  head.append(make('b', '', p.id), badge(p.status));
+  btn.append(head, make('span', 'phase-name', p.title));
+  el('phases').append(btn);
+}
+for (const value of new Set(nodes.map(n => n.status))) status.add(new Option(value, value));
+status.addEventListener('change', filterChanged);
+search.addEventListener('input', filterChanged);
+el('reset').addEventListener('click', overview);
+el('expand').addEventListener('click', () => {
+  const full = nodes.every(n => !children.get(n.id).length || opened.has(n.id));
+  opened = new Set(full ? ['root'] : nodes.map(n => n.id));
+  if (full) selected = 'root';
+  draw();
+  selectNode(selected, false);
+  reveal(selected, false);
+});
+el('plus').addEventListener('click', () => {setZoom(zoom + .1); reveal(selected, false)});
+el('minus').addEventListener('click', () => {setZoom(zoom - .1); reveal(selected, false)});
+el('back').addEventListener('click', () => {
+  viewport.scrollIntoView({block: 'center'});
+  reveal(selected, true);
+});
+setZoom(1);
+const initial = location.hash.slice(1);
+if (byId.has(initial)) jump(initial, false);
+else draw();
+</script>
+</body>
+</html>

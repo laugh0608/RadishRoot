@@ -3,8 +3,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -57,6 +59,24 @@ class RepositoryChecks(unittest.TestCase):
         with (self.root / 'CLAUDE.md').open('a') as f:
             f.write('\nDrift\n')
         self.assertIn('AGENTS.md / CLAUDE.md differ', self.errors())
+
+    def test_task_change_requires_fresh_architecture_map(self):
+        plan = self.root / 'docs/mvp-plan.md'
+        changed, count = re.subn(r'(^### T\d+ [^\n]+\n\n)- \[[ x]\] [^\n]+',
+                                 r'\1- [ ] 状态：暂停。合成测试状态。', plan.read_text(),
+                                 count=1, flags=re.M)
+        self.assertEqual(count, 1)
+        plan.write_text(changed)
+        self.assertTrue(any('任务快照与 MVP 规划不符' in error for error in self.errors()))
+        subprocess.run([sys.executable, self.root / 'scripts/sync-architecture-map.py', '--write'],
+                       check=True, capture_output=True)
+        self.assertEqual(self.errors(), [])
+
+    def test_asset_check_condition_cannot_skip_pull_requests(self):
+        def change(workflow):
+            workflow['jobs']['repo-hygiene']['steps'][1]['if'] = 'false'
+        self.mutate_json('.github/workflows/pr-check.yml', change)
+        self.assertIn('binary asset range or PR condition drift', self.errors())
 
     def test_untracked_text_and_links(self):
         (self.root / 'new.md').write_bytes(b'Bad \r\n[broken](missing.md)\r\n')

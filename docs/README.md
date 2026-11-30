@@ -5,6 +5,7 @@
 | 文档 | 唯一职责 |
 | --- | --- |
 | [当前状态](status/current.md) | 实际能力、当前阶段、下一步与临时停止线 |
+| [架构与进度图](architecture/architecture-map.html) | 单文件离线导图，按模块或任务查阶段、直接依赖、实现与证据；[同步约定](governance/agent-collaboration.md#架构与进度图同步) |
 | [产品规划](product-plan.md) | 产品定位、用户价值、长期演进与家族关系 |
 | [MVP 规划](mvp-plan.md) | [五个大专题及子专题地图](mvp-plan.md#capability-map)、[状态来源](mvp-plan.md#planning-state-sources)；第一阶段 FR 范围、架构、UI、M0–M5、任务与 AT 验收的实施基线；工程与引导边界见 [T01 实施契约](mvp-plan.md#t01-实施契约与验证入口)、[T02 实施范围](mvp-plan.md#t02-本批实施范围与验收)、[T03 实施契约](mvp-plan.md#t03-本批实施契约)、[T04 实施契约](mvp-plan.md#t04-本批实施契约)、[T05 实施契约](mvp-plan.md#t05-本批实施契约)、[T06 实施契约](mvp-plan.md#t06-实施契约与验证方案)、[T07 实施契约](mvp-plan.md#t07-实施契约与验证方案)、[T08 实施契约](mvp-plan.md#t08-实施契约与验证方案)、[T09 实施契约](mvp-plan.md#t09-实施契约与验证方案)、[T10 实施契约](mvp-plan.md#t10-实施契约与验证方案)、[T11 实施契约](mvp-plan.md#t11-实施契约与验证方案)和 [T12 实施契约](mvp-plan.md#t12-实施契约与验证方案) |
 | [开发规范](development/standards.md) | 工程风格、工具链、版本、测试与文档组织。含 [M1 演示入口](development/standards.md#t13-m1-自动演示入口)、[Cocoa 人工清单](development/standards.md#t13-cocoa-人工演示入口与清单)、[M2 自动文件工作流](development/standards.md#t18-自动演示与独立读盘)和 [T19 共享查询预检](development/standards.md#t19-共享查询预检) |

@@ -15,6 +15,7 @@ RadishRoot 是以可解释操作与结构化交互为核心的 Rust 实验操作
 
 ## 文档入口
 
+- [架构与进度图](docs/architecture/architecture-map.html) · 在浏览器打开单文件，查看模块树、上下游、里程碑和验收依据。
 - [正式文档导航](docs/README.md)
 - [完整产品规划](docs/product-plan.md)：定位、长期演进、家族关系与产品成功标准。
 - [MVP 项目规划](docs/mvp-plan.md)：技术、架构、UI、范围、32 项任务和 24 项验收。
