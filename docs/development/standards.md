@@ -349,7 +349,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 ### T19 共享查询预检与执行
 
-查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]`、`help` 及 T20 状态源，后段支持 `where`、`select` 和 `sort`。`select` 至多接收 7 列，未加引号的逗号也是词元，其他段最多 8 个词元。整行仍限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
+查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]`、`help` 及 T20 状态源，后段支持 `where`、`select` 和 `sort`。`select` 可选列由上一段的 schema 决定，当前最宽的 `volumes` 为 9 列。该段最多 18 个词元，包含动词、列名和未加引号的逗号。其他段最多 8 个词元，整行限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
 
 `xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
 
@@ -410,6 +410,14 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 ```
 
 入口在普通 release 内核上用工作台创建副本，再通过 COM1 显式覆盖。两次复制期间交叉核对图形和串口的真实查询、操作身份、目录代次和已接受字节，并查验忙碌请求未获得操作 ID。正常关机后独立读回两个文件，比较全部字节、FAT 结构及 DATA 外区域。M4 的固定负载输入延迟由 AT18 单独测量。
+
+### T23 GPT / FAT 故障查询
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-storage-faults --timeout-secs 60
+```
+
+入口使用普通 release 内核与只读引导盘，对三张任务专用 DATA 副本分别改动 GPT 主表 CRC、主备表 CRC 及 FAT 主备 BPB 扇区大小。GPT 两例按只读导出，避免固件启动时写回 GPT。可写宿主块设备另验证 GPT 降级的写入门禁。FAT 例按可写导出，核对服务的离线门禁。工作台与 COM1 必须兑现相同只读或离线策略，保留原挂载错误并继续响应诊断。有效备份例正常关机后独立校验 FAT 路径和字节，离线两例由宿主回收。三盘均比较运行前后的整盘 SHA-256，GPT 两例另以原盘和精确补丁验证故障制作范围。[T23 故障查询契约](../mvp-plan.md#t23-gpt--fat-故障后查询契约)
 
 ## 5. 视觉与数据材料
 

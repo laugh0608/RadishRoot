@@ -382,7 +382,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，整合验收按 T13 状态判断。`package` 与 `verify-install` 随 T24、T29–T31 的实际能力建立。每个入口需给出明确退出码、参数说明、超时和输出位置；不建立默认返回成功的占位入口。开发 shell 包装仅转发至同一 xtask 实现。
+统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。发行打包 `package` 归 T28，安装验证 `verify-install` 归 T29。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
@@ -1087,7 +1087,7 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 **查询源与结果**
 
-首批从两种已有数据读取。命令注册表关联有限的源 schema，字段名区分大小写。串口编码与工作台表格都消费同一份有类型的结果。下表按默认列序列出字段。
+基础查询源为 `ls [path]` 与 `help`。T20 增加 `system`、`memory`、`disks` 和 `volumes`，字段与来源见[状态与对象查询契约](#t20-状态与对象查询契约)。命令注册表关联各源的 schema，字段名区分大小写。串口编码与工作台表格消费同一份有类型的结果。下表按默认列序列出两种基础源的字段。
 
 | 源 | 字段与类型 | 行的来源与顺序 |
 | --- | --- | --- |
@@ -1103,7 +1103,7 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 - 未加引号的 `|` 分隔阶段，保持整行 4096 个 UTF-8 字节的边界。引号内的竖线属于文本，既有单双引号和转义规则继续适用。首段必须是已登记的源，后段只允许以下变换。空段、独立的变换、修改命令和电源命令均拒绝。在第一笔服务调用之前完成**整条**管道的语法、源参数、列名、类型和阶段间 schema 校验。沿用会话的输入历史和命令编号，预检失败产生零次文件操作，也不执行 clear、cd 或关机等会话动作。
 - `where <字段> <比较符> <字面量>` 每段只接收一个比较。字符串字面量加单或双引号；非负十进制整数、`true`、`false`、`null` 不加引号。引号中的 `"10"` 和 `"null"` 均为字符串。整数溢出或类型不匹配在预检时报错。字符串按原 UTF-8 字节，整数按数值比较，支持 `== != < <= > >=`。尖括号仅在该比较符位置有效。布尔与 null 字面量只接受 `== !=`。任何列均可与 null 判等；可空列中的 null 对有序比较不匹配，且只与 null 相等。
 - `select <列1>,<列2>,...` 按给出的顺序投影，至少一列，拒绝未知、空或重复列。每段接收上一段的 schema，已投掉的列不能再次用于筛选或排序。字段之间可用逗号并在逗号两侧留空白。
-- `sort <字段> [asc|desc]` 排一列，省略方向时升序；布尔升序为 false、true。两个方向都将 null 排最后。键相同的行保持**本阶段输入顺序**，跨目录页同样适用。字段顺序和标量值在排序后保持。申报了表源的命令以外，其他现有回复仍使用各自的领域输出；T20 的系统对象随其服务实现另行登记。
+- `sort <字段> [asc|desc]` 排一列，省略方向时升序；布尔升序为 false、true。两个方向都将 null 排最后。键相同的行保持**本阶段输入顺序**，跨目录页同样适用。字段顺序和标量值在排序后保持。其他命令沿用各自的领域输出。
 - 查询错误带从 1 开始的阶段序号、错误类别及相关字段或标记。例如 `ls | select name | sort size_bytes` 在第 3 段指出不可见的 `size_bytes`，空目录也如此。`write x y | select name` 与 `ls | rm x` 分别在第 1、2 段拒绝且两者都不读写卷。容量错误指出行数或字节数、对应上限及已确认的超限量；提前停止时仅报告已观察值。服务错误保留原错误阶段、对象和副作用。
 
 **查询容量、展示与失败**
@@ -1143,7 +1143,7 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 | `system` | `name`、`version`、`boot_id`、`runtime` | 当前 RadishRoot 会话一行。构建版本来自 workspace 包，启动身份来自共享服务，`runtime` 表示 `kernel` 或 `host`。 |
 | `memory` | `scope`、`total_bytes`、`tracked_bytes`、`allocated_bytes` | 按 `usable-frames`、`heap` 两行报告实测范围。宿主缺少 guest 分配器时三列数值均为 null。帧统计的分母限已校验 Usable 字节，堆页已计入物理帧。 |
 | `disks` | `id`、`scope`、`capacity_bytes`、`read_only`、`flush_support`、`mount_state` | 枚举 FileService 后端管理的 `managed-data-disk`，使用 GPT 磁盘 GUID 和块设备实际容量及能力。整盘的挂载列为 null。引导设备及其 ESP 在此枚举范围之外。 |
-| `volumes` | `id`、`disk_id`、`capacity_bytes`、`read_only`、`flush_support`、`mount_state`、`failure_operation` | 枚举 FileService 的 DATA 卷。读取 GPT 分区身份、容量、组合后的只读策略及实时服务状态。`unchecked` 表示未完成挂载核验，`ready` 表示服务可使用，`offline` 表示停止提供文件请求。导致离线的操作 ID 已知时随卷保留。 |
+| `volumes` | `id`、`disk_id`、`capacity_bytes`、`read_only`、`flush_support`、`mount_state`、`failure_operation`、`gpt_primary_issue`、`gpt_backup_issue` | 枚举 FileService 的 DATA 卷。读取 GPT 分区身份、容量、组合后的只读策略及实时服务状态。`unchecked` 表示未完成挂载核验，`ready` 表示服务可使用，`offline` 表示停止提供文件请求。导致离线的操作 ID 已知时随卷保留。GPT 问题列提供对应副本的结构错误，副本有效时为空。 |
 
 `inspect system`、`inspect memory <usable-frames|heap>`、`inspect disk <id>` 和 `inspect volume <id>` 返回对应的一行当前状态。对象 ID 沿用 32 位十六进制字节投影，磁盘与卷身份按参数类型区分。格式正确但不存在的对象返回 `ObjectUnavailable`。`inspect operation <boot-hex:sequence>` 复用 `explain` 原详情及启动身份校验。离线卷的 `inspect` 可通过工作台 Details 打开同一失败操作，串口可用 `failure_operation` 查询同一记录。记录被淘汰时沿用已有的不可用提示。`inspect` 单独执行，状态和对象查询的回复不创建新操作。
 
@@ -1184,7 +1184,7 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ### T23 长操作响应与设备故障收口
 
-- [ ] 状态：进行中。块请求超时、复位边界和复制协作已通过本地验收。真实 QEMU 核对两端在复制期间查询原操作以及关机后的独立读盘。GPT / FAT 故障后的工作台查询矩阵继续收口。见[超时验收](development/environment.md#245-t23-块请求超时与-dma-实际验收)与[复制协作验收](development/environment.md#246-t23-复制协作与双端查询实际验收)。
+- [x] 状态：块请求超时、DMA 隔离、复制协作及 AT15 三种盘面故障均通过本地验收。工作台和 COM1 可在复制期间查询进度，或在 GPT / FAT 故障后查回原始诊断。见[超时验收](development/environment.md#245-t23-块请求超时与-dma-实际验收)、[复制协作验收](development/environment.md#246-t23-复制协作与双端查询实际验收)和[AT15 故障矩阵](development/environment.md#247-t23-gpt--fat-故障查询实际验收)。
 
 预计 3 人日 · 前置：T15、T21、T22 · 验收关联：AT15、AT16、AT18
 
@@ -1202,6 +1202,12 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 - 来宾的 `cp` 和工作台文件区复制使用同一 FileService 操作。受理后保留原 ID，单次 FAT 挂载仍拥有源和目标。每接受最多 4096 字节，就交还一次有界的工作台和 COM1 输入处理机会。复制命令在原操作终态返回结果。后提交的诊断可以先返回，`command_id` 仍按提交顺序分配。活动进度来自 FAT 接受的负载字节，`operations` 和 `inspect operation` 查询同一记录。
 - 复制期间继续提供不访问磁盘的状态及诊断查询，文件区继续显示最近一次目录快照。新的磁盘访问、电源请求和第二份复制在接触后端之前以 `Busy` 拒绝。复制失败继续锁存首错和已知部分修改。直到文件、卷、卸载和最终 flush 都完成，才发布成功及新目录引用。
+
+#### T23 GPT / FAT 故障后查询契约
+
+- GPT 仅有一个副本有效时，使用已验证的磁盘与分区身份，只读访问 DATA。工作台标出降级及副本错误，工作台和 COM1 的卷查询都报告错误副本及原结构问题。
+- GPT 结构错误导致布局无法确认时，普通启动在确认设备停止后提供工作台和 COM1 的系统、内存及操作查询。首次 DATA 请求保留挂载阶段的原 GPT 错误，文件区可直接打开该操作。磁盘与卷枚举为空，原始设备能力仍保留于启动探测。后续 DATA 及正常电源请求显式报离线。读取 GPT 时发生的块设备 I/O 错误仍走启动存储故障路径。
+- GPT 有效但 FAT 无法挂载时，保留磁盘与卷身份，卷状态为 `offline`，并指向原 FAT 错误的操作。两个诊断入口均可查看该记录以及系统与内存；离线诊断保持数据原样，等待宿主结束任务专用虚拟机。
 
 M3 退出：本阶段全部任务满足各自通过条件，证据记录于当前状态指向的报告；发现 P0 / P1 缺陷先修复，不以文档数量或局部编译通过晋级。
 
