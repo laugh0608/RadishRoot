@@ -98,6 +98,7 @@ pub(super) fn write_payload<IO: fatfs::ReadWriteSeek<Error = stream::Error>>(
         }
         file.flush().map_err(error)?;
         state.check().map_err(Cause::Stream)?;
+        progress.record.partial_effect.target_state = Some(TargetState::Present);
         progress.completed();
         Ok(output)
     })();

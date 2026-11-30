@@ -371,6 +371,26 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 入口用普通 release 内核启动两次无窗口 QEMU。健康只读盘核对正常状态、成功与失败详情及自然关机。第二张专用盘只在宿主制造 DATA BPB 损坏，guest 验证挂载失败仍可查询状态并打开原始记录，由宿主回收。分别保留实际 COM1 回复、工作台帧、适用帧的宿主重放、驱动与分配器日志和整盘摘要。健康只读盘另做独立 FAT 读盘。
 
+### T21 写入失败与独立读盘
+
+`xtask test --host` 核对覆盖中途的写入字节、一次挂载的扫描预算、最终 flush 的首错、目录代次和工作台详情。详情与失败回复共用原操作记录。目标状态来自文件同步阶段，持久化由最终设备 flush 确认。[T21 写入失败与目标状态契约](../mvp-plan.md#t21-写入失败与目标状态契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-write-failures --timeout-secs 60
+```
+
+入口为四个无窗口场景分别准备专用 DATA。普通 release 内核在一个仅剩一簇的 FAT32 文件系统上创建复制目标。独立读取两份 FAT 和最后一簇的负载。其余三个场景使用 boot-test 内核，分别注入覆盖复制的第二组写入、文件同步和最终设备 flush 失败。每个场景核对立即回复、Details、COM1 原操作、目录刷新失败、关机和重启拒绝，以及仍可查询的离线卷。QEMU 由宿主回收，退出后再以只读方式核对目标、无关文件、FAT 结构和 DATA 外字节。
+
+### T22 变更缺口、操作记录与启动身份
+
+`xtask test --host` 验证第 256 条和第 257 条操作、长路径容量、阶段事件淘汰，以及电源原记录保留。操作清单和详情分配失败时返回 `ResourceLimit`。对合法同启动 ID，`OperationEvicted` 表示记录已离开缓冲区，`OperationUnavailable` 表示该编号从未分配。异启动 ID 返回 `ForeignBoot`。[T22 保留与恢复契约](../mvp-plan.md#t22-保留与恢复契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-recovery --timeout-secs 60
+```
+
+首轮使用 boot-test 内核暂停工作台消费变更。COM1 经共享 Shell 执行 33 次真实写入，填满变更历史后恢复订阅，用独立预期核对重查目录和旧终端结果。随后填到第 257 条操作，对比保留范围和两端的淘汰提示。两次启动均要求 QMP 确认正常关机。第一次退出后独立读盘，第二次使用普通 release 内核只读打开同一 DATA，核对相同序号下新旧启动身份和整盘摘要。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

@@ -76,6 +76,11 @@ impl<B: Backend> FileService<B> {
             State::Prepared(a, id) | State::Stopped(a, id) | State::Requested(a, id) => (a, id),
             _ => return,
         };
+        let last_completed = self
+            .operations
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.last_completed);
         self.power = State::Failed(a, id);
         self.power_transition(
             stage,
@@ -83,6 +88,7 @@ impl<B: Backend> FileService<B> {
             Some(SystemError {
                 code: cause.code(),
                 stage,
+                last_completed,
                 object: Some(Path::root()),
                 source: None,
                 cause,

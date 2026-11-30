@@ -99,6 +99,8 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         && !mode.starts_with("t11-")
         && !mode.starts_with("t12-")
         && mode != "t15-copy-fail"
+        && mode != crate::file_runtime::WRITE_FLUSH_FAILURE
+        && mode != crate::file_runtime::CHANGE_GAP
     {
         emit(serial, format_args!("RR:T02:INJECT case={mode}\n"));
     }
@@ -269,6 +271,8 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         "t12-platform-fail",
         "t12-readonly",
         "t15-copy-fail",
+        crate::file_runtime::WRITE_FLUSH_FAILURE,
+        crate::file_runtime::CHANGE_GAP,
     ]
     .contains(&mode)
     {

@@ -135,10 +135,12 @@ fn power_prepare_stop_and_request_preserve_identity_and_never_claim_completed_po
     ));
     files.power_requested();
     assert_eq!(files.power(), State::Prepared(Action::Shutdown, id));
-    for _ in 0..40 {
+    for _ in 0..260 {
         shell.execute("ls", &mut files).unwrap().result.unwrap();
     }
     assert!(files.operations.iter().any(|r| r.id == id));
+    assert_eq!(files.operations.iter().len(), 256);
+    assert_eq!(files.operations.evicted, 5);
     let before = files.backend.device.log.len();
     let rejected = shell.execute("write late.txt x", &mut files).unwrap();
     assert!(matches!(

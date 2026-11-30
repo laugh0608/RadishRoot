@@ -73,14 +73,6 @@ fn make_room(
 fn path_bytes(path: Option<&Path>) -> usize {
     path.map_or(0, |p| p.capacity())
 }
-fn error_bytes(error: &SystemError) -> usize {
-    path_bytes(error.object.as_ref()) + path_bytes(error.source.as_ref())
-}
-fn record_bytes(r: &OperationRecord) -> usize {
-    path_bytes(r.target.as_ref())
-        + path_bytes(r.source.as_ref())
-        + r.error.as_ref().map_or(0, error_bytes)
-}
 fn reply_bytes(r: &shell::Reply) -> usize {
     match &r.result {
         Ok(shell::Output::History(rows)) => rows.allocated_bytes(),
@@ -104,12 +96,15 @@ fn reply_bytes(r: &shell::Reply) -> usize {
         ) => path_bytes(Some(source)) + path_bytes(Some(&target.path)),
         Ok(shell::Output::Operations { records, .. }) => {
             records.capacity() * core::mem::size_of::<OperationRecord>()
-                + records.iter().map(record_bytes).sum::<usize>()
+                + records
+                    .iter()
+                    .map(OperationRecord::path_bytes)
+                    .sum::<usize>()
         }
         Ok(shell::Output::Explanation { record, events, .. }) => {
-            record_bytes(record) + events.capacity() * core::mem::size_of::<OperationEvent>()
+            record.path_bytes() + events.capacity() * core::mem::size_of::<OperationEvent>()
         }
-        Err(shell::Error::Service(e)) => error_bytes(e),
+        Err(shell::Error::Service(e)) => e.path_bytes(),
         Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => e.token.capacity(),
         _ => 0,
     }

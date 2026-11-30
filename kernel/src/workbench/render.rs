@@ -824,9 +824,14 @@ impl View {
                 UpdateState::Idle => String::from(
                     "Names: ASCII glyphs; '?' preserves original UTF-8. Lists follow service changes.",
                 ),
-                UpdateState::Refreshing(UpdateReason::MissedEvents)
-                | UpdateState::Refreshed(UpdateReason::MissedEvents) => String::from(
-                    "Change events missed: directory re-queried; unknown targets are not inferred.",
+                UpdateState::Refreshing(UpdateReason::MissedEvents) => {
+                    String::from("Change events missed. Re-querying the first directory page.")
+                }
+                UpdateState::Refreshed(UpdateReason::MissedEvents) => {
+                    String::from("Change events missed. Directory refreshed from the first page.")
+                }
+                UpdateState::Failed(UpdateReason::MissedEvents) => String::from(
+                    "Change events missed. Directory re-query failed. Use Refresh to retry.",
                 ),
                 UpdateState::Refreshing(UpdateReason::NewService)
                 | UpdateState::Refreshed(UpdateReason::NewService) => String::from(

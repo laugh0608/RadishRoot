@@ -9,13 +9,32 @@ disk="/disk/disk.raw@@$offset"
 cd /output
 dpkg-query -W -f='${Package}\t${Version}\n' mtools dosfstools
 case "$mode" in
-  prepare)
+  prepare|prepare-near-full)
+    if [ "$mode" = prepare-near-full ]; then
+      # 保留 GPT 分区边界，在专用 DATA 内格式化一个较小的合法 FAT32 文件系统。
+      test "$length" -ge 37748736
+      test "$((offset % 512))" -eq 0
+      disk=near-full.fat
+      test ! -e "$disk"
+      truncate -s 37748736 "$disk"
+      mkfs.fat -F 32 -S 512 -s 1 -i 52524655 -n RRTEST "$disk"
+    fi
     while IFS= read -r name; do
       mmd -i "$disk" "::/$name"
     done < /inputs/directories.txt
     while IFS="$(printf '\t')" read -r id name; do
       mcopy -i "$disk" "/inputs/$id.bin" "::/$name"
     done < /inputs/files.tsv
+    if [ "$mode" = prepare-near-full ]; then
+      mdir -i "$disk" ::/ > free-before-fill.txt
+      free=$(sed -n 's/^[[:space:]]*\([0-9 ][0-9 ]*\) bytes free[[:space:]]*$/\1/p' free-before-fill.txt | tr -d ' ')
+      test "$free" -gt 512
+      truncate -s "$((free - 512))" fill.bin
+      mcopy -i "$disk" fill.bin ::/fill.bin
+      mdir -i "$disk" ::/ > free-after-fill.txt
+      fsck.fat -n "$disk" > fixture-fsck.txt
+      dd if="$disk" of=/disk/disk.raw bs=512 seek="$((offset / 512))" conv=notrunc status=none
+    fi
     ;;
   verify|observe|observe-file|observe-copy)
     mdir -b -s -i "$disk" ::/ > paths.txt

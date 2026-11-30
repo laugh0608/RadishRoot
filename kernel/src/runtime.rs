@@ -21,7 +21,9 @@ pub fn initialize(serial: &mut Serial, facts: &Facts) -> Result<(), &'static str
                 || facts.mode.starts_with("t09-")
                 || facts.mode.starts_with("t10-")
                 || (facts.mode.starts_with("t11-") || facts.mode.starts_with("t12-"))
-                || facts.mode == "t15-copy-fail")
+                || facts.mode == "t15-copy-fail"
+                || facts.mode == crate::file_runtime::WRITE_FLUSH_FAILURE
+                || facts.mode == crate::file_runtime::CHANGE_GAP)
         {
             "normal"
         } else {

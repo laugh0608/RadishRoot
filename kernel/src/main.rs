@@ -64,6 +64,8 @@ pub extern "C" fn _start() -> ! {
                     || facts.mode.starts_with("t10-")
                     || (facts.mode.starts_with("t11-") || facts.mode.starts_with("t12-"))
                     || facts.mode == "t15-copy-fail"
+                    || facts.mode == file_runtime::WRITE_FLUSH_FAILURE
+                    || facts.mode == file_runtime::CHANGE_GAP
                 {
                     match t04::probe(&mut serial, device) {
                         Ok(disk) => file_runtime::run(&mut serial, disk, &facts),

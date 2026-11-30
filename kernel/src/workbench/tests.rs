@@ -992,9 +992,23 @@ fn event_gap_is_visible_and_consumed_event_eviction_is_not_a_gap() {
         v.update,
         UpdateState::Refreshing(UpdateReason::MissedEvents)
     );
+    files
+        .execute(
+            &Path::root(),
+            Request::CreateText {
+                path: "arrived-before-requery",
+                text: "x",
+            },
+        )
+        .unwrap()
+        .result
+        .unwrap();
+    v.observe_changes(&files);
     settle(&mut v, &mut files);
     assert_eq!(v.update, UpdateState::Refreshed(UpdateReason::MissedEvents));
     assert!(v.change_operation.is_none());
+    assert_eq!(v.list_generation, 41);
+    assert_eq!(v.page.as_ref().unwrap().entries.len(), 41);
     for i in 0..40 {
         let r = files
             .execute(
@@ -1035,6 +1049,15 @@ fn partial_write_triggers_failed_refresh_and_details_keep_original_write() {
             ..
         }))
     ));
+    let result = v.output_text().lines.join("\n");
+    for line in [
+        "FAILED Io at FileSync",
+        "Bytes accepted: 7",
+        "Target state: unknown",
+        "Persistence: unknown",
+    ] {
+        assert!(result.contains(line), "{result}");
+    }
     v.activate(Focus::Files);
     v.execute_pending(&mut files);
     let Ok(shell::Output::Explanation { record, .. }) = &v.details.as_ref().unwrap().result else {
@@ -1045,6 +1068,12 @@ fn partial_write_triggers_failed_refresh_and_details_keep_original_write() {
         (id, Status::Failed, Stage::FileSync)
     );
     assert!(!record.partial_effect.persistence_confirmed);
+    assert_eq!(record.last_completed, Some(Stage::Write));
+    let details = v.detail_text().lines.join("\n");
+    assert!(
+        details.contains("Target state: unknown") && details.contains("Persistence: unknown"),
+        "{details}"
+    );
     assert!(matches!(
         &v.results.back().unwrap().reply.result,
         Err(shell::Error::Service(SystemError {

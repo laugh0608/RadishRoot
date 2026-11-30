@@ -189,6 +189,8 @@ pub(super) fn create_display(
         "t12-platform-fail",
         "t12-readonly",
         "t15-copy-fail",
+        crate::vm_workbench::write_failures::WRITE_FLUSH,
+        crate::vm_workbench::recovery::CHANGE_GAP,
     ]
     .contains(&fault)
     {

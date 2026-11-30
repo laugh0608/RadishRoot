@@ -120,6 +120,7 @@ pub(super) fn tools_with_files(
     check: FatCheck<'_>,
 ) -> Result<PathBuf> {
     let mode = check.mode;
+    let prepare = matches!(mode, "prepare" | "prepare-near-full");
     let expected = check.files;
     let directory = process::unique_directory(&runner.dir, "fat-tools")?;
     let inputs = directory.join("inputs");
@@ -143,7 +144,7 @@ pub(super) fn tools_with_files(
         index.push_str(&format!("{id}\t{}\n", e.path));
     }
     fs::write(inputs.join("files.tsv"), index)?;
-    if mode == "prepare" {
+    if prepare {
         let mut directories = File::create(inputs.join("directories.txt"))?;
         for name in &check.directories {
             writeln!(directories, "{name}")?;
@@ -184,7 +185,7 @@ pub(super) fn tools_with_files(
         "type=bind,src={},dst=/disk/{}{}",
         disk.display(),
         "disk.raw",
-        if mode == "prepare" { "" } else { ",readonly" }
+        if prepare { "" } else { ",readonly" }
     ))
     .arg("--mount")
     .arg(format!("type=bind,src={},dst=/output", output.display()))

@@ -6,6 +6,9 @@ use radishroot_kernel::{
     storage::gpt,
 };
 pub type Service<'a> = FileService<FatBackend<'a, Driver>>;
+pub(crate) const WRITE_FLUSH_FAILURE: &str = "t21-write-flush";
+pub(crate) const CHANGE_GAP: &str = "t22-change-gap";
+pub(crate) const GAP_RESUME_GENERATION: u64 = 33;
 pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
     let id = platform_identity::read().unwrap_or_else(|code| {
         crate::interrupts::fatal(format_args!("RR:T08:FAIL code={code} stage=identity\n"))
@@ -38,6 +41,13 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
                 "RR:T15:INJECTION stage=Copy after_first_chunk=1 mechanism=adapter-once"
             );
         }
+        if facts.mode == WRITE_FLUSH_FAILURE {
+            backend.inject(radishroot_kernel::services::Stage::DeviceFlush);
+            let _ = writeln!(
+                serial,
+                "RR:T21:INJECTION stage=DeviceFlush mechanism=adapter-once"
+            );
+        }
         let sync_failure = match facts.mode {
             "t12-volume-fail" => Some(radishroot_kernel::services::Stage::VolumeSync),
             "t12-flush-fail" => Some(radishroot_kernel::services::Stage::DeviceFlush),
@@ -52,7 +62,17 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
         }
         backend
     };
-    let mut files = FileService::new(backend, id).expect("verified nonzero identities");
+    let mut files = FileService::new(backend, id).unwrap_or_else(|code| {
+        crate::interrupts::fatal(format_args!(
+            "RR:T08:FAIL code={code:?} stage=service-init\n"
+        ))
+    });
+    if cfg!(feature = "boot-test") && facts.mode == CHANGE_GAP {
+        let _ = writeln!(
+            serial,
+            "RR:T22:INJECTION pause_subscriber_until={GAP_RESUME_GENERATION}"
+        );
+    }
     let reply = files
         .execute(
             &Path::root(),

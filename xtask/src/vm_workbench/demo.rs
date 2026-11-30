@@ -9,6 +9,7 @@ use crate::{
     vm_fat::{self, Expected, FatCheck},
     vm_storage,
 };
+pub(super) use workflow::ink;
 
 const NAME: &str = "hello.txt";
 const TARGET: &str = "/data/hello.txt";

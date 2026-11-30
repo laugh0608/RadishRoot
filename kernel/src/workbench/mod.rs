@@ -868,6 +868,27 @@ impl View {
         text
     }
 }
+fn describe_effect(text: &mut Text, effect: PartialEffect) {
+    if let Some(state) = effect.target_state {
+        let _ = writeln!(text, "Bytes accepted: {}", effect.written_bytes);
+        let _ = writeln!(text, "Target state: {}", state.name());
+    }
+    if effect.created {
+        let _ = writeln!(text, "Create step completed.");
+    }
+    if effect.target_truncated {
+        let _ = writeln!(text, "Truncate step completed.");
+    }
+    if effect.may_have_changed && effect.target_state.is_none() {
+        let _ = writeln!(text, "Target may have changed.");
+    }
+    if effect.persistence_confirmed {
+        let _ = writeln!(text, "Persistence: confirmed");
+    } else if effect.target_state.is_some() || effect.may_have_changed || effect.created {
+        let _ = writeln!(text, "Persistence: unknown");
+    }
+}
+
 fn describe(text: &mut Text, reply: &shell::Reply) {
     if let Some(id) = reply.operation_id {
         let _ = writeln!(text, "Operation {id}");
@@ -875,16 +896,17 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
     match &reply.result {
         Err(shell::Error::Service(e)) => {
             let _ = writeln!(text, "FAILED {:?} at {:?}", e.code, e.stage);
+            if let Some(stage) = e.last_completed {
+                let _ = writeln!(text, "Last completed: {stage:?}");
+            }
+            if let Some(target) = &e.object {
+                let _ = writeln!(text, "Target: {}", target.as_str());
+            }
             if let Some(source) = &e.source {
                 let _ = writeln!(text, "Source: {}", source.as_str());
             }
-            let _ = writeln!(
-                text,
-                "Target: {:?}\nCause: {:?}\nEffects: {:?}",
-                e.object.as_ref().map(Path::as_str),
-                e.cause,
-                e.partial_effect
-            );
+            describe_effect(text, e.partial_effect);
+            let _ = writeln!(text, "Cause: {:?}", e.cause);
         }
         Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => {
             let _ = writeln!(text, "Query stage {}: {:?} {:?}", e.stage, e.code, e.token);
@@ -903,6 +925,15 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
                 kind.name(),
                 u128::from_be_bytes(*id)
             );
+        }
+        Err(shell::Error::OperationEvicted { evicted }) => {
+            let _ = writeln!(text, "Operation record evicted. Records evicted: {evicted}");
+        }
+        Err(shell::Error::OperationUnavailable { .. }) => {
+            let _ = writeln!(text, "Operation ID does not exist in this boot.");
+        }
+        Err(shell::Error::ForeignBoot) => {
+            let _ = writeln!(text, "Operation belongs to a different boot.");
         }
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");
@@ -1011,22 +1042,28 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
         }) => {
             let _ = writeln!(
                 text,
-                "Operation {:032x}:{}\n{:?} at {:?}; last={:?}",
+                "Operation {:032x}:{}\n{:?} at {:?}",
                 u128::from_be_bytes(record.id.boot.0),
                 record.id.sequence,
                 record.status,
                 record.stage,
-                record.last_completed,
             );
+            if let Some(stage) = record.last_completed {
+                let _ = writeln!(text, "Last completed: {stage:?}");
+            }
+            if let Some(target) = &record.target {
+                let _ = writeln!(text, "Target: {}", target.as_str());
+            }
             if let Some(source) = &record.source {
                 let _ = writeln!(text, "Source: {}", source.as_str());
             }
+            describe_effect(text, record.partial_effect);
+            if let Some(error) = &record.error {
+                let _ = writeln!(text, "Error: {:?}\nCause: {:?}", error.code, error.cause);
+            }
             let _ = writeln!(
                 text,
-                "Target: {:?}\nEffects: {:?}\nError: {:?}\nEvents evicted: {events_evicted}",
-                record.target.as_ref().map(Path::as_str),
-                record.partial_effect,
-                record.error
+                "Stage events evicted across operations: {events_evicted}"
             );
             if let Some(total) = record.total_bytes {
                 let _ = writeln!(

@@ -71,7 +71,20 @@ fn effect(w: &mut impl Write, e: PartialEffect) -> fmt::Result {
     if e.target_truncated {
         w.write_str(",\"target_truncated\":true")?;
     }
+    if let (Some(state), Some(persistence)) = (e.target_state, e.persistence_state()) {
+        write!(
+            w,
+            ",\"target_state\":\"{}\",\"persistence\":\"{persistence}\"",
+            state.name()
+        )?;
+    }
     w.write_char('}')
+}
+fn stage(w: &mut impl Write, value: Option<Stage>) -> fmt::Result {
+    match value {
+        Some(stage) => write!(w, "\"{stage:?}\""),
+        None => w.write_str("null"),
+    }
 }
 fn service_error(w: &mut impl Write, e: &SystemError) -> fmt::Result {
     write!(
@@ -90,6 +103,8 @@ fn service_error(w: &mut impl Write, e: &SystemError) -> fmt::Result {
     }
     w.write_str(",\"cause\":")?;
     string(w, &alloc::format!("{:?}", e.cause))?;
+    w.write_str(",\"last_completed\":")?;
+    stage(w, e.last_completed)?;
     w.write_str(",\"partial_effect\":")?;
     effect(w, e.partial_effect)?;
     w.write_char('}')
@@ -102,11 +117,7 @@ fn record(w: &mut impl Write, r: &OperationRecord) -> fmt::Result {
         ",\"request_kind\":\"{:?}\",\"stage\":\"{:?}\",\"status\":\"{:?}\",\"last_completed\":",
         r.request_kind, r.stage, r.status
     )?;
-    if let Some(stage) = r.last_completed {
-        write!(w, "\"{stage:?}\"")?
-    } else {
-        w.write_str("null")?
-    }
+    stage(w, r.last_completed)?;
     w.write_str(",\"target\":")?;
     if let Some(p) = &r.target {
         string(w, p.as_str())?
@@ -199,6 +210,9 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                     w,
                     "{{\"kind\":\"OperationUnavailable\",\"evicted\":{evicted}}}"
                 )?,
+                Error::OperationEvicted { evicted } => {
+                    write!(w, "{{\"kind\":\"OperationEvicted\",\"evicted\":{evicted}}}")?
+                }
                 Error::ObjectUnavailable { kind, id } => write!(
                     w,
                     "{{\"kind\":\"ObjectUnavailable\",\"object\":\"{}\",\"id\":\"{:032x}\"}}",

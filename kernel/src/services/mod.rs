@@ -11,7 +11,8 @@ pub use types::*;
 pub const PAGE_SIZE: usize = 200;
 pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_ENTRIES: u32 = 4096;
-const RECORDS: usize = 32;
+const RECORDS: usize = 256;
+const RECORD_PATH_BYTES: usize = 128 * 1024;
 const EVENTS: usize = 128;
 const CHANGES: usize = 32;
 
@@ -35,7 +36,7 @@ impl<T> History<T> {
         }
         self.entries.push_back(item);
     }
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &T> {
         self.entries.iter()
     }
 }
@@ -135,6 +136,11 @@ impl<B: Backend> FileService<B> {
         if boot.0 == [0; 16] || volume.id.0 == [0; 16] {
             return Err(Code::InvalidArgument);
         }
+        let mut operations = History::new(RECORDS);
+        operations
+            .entries
+            .try_reserve_exact(RECORDS)
+            .map_err(|_| Code::ResourceLimit)?;
         Ok(Self {
             backend,
             boot,
@@ -143,7 +149,7 @@ impl<B: Backend> FileService<B> {
             generation: 0,
             next_operation: 1,
             next_event: 1,
-            operations: History::new(RECORDS),
+            operations,
             events: History::new(EVENTS),
             changes: History::new(CHANGES),
             power: power::State::Running,
@@ -160,6 +166,18 @@ impl<B: Backend> FileService<B> {
     }
     pub fn volume_failure(&self) -> Option<OperationId> {
         self.volume_failure
+    }
+    pub fn operation(&self, id: OperationId) -> Result<&OperationRecord, OperationLookupError> {
+        if id.boot != self.boot {
+            return Err(OperationLookupError::ForeignBoot);
+        }
+        if id.sequence == 0 || id.sequence >= self.next_operation {
+            return Err(OperationLookupError::Unavailable);
+        }
+        self.operations
+            .iter()
+            .find(|record| record.id == id)
+            .ok_or(OperationLookupError::Evicted)
     }
     fn take_volume_offline(&mut self, failure: Option<OperationId>) {
         if self.volume.mount_state != MountState::Offline {
@@ -401,7 +419,9 @@ impl<B: Backend> FileService<B> {
             self.volume.mount_state = MountState::Ready;
         }
         let effect = progress.record.partial_effect;
-        if request.mutates() && (effect.may_have_changed || effect.created) {
+        if request.mutates()
+            && (effect.may_have_changed || effect.created || effect.target_truncated)
+        {
             self.generation += 1; // 修改请求在 IO 前已拒绝耗尽的代次。
             let path = progress
                 .record
@@ -535,6 +555,7 @@ impl<B: Backend> FileService<B> {
                 let error = SystemError {
                     code: cause.code(),
                     stage: progress.record.stage,
+                    last_completed: progress.record.last_completed,
                     object: progress.record.target.clone(),
                     source: progress.record.source.clone(),
                     cause,
@@ -560,7 +581,15 @@ impl<B: Backend> FileService<B> {
             });
             self.next_event += 1;
         }
-        // 电源错误与后续平台阶段需要更新原记录；诊断洪流不能在请求完成前挤掉它。
+        self.record_operation(progress.record);
+        Ok(Reply {
+            operation_id: id,
+            result,
+        })
+    }
+
+    fn record_operation(&mut self, record: OperationRecord) {
+        // 为后续电源错误的路径保留空间，诊断洪流不能挤掉电源状态机的原记录。
         let pinned = match self.power {
             power::State::Preparing(_, id)
             | power::State::Prepared(_, id)
@@ -569,21 +598,29 @@ impl<B: Backend> FileService<B> {
             | power::State::Failed(_, id) => Some(id),
             power::State::Running => None,
         };
-        if self.operations.entries.len() == self.operations.capacity
-            && self
+        let mut path_bytes = self
+            .operations
+            .iter()
+            .map(OperationRecord::path_bytes)
+            .sum::<usize>()
+            + record.path_bytes();
+        while self.operations.entries.len() == self.operations.capacity
+            || path_bytes > RECORD_PATH_BYTES - path::PATH_BYTES
+        {
+            let preserve_front = self
                 .operations
                 .entries
                 .front()
-                .is_some_and(|r| Some(r.id) == pinned)
-        {
-            self.operations.entries.remove(1);
+                .is_some_and(|r| Some(r.id) == pinned);
+            let removed = self
+                .operations
+                .entries
+                .remove(usize::from(preserve_front))
+                .expect("one record and the pinned power record fit the path budget");
+            path_bytes -= removed.path_bytes();
             self.operations.evicted = self.operations.evicted.saturating_add(1);
         }
-        self.operations.push(progress.record);
-        Ok(Reply {
-            operation_id: id,
-            result,
-        })
+        self.operations.push(record);
     }
 }
 #[cfg(test)]

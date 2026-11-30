@@ -404,7 +404,17 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
             }
             Ok(data)
         });
-        progress.record.partial_effect.may_have_changed = state.writes() > 0;
+        let effect = &mut progress.record.partial_effect;
+        effect.may_have_changed = state.writes() > 0;
+        if matches!(
+            request,
+            BackendRequest::CreateText(_)
+                | BackendRequest::OverwriteText(_)
+                | BackendRequest::Copy { .. }
+        ) && (effect.may_have_changed || effect.created || effect.target_truncated)
+        {
+            effect.target_state.get_or_insert(TargetState::Unknown);
+        }
         result
     }
 }

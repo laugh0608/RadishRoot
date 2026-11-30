@@ -236,7 +236,11 @@ impl Graphics {
                     writeln!(serial).map_err(|_| "SERIAL")?;
                 }
             }
-            if view.observe_changes(files) {
+            // 验收时暂停消费变更，串口仍经正常服务入口产生真实事件。
+            let pause_subscription = cfg!(feature = "boot-test")
+                && self.mode == crate::file_runtime::CHANGE_GAP
+                && files.generation() < crate::file_runtime::GAP_RESUME_GENERATION;
+            if !pause_subscription && view.observe_changes(files) {
                 writeln!(serial, "RR:T10:STEP observe").map_err(|_| "SERIAL")?;
             }
             if view.list_operation != before_list {

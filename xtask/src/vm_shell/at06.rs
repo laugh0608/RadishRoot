@@ -146,7 +146,7 @@ pub(super) fn trace(s: &str, id: [u8; 16]) -> Result<Vec<Event>> {
             && records[1]["partial_effect"]
                 == json!({
                     "created": true, "written_bytes": BODY_LEN, "may_have_changed": true,
-                    "persistence_confirmed": true,
+                    "persistence_confirmed": true, "target_state": "present", "persistence": "confirmed",
                 })
             && records[2]["stage"] == "Create"
             && records[2]["target"] == PATH
@@ -154,7 +154,7 @@ pub(super) fn trace(s: &str, id: [u8; 16]) -> Result<Vec<Event>> {
             && records[2]["error"]
                 == json!({
                     "code": "AlreadyExists", "stage": "Create", "object": PATH,
-                    "cause": "Fat(AlreadyExists)", "partial_effect": no_write,
+                    "cause": "Fat(AlreadyExists)", "last_completed": "Mount", "partial_effect": no_write,
                 })
             && records[2]["error"] == replies[4]["error"]["detail"],
         "creation and original conflict effects",

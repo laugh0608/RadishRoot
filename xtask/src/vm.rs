@@ -144,6 +144,14 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         );
     }
+    if *action == Action::TestWorkbenchWriteFailures {
+        return crate::vm_workbench::write_failures::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchRecovery {
+        return crate::vm_workbench::recovery::execute(context, runner, &manifest, &machine, &disk);
+    }
     if *action == Action::TestWorkbenchTransfers {
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,
@@ -394,6 +402,16 @@ pub(super) fn boot_workbench(
         readonly,
         mode: "",
     };
+    boot_workbench_scenario(runner, manifest, machine, spec, scenario)
+}
+
+pub(super) fn boot_workbench_scenario(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    spec: BootSpec<'_>,
+    scenario: &'static str,
+) -> Result<String> {
     boot_configured(
         runner,
         manifest,
@@ -408,6 +426,25 @@ pub(super) fn boot_workbench(
 enum WorkbenchBoot {
     Demo(crate::vm_workbench::DemoBoot),
     Scenario(&'static str),
+    Recovery(crate::vm_workbench::recovery::Boot),
+}
+
+pub(super) fn boot_recovery(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    spec: BootSpec<'_>,
+    recovery: crate::vm_workbench::recovery::Boot,
+) -> Result<String> {
+    boot_configured(
+        runner,
+        manifest,
+        machine,
+        spec,
+        false,
+        false,
+        Some(WorkbenchBoot::Recovery(recovery)),
+    )
 }
 
 fn boot_configured(
@@ -429,7 +466,9 @@ fn boot_configured(
     let workbench_fault = fault.starts_with("t10-")
         || fault.starts_with("t11-")
         || fault.starts_with("t12-")
-        || fault == crate::vm_workbench::transfers::FAILURE;
+        || fault == crate::vm_workbench::transfers::FAILURE
+        || fault == crate::vm_workbench::write_failures::WRITE_FLUSH
+        || fault == crate::vm_workbench::recovery::CHANGE_GAP;
     let disk = spec.data_disk.unwrap_or(spec.boot_disk);
     let qemu = &machine.qemu;
     let code = &machine.code;
@@ -612,8 +651,10 @@ fn boot_configured(
                 workbench_mode,
                 console_socket.as_deref(),
             );
-            if let Some(WorkbenchBoot::Demo(demo)) = workbench {
-                session.demo = Some(demo);
+            match workbench {
+                Some(WorkbenchBoot::Demo(demo)) => session.demo = Some(demo),
+                Some(WorkbenchBoot::Recovery(recovery)) => session.recovery = Some(recovery),
+                _ => (),
             }
             session
         });

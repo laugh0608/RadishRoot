@@ -647,6 +647,7 @@ impl Backend for Memory {
                     written_bytes: text.len(),
                     may_have_changed: true,
                     persistence_confirmed: false,
+                    target_state: None,
                 };
                 p.completed();
                 p.enter(Stage::Write, Status::Running);
@@ -790,14 +791,35 @@ fn partial_failure_explanation_keeps_original_effect_and_stale_pages_are_rejecte
     assert!(
         matches!(shell.execute("ls --next",&mut files).unwrap().result,Ok(Output::Files(ListPage{entries,next:None,..}))if entries.len()==3)
     );
+    while files.operations.iter().len() < 256 {
+        shell
+            .execute("cat f00", &mut files)
+            .unwrap()
+            .result
+            .unwrap();
+    }
+    shell
+        .execute("cat f00", &mut files)
+        .unwrap()
+        .result
+        .unwrap();
     let r = shell.execute("operations", &mut files).unwrap();
-    assert!(
-        matches!(r.result,Ok(Output::Operations{records,evicted})if records.len()==32 && evicted>0)
-    );
+    assert!(matches!(r.result,Ok(Output::Operations{records,evicted:1})if records.len()==256));
     let prefix = format!("{:032x}", u128::from_be_bytes([1; 16]));
-    assert!(
-        matches!(shell.execute(&format!("explain {prefix}:1"),&mut files).unwrap().result,Err(Error::OperationUnavailable{evicted})if evicted>0)
-    );
+    assert!(matches!(
+        shell
+            .execute(&format!("explain {prefix}:1"), &mut files)
+            .unwrap()
+            .result,
+        Err(Error::OperationEvicted { evicted: 1 })
+    ));
+    assert!(matches!(
+        shell
+            .execute(&format!("inspect operation {prefix}:258"), &mut files)
+            .unwrap()
+            .result,
+        Err(Error::OperationUnavailable { evicted: 1 })
+    ));
     assert_eq!(
         shell
             .execute("explain 02020202020202020202020202020202:1", &mut files)

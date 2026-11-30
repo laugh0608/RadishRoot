@@ -86,7 +86,7 @@ impl View {
         self.dirty |= identity || old.state != now.state;
         let mut latest = None;
         let mut check_alias = false;
-        let mut expected = old.generation.saturating_add(1);
+        let mut observed = old.generation;
         let mut gap = false;
         if !identity && old.generation != now.generation {
             for event in files
@@ -94,13 +94,13 @@ impl View {
                 .iter()
                 .filter(|e| e.generation > old.generation)
             {
-                if event.generation != expected
+                if observed.checked_add(1) != Some(event.generation)
                     || event.volume != now.volume
                     || event.operation_id.boot != now.boot
                 {
                     gap = true;
                 }
-                expected = event.generation.saturating_add(1);
+                observed = event.generation;
                 let removing = event.request_kind == RequestKind::Remove;
                 let source_parent = event.rename_source.as_ref().map(Path::parent);
                 if event.parent == self.directory
@@ -119,7 +119,7 @@ impl View {
                     check_alias = true;
                 }
             }
-            gap |= expected != now.generation.saturating_add(1);
+            gap |= observed != now.generation;
         }
         let reason = if identity {
             Some(UpdateReason::NewService)
@@ -141,7 +141,18 @@ impl View {
             return true;
         }
         let previous = self.refresh.take();
-        let reason = reason.unwrap_or_else(|| previous.as_ref().expect("active refresh").reason);
+        let reason = match previous.as_ref() {
+            Some(refresh) if !identity && refresh.reason == UpdateReason::MissedEvents => {
+                UpdateReason::MissedEvents
+            }
+            _ => reason.unwrap_or_else(|| previous.as_ref().expect("active refresh").reason),
+        };
+        if matches!(
+            reason,
+            UpdateReason::MissedEvents | UpdateReason::NewService
+        ) {
+            self.file_message = None;
+        }
         if let UpdateReason::Operation(id) = reason
             && self
                 .file_message

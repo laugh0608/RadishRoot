@@ -10,8 +10,10 @@ pub(super) mod measurement;
 mod power;
 pub(super) mod previews;
 pub(super) mod queries;
+pub(super) mod recovery;
 pub(super) mod system_status;
 pub(super) mod transfers;
+pub(super) mod write_failures;
 use crate::{
     error::{Error, Result},
     process::{self, Runner},
@@ -69,6 +71,7 @@ pub struct Session {
     power_done: bool,
     manual_prefill_bytes: usize,
     pub(super) demo: Option<DemoBoot>,
+    pub(super) recovery: Option<recovery::Boot>,
     pub snapshots: Vec<Snapshot>,
 }
 impl Session {
@@ -97,6 +100,7 @@ impl Session {
             power_done: false,
             manual_prefill_bytes: 0,
             demo: None,
+            recovery: None,
             snapshots: vec![],
         }
     }
@@ -229,6 +233,9 @@ impl Session {
         Ok(())
     }
     fn console_input(&self, input: Vec<u8>) -> Result<()> {
+        self.console_input_batched(input, 1)
+    }
+    fn console_input_batched(&self, input: Vec<u8>, batch: usize) -> Result<()> {
         let socket = self
             .console_socket
             .as_ref()
@@ -239,7 +246,7 @@ impl Session {
             &self.directory,
             input,
             0,
-            1,
+            batch,
         )?;
         while !console.poll()? {
             if Instant::now() >= self.deadline {
@@ -350,6 +357,9 @@ impl Session {
         if self.demo.is_some() {
             return self.demo_poll(&serial, state);
         }
+        if let Some(recovery) = self.recovery {
+            return self.recovery_poll(recovery);
+        }
         if at08::is_directory_case(&self.mode) {
             return self.directory_poll(state);
         }
@@ -364,6 +374,9 @@ impl Session {
         }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
+        }
+        if write_failures::is_case(&self.mode) {
+            return self.write_failure_poll();
         }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
@@ -464,6 +477,7 @@ pub fn verify(
     output: &str,
 ) -> Result<()> {
     let exit_reason = if session.demo.is_some()
+        || session.recovery.is_some()
         || at08::is_directory_case(&session.mode)
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
@@ -493,12 +507,17 @@ pub fn verify(
     let input = match &session.demo {
         Some(DemoBoot::Reopen { .. }) if session.gui => InputEvidence::Keyboard,
         Some(_) => InputEvidence::KeyboardAndPointer,
+        _ if matches!(session.recovery, Some(recovery::Boot::Reopen { .. })) => {
+            InputEvidence::Keyboard
+        }
         _ if full
             || session.gui
+            || session.recovery.is_some()
             || session.mode == history::MODE
             || session.mode == previews::MODE
             || session.mode == queries::MODE
             || system_status::is_case(&session.mode)
+            || write_failures::is_case(&session.mode)
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
@@ -515,6 +534,8 @@ pub fn verify(
             demo::manual::verify(demo, directory, &session.snapshots)?;
         }
         demo::validate(output, demo, boot, session.gui, &session.snapshots)?;
+    } else if let Some(recovery) = session.recovery {
+        recovery::validate(output, boot, &session.snapshots, recovery)?;
     } else if session.mode.starts_with("t12-") {
         power::validate(output, &session.mode)?;
     } else if session.mode.starts_with("t11-") {
@@ -533,6 +554,8 @@ pub fn verify(
         queries::validate(directory, output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if write_failures::is_case(&session.mode) {
+        write_failures::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {

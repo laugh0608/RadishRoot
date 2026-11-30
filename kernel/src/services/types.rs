@@ -202,15 +202,59 @@ pub struct PartialEffect {
     pub target_truncated: bool,
     pub may_have_changed: bool,
     pub persistence_confirmed: bool,
+    pub target_state: Option<TargetState>,
+}
+impl PartialEffect {
+    pub fn persistence_state(self) -> Option<&'static str> {
+        self.target_state.map(|_| {
+            if self.persistence_confirmed {
+                "confirmed"
+            } else {
+                "unknown"
+            }
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetState {
+    Unknown,
+    Present,
+}
+impl TargetState {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Present => "present",
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemError {
     pub code: Code,
     pub stage: Stage,
+    pub last_completed: Option<Stage>,
     pub object: Option<Path>,
     pub source: Option<Path>,
     pub cause: Cause,
     pub partial_effect: PartialEffect,
+}
+impl SystemError {
+    pub(crate) fn path_bytes(&self) -> usize {
+        self.object.as_ref().map_or(0, Path::capacity)
+            + self.source.as_ref().map_or(0, Path::capacity)
+    }
+
+    fn try_clone(&self) -> Result<Self, alloc::collections::TryReserveError> {
+        Ok(Self {
+            code: self.code,
+            stage: self.stage,
+            last_completed: self.last_completed,
+            object: self.object.as_ref().map(Path::try_clone).transpose()?,
+            source: self.source.as_ref().map(Path::try_clone).transpose()?,
+            cause: self.cause,
+            partial_effect: self.partial_effect,
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperationRecord {
@@ -224,6 +268,38 @@ pub struct OperationRecord {
     pub status: Status,
     pub partial_effect: PartialEffect,
     pub error: Option<SystemError>,
+}
+impl OperationRecord {
+    pub(crate) fn path_bytes(&self) -> usize {
+        self.target.as_ref().map_or(0, Path::capacity)
+            + self.source.as_ref().map_or(0, Path::capacity)
+            + self.error.as_ref().map_or(0, SystemError::path_bytes)
+    }
+
+    pub(crate) fn try_clone(&self) -> Result<Self, alloc::collections::TryReserveError> {
+        Ok(Self {
+            id: self.id,
+            request_kind: self.request_kind,
+            target: self.target.as_ref().map(Path::try_clone).transpose()?,
+            source: self.source.as_ref().map(Path::try_clone).transpose()?,
+            total_bytes: self.total_bytes,
+            stage: self.stage,
+            last_completed: self.last_completed,
+            status: self.status,
+            partial_effect: self.partial_effect,
+            error: self
+                .error
+                .as_ref()
+                .map(SystemError::try_clone)
+                .transpose()?,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationLookupError {
+    ForeignBoot,
+    Unavailable,
+    Evicted,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OperationEvent {

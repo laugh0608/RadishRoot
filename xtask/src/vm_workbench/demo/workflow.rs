@@ -347,7 +347,14 @@ fn check_name(s: &Snapshot, name: &str, expected: u64) -> Result<()> {
     ink(s, 14, 152 + 24 * visible as usize, name, TEXT_INK, expected)
 }
 // 以锁定字体 10x20.bdf 的 BITMAP、从上到下从左至右计算独立 FNV-1a 字形掩码。
-fn ink(s: &Snapshot, x: usize, y: usize, label: &str, color: [u8; 3], expected: u64) -> Result<()> {
+pub(in crate::vm_workbench) fn ink(
+    s: &Snapshot,
+    x: usize,
+    y: usize,
+    label: &str,
+    color: [u8; 3],
+    expected: u64,
+) -> Result<()> {
     let image = Ppm::read(&s.path)?;
     if glyph_mask(&image, x, y, label, color)? != expected {
         return Err(bad(format!("{} missing displayed {label:?}", s.name)));

@@ -324,7 +324,7 @@ fn every_sync_failure_retains_progress_and_never_publishes_success() {
 #[test]
 fn histories_report_eviction_and_ids_never_wrap() {
     let mut s = service();
-    for _ in 0..48 {
+    for _ in 0..256 {
         assert!(
             s.execute(
                 &Path::root(),
@@ -338,8 +338,41 @@ fn histories_report_eviction_and_ids_never_wrap() {
             .is_ok()
         );
     }
-    assert_eq!(s.operations.iter().count(), 32);
-    assert_eq!(s.operations.evicted, 16);
+    let first = OperationId {
+        boot: s.boot_id(),
+        sequence: 1,
+    };
+    assert_eq!(s.operations.iter().len(), 256);
+    assert_eq!(s.operations.evicted, 0);
+    assert!(s.operation(first).is_ok());
+    let last = s
+        .execute(
+            &Path::root(),
+            Request::List {
+                path: ".",
+                cursor: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(last.operation_id.sequence, 257);
+    assert_eq!(s.operations.iter().len(), 256);
+    assert_eq!(s.operations.evicted, 1);
+    assert_eq!(s.operations.iter().next().unwrap().id.sequence, 2);
+    assert_eq!(s.operation(first), Err(OperationLookupError::Evicted));
+    assert_eq!(
+        s.operation(OperationId {
+            sequence: 258,
+            ..first
+        }),
+        Err(OperationLookupError::Unavailable)
+    );
+    assert_eq!(
+        s.operation(OperationId {
+            boot: BootId([2; 16]),
+            ..first
+        }),
+        Err(OperationLookupError::ForeignBoot)
+    );
     assert!(s.events.evicted > 0);
     let ids: Vec<_> = s.events.iter().map(|e| e.seq).collect();
     assert!(ids.windows(2).all(|w| w[0] + 1 == w[1]));
@@ -368,6 +401,52 @@ fn histories_report_eviction_and_ids_never_wrap() {
         Code::IdentityExhausted
     );
     assert_eq!(s.backend.calls, calls);
+}
+
+#[test]
+fn long_path_failures_evict_complete_records_within_the_byte_budget() {
+    let mut files = service();
+    let root = Path::root();
+    let prefix = ("a".repeat(250) + "/").repeat(4);
+    let mut first = None;
+    for at in 0..256 {
+        let path = alloc::format!("{prefix}{at}");
+        let reply = files
+            .execute(
+                &root,
+                Request::Copy {
+                    source: &path,
+                    destination: &path,
+                    reference: None,
+                    overwrite: Overwrite::Deny,
+                },
+            )
+            .unwrap();
+        first.get_or_insert(reply.operation_id);
+    }
+    assert!(files.operations.iter().len() < 256);
+    assert_eq!(
+        files.operations.evicted + files.operations.iter().len() as u64,
+        256
+    );
+    assert_eq!(
+        files.operation(first.unwrap()),
+        Err(OperationLookupError::Evicted)
+    );
+    assert!(
+        files
+            .operations
+            .iter()
+            .map(OperationRecord::path_bytes)
+            .sum::<usize>()
+            <= RECORD_PATH_BYTES
+    );
+    let last = files.operations.iter().last().unwrap();
+    assert_eq!(
+        last.target.as_ref().unwrap().as_str(),
+        alloc::format!("/data/{prefix}255")
+    );
+    assert_eq!(last.source, last.target);
 }
 
 pub(crate) struct Disk {
@@ -639,6 +718,12 @@ fn overwrite_copy_failure_preserves_exact_acknowledged_progress_and_stage() {
         })
     ));
     assert_eq!(error.partial_effect.written_bytes, 4096);
+    assert_eq!(error.last_completed, Some(Stage::Truncate));
+    assert_eq!(
+        error.partial_effect.target_state,
+        Some(TargetState::Unknown)
+    );
+    assert_eq!(error.partial_effect.persistence_state(), Some("unknown"));
     assert!(error.partial_effect.target_truncated && error.partial_effect.may_have_changed);
     assert!(!error.partial_effect.created && !error.partial_effect.persistence_confirmed);
     assert_eq!(files.volume().mount_state, MountState::Offline);
@@ -651,6 +736,56 @@ fn overwrite_copy_failure_preserves_exact_acknowledged_progress_and_stage() {
     assert_eq!(event.operation_id, reply.operation_id);
     assert_eq!(event.target.as_str(), "/data/target.bin");
     assert!(event.rename_source.is_none());
+}
+
+#[test]
+fn overwrite_final_flush_failure_keeps_verified_target_and_unconfirmed_persistence() {
+    let (mut disk, layout) = formatted();
+    seed_files(&mut disk, &layout, &[("target.txt", b"original")]);
+    let mut backend = fat::FatBackend::new(&mut disk, layout);
+    backend.inject(Stage::DeviceFlush);
+    let mut files = FileService::new(backend, BootId([1; 16])).unwrap();
+    let root = Path::root();
+    let reply = files
+        .execute(
+            &root,
+            Request::OverwriteText {
+                path: "target.txt",
+                text: "new",
+            },
+        )
+        .unwrap();
+    let error = reply.result.unwrap_err();
+    assert_eq!(
+        (error.code, error.stage, error.last_completed),
+        (Code::Io, Stage::DeviceFlush, Some(Stage::Unmount))
+    );
+    let effect = error.partial_effect;
+    assert_eq!(effect.written_bytes, 3);
+    assert!(effect.target_truncated);
+    assert_eq!(effect.target_state, Some(TargetState::Present));
+    assert_eq!(effect.persistence_state(), Some("unknown"));
+    assert_eq!(
+        files.changes.iter().next().unwrap().operation_id,
+        reply.operation_id
+    );
+    let blocked = files
+        .execute(&root, create("blocked.txt", "x"))
+        .unwrap()
+        .result
+        .unwrap_err();
+    assert_eq!(
+        (blocked.code, blocked.stage, blocked.last_completed),
+        (Code::Offline, Stage::Validate, None)
+    );
+    assert_eq!(files.volume_failure(), Some(reply.operation_id));
+    let record = files
+        .operations
+        .iter()
+        .find(|record| record.id == reply.operation_id)
+        .unwrap();
+    assert_eq!(record.partial_effect, effect);
+    assert_eq!(record.error, Some(error));
 }
 
 #[test]
@@ -1055,7 +1190,9 @@ fn full_volume_scan_is_bounded_without_inventing_a_no_space_cause() {
         })
     ));
     assert_eq!(e.stage, Stage::Write);
+    assert_eq!(e.last_completed, Some(Stage::Create));
     assert!(e.partial_effect.created);
+    assert_eq!(e.partial_effect.target_state, Some(TargetState::Unknown));
     assert_eq!(e.partial_effect.written_bytes, 0);
     assert!(!e.partial_effect.persistence_confirmed);
     assert_eq!(s.changes.iter().count(), 1);

@@ -25,6 +25,7 @@ pub enum Error {
     NoNextPage,
     ForeignBoot,
     OperationUnavailable { evicted: u64 },
+    OperationEvicted { evicted: u64 },
     ObjectUnavailable { kind: status::Kind, id: [u8; 16] },
 }
 pub enum Output<'a> {
@@ -76,6 +77,9 @@ pub struct Shell {
     next_command: u64,
     next_page: Option<(String, ListCursor)>,
     memory_source: Option<status::MemorySource>,
+}
+fn operation_snapshot_limit(_: alloc::collections::TryReserveError) -> Error {
+    Error::ResourceLimit { evicted_results: 0 }
 }
 #[cfg(not(target_os = "none"))]
 impl Default for Shell {
@@ -222,31 +226,47 @@ impl Shell {
                 Command::Help => return Ok(Output::Help),
                 Command::PrintDirectory => return Ok(Output::Directory(self.cwd.clone())),
                 Command::Operations => {
+                    let retained = files.operations.iter();
+                    let mut records = Vec::new();
+                    records
+                        .try_reserve_exact(retained.len())
+                        .map_err(operation_snapshot_limit)?;
+                    for record in retained {
+                        records.push(record.try_clone().map_err(operation_snapshot_limit)?);
+                    }
                     return Ok(Output::Operations {
-                        records: files.operations.iter().cloned().collect(),
+                        records,
                         evicted: files.operations.evicted,
                     });
                 }
                 Command::Explain(id) => {
-                    if id.boot != files.boot_id() {
-                        return Err(Error::ForeignBoot);
-                    }
+                    let evicted = files.operations.evicted;
                     let record = files
-                        .operations
-                        .iter()
-                        .find(|r| r.id == id)
-                        .cloned()
-                        .ok_or(Error::OperationUnavailable {
-                            evicted: files.operations.evicted,
-                        })?;
-                    return Ok(Output::Explanation {
-                        record,
-                        events: files
+                        .operation(id)
+                        .map_err(|error| match error {
+                            OperationLookupError::ForeignBoot => Error::ForeignBoot,
+                            OperationLookupError::Unavailable => {
+                                Error::OperationUnavailable { evicted }
+                            }
+                            OperationLookupError::Evicted => Error::OperationEvicted { evicted },
+                        })?
+                        .try_clone()
+                        .map_err(operation_snapshot_limit)?;
+                    let mut events = Vec::new();
+                    let matching = || {
+                        files
                             .events
                             .iter()
                             .filter(|e| e.operation_id == id)
                             .copied()
-                            .collect(),
+                    };
+                    events
+                        .try_reserve_exact(matching().count())
+                        .map_err(operation_snapshot_limit)?;
+                    events.extend(matching());
+                    return Ok(Output::Explanation {
+                        record,
+                        events,
                         events_evicted: files.events.evicted,
                     });
                 }
