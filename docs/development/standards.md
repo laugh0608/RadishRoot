@@ -355,6 +355,12 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 成功的类型化查询输出 `kind="table"`，有序 `schema` 和 `records` 共用列序。`RowLimit` 和 `ByteLimit` 带 `limit` 和 `observed`，`WorkspaceLimit` 给出申请失败的阶段。工作台结果队列按实际容器与数据容量计量，超额沿用 `ResourceLimit` 和 `evicted_results`。AT09、AT11 的实际进度见 [T19 任务状态](../mvp-plan.md#t19-查询-schema-与-where--select--sort)。
 
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-queries --timeout-secs 60
+```
+
+该入口从普通 release 内核启动一台无窗口 QEMU，以只读专用 DATA 验证 QMP 键盘和 COM1 的共同查询样本。独立预期核对整数与空值排序、投影、201 项目录全局排序、错误阶段、无效管道无服务操作及原游标续页。工作台复验 1000 / 1001 行、超额后输入恢复与正常关机，精确 JSON 字节边界由宿主夹具覆盖。保留实际 PPM、键鼠重放比较、`t19-query-memory.json`、启动前后整盘 SHA-256 和独立 FAT 校验记录。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

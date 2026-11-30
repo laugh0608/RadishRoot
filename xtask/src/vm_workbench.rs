@@ -9,6 +9,7 @@ mod link;
 pub(super) mod measurement;
 mod power;
 pub(super) mod previews;
+pub(super) mod queries;
 pub(super) mod transfers;
 use crate::{
     error::{Error, Result},
@@ -114,6 +115,13 @@ impl Session {
     }
     fn wait(&mut self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
         let deadline = (Instant::now() + Duration::from_secs(3)).min(self.deadline);
+        self.wait_until(deadline, predicate)
+    }
+    fn wait_until(
+        &mut self,
+        deadline: Instant,
+        predicate: impl Fn(&str) -> Result<bool>,
+    ) -> Result<String> {
         loop {
             let state = self.state()?;
             if predicate(&state)? {
@@ -198,14 +206,17 @@ impl Session {
             let s = c.to_ascii_lowercase().to_string();
             let key = match c {
                 ' ' => "spc",
-                '.' => "dot",
-                '-' => "minus",
+                '.' | '>' => "dot",
+                ',' | '<' => "comma",
+                '-' | '_' => "minus",
                 '/' => "slash",
-                '"' => "apostrophe",
+                '\'' | '"' => "apostrophe",
                 ':' => "semicolon",
+                '\\' | '|' => "backslash",
+                '=' => "equal",
                 _ => s.as_str(),
             };
-            let shifted = c.is_ascii_uppercase() || matches!(c, '"' | ':');
+            let shifted = c.is_ascii_uppercase() || matches!(c, '"' | ':' | '|' | '<' | '>' | '_');
             if shifted {
                 self.key("shift", true)?;
             }
@@ -347,6 +358,9 @@ impl Session {
         if self.mode == previews::MODE {
             return self.preview_poll(state);
         }
+        if self.mode == queries::MODE {
+            return self.query_poll(state);
+        }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
         }
@@ -449,6 +463,7 @@ pub fn verify(
         || at08::is_directory_case(&session.mode)
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
+        || session.mode == queries::MODE
         || transfers::normal_shutdown(&session.mode)
     {
         Some("guest-shutdown")
@@ -477,6 +492,7 @@ pub fn verify(
             || session.gui
             || session.mode == history::MODE
             || session.mode == previews::MODE
+            || session.mode == queries::MODE
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
@@ -507,6 +523,8 @@ pub fn verify(
         history::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if session.mode == previews::MODE {
         previews::validate(output, boot, &session.snapshots)?;
+    } else if session.mode == queries::MODE {
+        queries::validate(directory, output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {
@@ -535,7 +553,7 @@ pub fn verify(
         let compare_host = session.demo.is_none()
             && matches!(
                 session.mode.as_str(),
-                "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE
+                "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE | queries::MODE
             );
         if session.mode == at07::MODE {
             at07::pixels(&image, &snapshot.name)?;
