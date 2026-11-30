@@ -891,8 +891,12 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
         Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => {
             let _ = writeln!(text, "Query stage {}: {:?} {:?}", e.stage, e.code, e.token);
         }
-        Err(shell::Error::QueryExecutionUnavailable) => {
-            let _ = writeln!(text, "Query validated. Execution unavailable.");
+        Err(shell::Error::QueryExecution(e)) => {
+            let (stage, code, capacity) = e.detail();
+            let _ = writeln!(text, "Query stage {stage}: {code}");
+            if let Some((limit, observed)) = capacity {
+                let _ = writeln!(text, "Observed: {observed}; limit: {limit}");
+            }
         }
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");
@@ -909,6 +913,7 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             );
         }
         Ok(shell::Output::Help) => table::help(text),
+        Ok(shell::Output::Table(result)) => table::query(text, result),
         Ok(shell::Output::Directory(path)) => {
             let _ = writeln!(text, "{}", path.as_str());
         }

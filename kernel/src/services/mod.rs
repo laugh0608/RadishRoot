@@ -162,7 +162,10 @@ impl<B: Backend> FileService<B> {
         }
     }
     fn current(&self, reference: &FileRef, path: &Path) -> bool {
-        reference == &self.reference(path.clone())
+        reference.boot == self.boot
+            && reference.volume == self.volume.id
+            && reference.generation == self.generation
+            && reference.path == *path
     }
     fn validate_mutation(&self) -> Result<(), Cause> {
         if self.volume.read_only {
@@ -439,18 +442,23 @@ impl<B: Backend> FileService<B> {
                     next,
                     matched,
                 } => {
-                    if let Request::LocatePage { cursor, .. } = request {
-                        let offset = cursor.map_or(0, |c| c.offset);
-                        if entries.len() > PAGE_SIZE
-                            || matched.is_some_and(|i| i >= entries.len())
-                            || next.is_some_and(|n| {
-                                entries.is_empty() || n != offset + entries.len() as u32
-                            })
-                        {
-                            return Err(Cause::Contract(Code::InvalidArgument));
+                    let offset = match request {
+                        Request::List { cursor, .. } | Request::LocatePage { cursor, .. } => {
+                            cursor.map_or(0, |c| c.offset)
                         }
+                        _ => return Err(Cause::Contract(Code::InvalidArgument)),
+                    };
+                    if entries.len() > PAGE_SIZE
+                        || matched.is_some_and(|i| i >= entries.len())
+                        || next.is_some_and(|n| {
+                            entries.is_empty() || n != offset + entries.len() as u32
+                        })
+                    {
+                        return Err(Cause::Contract(Code::InvalidArgument));
                     }
+                    let resource = |_| Cause::Contract(Code::ResourceLimit);
                     let mut files = Vec::new();
+                    files.try_reserve_exact(entries.len()).map_err(resource)?;
                     for e in entries {
                         let child = path.resolve(&e.name).map_err(Cause::Path)?;
                         files.push(FileEntry {
@@ -460,13 +468,17 @@ impl<B: Backend> FileService<B> {
                             size_bytes: e.size_bytes,
                         });
                     }
-                    let page = ListPage {
-                        directory: path.clone(),
-                        entries: files,
-                        next: next.map(|offset| ListCursor {
-                            directory: self.reference(path.clone()),
+                    let next = match next {
+                        Some(offset) => Some(ListCursor {
+                            directory: self.reference(path.try_clone().map_err(resource)?),
                             offset,
                         }),
+                        None => None,
+                    };
+                    let page = ListPage {
+                        directory: path.try_clone().map_err(resource)?,
+                        entries: files,
+                        next,
                     };
                     if matches!(request, Request::LocatePage { .. }) {
                         Output::LocatePage { page, row: matched }

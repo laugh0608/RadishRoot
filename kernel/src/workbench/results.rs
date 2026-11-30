@@ -84,6 +84,7 @@ fn record_bytes(r: &OperationRecord) -> usize {
 fn reply_bytes(r: &shell::Reply) -> usize {
     match &r.result {
         Ok(shell::Output::History(rows)) => rows.allocated_bytes(),
+        Ok(shell::Output::Table(table)) => table.allocated_bytes(),
         Ok(shell::Output::Directory(path) | shell::Output::Removed(path)) => path.capacity(),
         Ok(shell::Output::Files(p)) => {
             p.directory.capacity()

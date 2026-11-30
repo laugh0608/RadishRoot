@@ -398,7 +398,6 @@ fn query_preflight_reports_the_same_stage_and_token_on_both_inputs() {
         ("ls | select name | sort size_bytes", r#"{"kind":"query","stage":3,"code":"UnknownField","token":"size_bytes"}"#),
         (r#"help | sort 'x"y'"#, r#"{"kind":"query","stage":2,"code":"UnknownField","token":"x\"y"}"#),
         ("ls ../bad | sort name", r#"{"kind":"query","stage":1,"code":"InvalidPath","cause":"OutsideVolume","token":"../bad"}"#),
-        ("help | where modifies == false | select name", r#"{"kind":"QueryExecutionUnavailable"}"#),
     ].into_iter().enumerate() {
         let expected = format!(r#"{{"schema":"radishroot.command.v1","command_id":{},"operation_id":null,"ok":false,"error":{error}}}"#, i+1);
         assert_eq!(gui(&mut view, &mut files, line), expected);
@@ -409,10 +408,105 @@ fn query_preflight_reports_the_same_stage_and_token_on_both_inputs() {
             assert!(output.lines.join(" ").contains("size_bytes"));
         }
     }
+    let table = frame(
+        4,
+        r#"{"kind":"table","schema":[{"name":"name","type":"string","nullable":false},{"name":"modifies","type":"bool","nullable":false}],"records":[["sync",true],["reboot",true],["shutdown",true],["write",true],["mkdir",true],["rm",true],["mv",true],["cp",true]],"truncated":false}"#,
+    );
+    let line = "help | where modifies == true | select name,modifies";
+    assert_eq!(gui(&mut view, &mut files, line), table);
+    assert_eq!(uart(&mut input, &mut serial, &mut files, line), table);
+    let output = view.output_text();
+    assert!(
+        output
+            .lines
+            .iter()
+            .any(|row| row.contains("name") && row.contains("modifies"))
+    );
+    assert!(
+        output
+            .lines
+            .iter()
+            .any(|row| row.contains("sync") && row.contains("true"))
+    );
     assert_eq!(view.results.len(), 4);
     assert_eq!(files.operations.iter().count(), operations);
     assert_eq!(files.generation(), 0);
     let pwd = frame(5, r#"{"kind":"directory","path":"/data"}"#);
     assert_eq!(gui(&mut view, &mut files, "pwd"), pwd);
     assert_eq!(uart(&mut input, &mut serial, &mut files, "pwd"), pwd);
+}
+
+#[test]
+fn file_query_renders_typed_fat_rows_without_changing_the_file_panel() {
+    let (mut disk, layout) = with_directories(&["docs"]);
+    seed_files(
+        &mut disk,
+        &layout,
+        &[("a.txt", b"12"), ("é.txt", b"0123456789")],
+    );
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    let mut view = view();
+    settle(&mut view, &mut files);
+    click(&mut view, Focus::Files, 1);
+    let row = view.file_row;
+    let line = "ls | sort size_bytes desc | select name,size_bytes,path";
+    let gui = gui(&mut view, &mut files, line);
+    let expected = r#""records":[["é.txt",10,"/data/é.txt"],["a.txt",2,"/data/a.txt"],["docs",null,"/data/docs"]],"truncated":false}"#;
+    assert!(gui.contains(expected), "{gui}");
+    let uart = uart(&mut Input::new(), &mut Shell::new(), &mut files, line);
+    assert!(uart.contains(expected), "{uart}");
+    let output = view.output_text();
+    assert!(output.lines.iter().any(|row| row.contains("size_bytes")));
+    assert!(
+        output
+            .lines
+            .iter()
+            .any(|row| row.contains("?.txt") && row.contains("10"))
+    );
+    assert!(output.missing_glyphs);
+    assert_eq!(view.file_row, row);
+    assert!(view.locate_target().is_none());
+    assert_eq!(files.generation(), 0);
+}
+
+#[test]
+fn query_results_respect_the_workbench_queue_budget_and_input_recovers() {
+    use crate::services::tests::QueryDirectory;
+
+    let part = "d".repeat(197);
+    let path = format!("/data/{part}/{part}/{part}/{part}d");
+    let entries = (0..999)
+        .map(|i| RawEntry {
+            name: format!("f{i:03}{}", "x".repeat(116)),
+            kind: FileKind::File,
+            size_bytes: Some(9),
+        })
+        .collect();
+    let mut files = FileService::new(
+        QueryDirectory {
+            entries,
+            fail_at: None,
+        },
+        BootId([1; 16]),
+    )
+    .unwrap();
+    let mut view = view();
+    settle(&mut view, &mut files);
+
+    let fits = format!("ls {path} | where name < 'f400' | select path");
+    assert!(gui(&mut view, &mut files, &fits).contains(r#""ok":true,"output":{"kind":"table""#));
+    assert!(gui(&mut view, &mut files, &fits).contains(r#""ok":true,"output":{"kind":"table""#));
+    assert_eq!((view.results.len(), view.evicted), (1, 1));
+
+    let too_large = format!("ls {path} | select path");
+    let encoded = uart(&mut Input::new(), &mut Shell::new(), &mut files, &too_large);
+    assert!(encoded.contains(r#""ok":true,"output":{"kind":"table""#));
+    let error = gui(&mut view, &mut files, &too_large);
+    assert!(error.ends_with(r#""ok":false,"error":{"kind":"ResourceLimit","evicted_results":0}}"#));
+    assert_eq!((view.results.len(), view.evicted), (2, 1));
+    assert!(view.output_text().lines.join(" ").contains("ResourceLimit"));
+    assert_eq!(
+        gui(&mut view, &mut files, "pwd"),
+        frame(4, r#"{"kind":"directory","path":"/data"}"#)
+    );
 }

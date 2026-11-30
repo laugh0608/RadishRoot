@@ -1,4 +1,5 @@
 //! 显式 JSON 展示投影。领域结果保持类型，字节输出不推断文件编码或完整性。
+use super::query::{Table, Value};
 use super::{Error, Output, Reply, parser::COMMANDS};
 use crate::services::*;
 use core::fmt::{self, Write};
@@ -16,6 +17,47 @@ pub fn string(w: &mut impl Write, text: &str) -> fmt::Result {
         }
     }
     w.write_char('"')
+}
+pub(super) fn query_row<'a>(
+    w: &mut impl Write,
+    values: impl Iterator<Item = &'a Value>,
+) -> fmt::Result {
+    w.write_char('[')?;
+    for (i, value) in values.enumerate() {
+        if i != 0 {
+            w.write_char(',')?;
+        }
+        match value {
+            Value::Text(text) => string(w, text)?,
+            Value::Integer(n) => write!(w, "{n}")?,
+            Value::Boolean(b) => write!(w, "{b}")?,
+            Value::Null => w.write_str("null")?,
+        }
+    }
+    w.write_char(']')
+}
+fn query_table(w: &mut impl Write, table: &Table) -> fmt::Result {
+    w.write_str("{\"kind\":\"table\",\"schema\":[")?;
+    for (i, field) in table.columns().iter().enumerate() {
+        if i != 0 {
+            w.write_char(',')?;
+        }
+        write!(
+            w,
+            "{{\"name\":\"{}\",\"type\":\"{}\",\"nullable\":{}}}",
+            field.name(),
+            field.scalar_type().name(),
+            field.nullable()
+        )?;
+    }
+    w.write_str("],\"records\":[")?;
+    for (i, row) in table.rows().enumerate() {
+        if i != 0 {
+            w.write_char(',')?;
+        }
+        query_row(w, row.iter())?;
+    }
+    w.write_str("],\"truncated\":false}")
 }
 pub fn id(w: &mut impl Write, id: OperationId) -> fmt::Result {
     write!(
@@ -138,8 +180,16 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                     w.write_char('}')?;
                 }
                 Error::Parse(e) => write!(w, "{{\"kind\":\"parse\",\"code\":\"{e:?}\"}}")?,
-                Error::QueryExecutionUnavailable => {
-                    w.write_str("{\"kind\":\"QueryExecutionUnavailable\"}")?
+                Error::QueryExecution(e) => {
+                    let (stage, code, capacity) = e.detail();
+                    write!(
+                        w,
+                        "{{\"kind\":\"query\",\"stage\":{stage},\"code\":\"{code}\""
+                    )?;
+                    if let Some((limit, observed)) = capacity {
+                        write!(w, ",\"limit\":{limit},\"observed\":{observed}")?;
+                    }
+                    w.write_char('}')?;
                 }
                 Error::ServiceIdentity(e) => {
                     write!(w, "{{\"kind\":\"identity\",\"code\":\"{e:?}\"}}")?
@@ -159,6 +209,7 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
         Ok(output) => {
             w.write_str(",\"ok\":true,\"output\":")?;
             match output {
+                Output::Table(table) => query_table(w, table)?,
                 Output::Cleared => w.write_str("{\"kind\":\"cleared\"}")?,
                 Output::History(rows) => {
                     write!(

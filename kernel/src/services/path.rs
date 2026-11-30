@@ -1,10 +1,15 @@
 use crate::storage::fat::{self, NameError};
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::TryReserveError, string::String, vec::Vec};
 
 pub const PATH_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path(String);
+impl From<Path> for String {
+    fn from(path: Path) -> Self {
+        path.0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathError {
     Empty,
@@ -76,6 +81,12 @@ impl Path {
     }
     pub(crate) fn capacity(&self) -> usize {
         self.0.capacity()
+    }
+    pub(super) fn try_clone(&self) -> Result<Self, TryReserveError> {
+        let mut path = String::new();
+        path.try_reserve_exact(self.0.len())?;
+        path.push_str(&self.0);
+        Ok(Self(path))
     }
     pub fn relative(&self) -> &str {
         self.0.strip_prefix("/data/").unwrap_or("")

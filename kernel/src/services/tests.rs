@@ -104,6 +104,64 @@ fn service() -> FileService<MemoryBackend> {
     )
     .unwrap()
 }
+
+/// Ordered directory input for query tests with exact sizes and a repeatable failed page.
+pub(crate) struct QueryDirectory {
+    pub entries: Vec<RawEntry>,
+    pub fail_at: Option<(&'static str, u32)>,
+}
+
+impl Backend for QueryDirectory {
+    fn volume(&self) -> VolumeInfo {
+        VolumeInfo {
+            id: VolumeId([2; 16]),
+            capacity_bytes: 1024 * 1024,
+            read_only: true,
+            flush_support: true,
+            mount_state: MountState::Unchecked,
+        }
+    }
+
+    fn run(
+        &mut self,
+        path: &Path,
+        request: BackendRequest<'_>,
+        p: &mut Progress,
+    ) -> Result<Data, Cause> {
+        let BackendRequest::List {
+            offset,
+            target_name: None,
+        } = request
+        else {
+            return Err(Cause::Contract(Code::InvalidArgument));
+        };
+        p.mounted = true;
+        p.enter(Stage::List, Status::Running);
+        if self.fail_at == Some((path.as_str(), offset)) {
+            return Err(Cause::Contract(Code::NotFound));
+        }
+        let start = offset as usize;
+        let end = (start + PAGE_SIZE).min(self.entries.len());
+        let entries = self
+            .entries
+            .get(start..end)
+            .ok_or(Cause::Contract(Code::InvalidArgument))?
+            .iter()
+            .map(|entry| RawEntry {
+                name: entry.name.clone(),
+                kind: entry.kind,
+                size_bytes: entry.size_bytes,
+            })
+            .collect();
+        p.completed();
+        Ok(Data::List {
+            entries,
+            next: (end < self.entries.len()).then_some(end as u32),
+            matched: None,
+        })
+    }
+}
+
 fn create<'a>(path: &'a str, text: &'a str) -> Request<'a> {
     Request::CreateText { path, text }
 }

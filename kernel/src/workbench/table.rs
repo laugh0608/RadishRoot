@@ -2,7 +2,11 @@
 use super::text::Text;
 use crate::{
     services::{FileEntry, ListPage, OperationEvent, OperationRecord, path::Path},
-    shell::{history::HistoryRows, parser::COMMANDS},
+    shell::{
+        history::HistoryRows,
+        parser::COMMANDS,
+        query::{Field, ScalarType, Table, Value},
+    },
 };
 use alloc::{borrow::Cow, format, string::ToString};
 use core::fmt::{Debug, Write};
@@ -170,6 +174,37 @@ pub(super) fn help(text: &mut Text) {
                 Cell::text(c.result),
                 Cell::text(c.usage),
             ]
+        }),
+    );
+}
+pub(super) fn query(text: &mut Text, result: &Table) {
+    match result.columns() {
+        [a] => query_columns(text, result, [*a]),
+        [a, b] => query_columns(text, result, [*a, *b]),
+        [a, b, c] => query_columns(text, result, [*a, *b, *c]),
+        [a, b, c, d] => query_columns(text, result, [*a, *b, *c, *d]),
+        _ => unreachable!("query schema column count"),
+    }
+}
+fn query_columns<const N: usize>(text: &mut Text, result: &Table, fields: [Field; N]) {
+    let columns = fields.map(|field| {
+        let cap = match field.scalar_type() {
+            ScalarType::String => None,
+            ScalarType::U64 => Some(20),
+            ScalarType::Bool => Some(5),
+        };
+        (field.name(), cap)
+    });
+    table(
+        text,
+        columns,
+        result.rows().map(|row| {
+            core::array::from_fn(|i| match &row[i] {
+                Value::Text(value) => Cell::text(value),
+                Value::Integer(value) => Cell::Integer(*value),
+                Value::Boolean(value) => Cell::Boolean(*value),
+                Value::Null => Cell::Null,
+            })
         }),
     );
 }

@@ -1,4 +1,4 @@
-//! 内置命令只转换为共享服务请求；串口和未来图形终端消费同一类型结果。
+//! 内置命令与查询复用共享服务，串口和图形终端消费同一类型结果。
 pub mod editor;
 pub mod history;
 pub mod input;
@@ -20,7 +20,7 @@ pub enum Error {
     Service(SystemError),
     ServiceIdentity(Code),
     ResourceLimit { evicted_results: usize },
-    QueryExecutionUnavailable,
+    QueryExecution(query::ExecutionError),
     NoNextPage,
     ForeignBoot,
     OperationUnavailable { evicted: u64 },
@@ -33,6 +33,7 @@ pub enum Output<'a> {
     Cleared,
     Directory(Path),
     Files(ListPage),
+    Table(query::Table),
     Preview(Preview),
     Bytes {
         bytes: Vec<u8>,
@@ -185,7 +186,10 @@ impl Shell {
         let result = (|| {
             let command = command.map_err(Error::Parse)?;
             let request = match command {
-                Command::Query(_) => return Err(Error::QueryExecutionUnavailable),
+                Command::Query(plan) => {
+                    return query::execute(plan, &self.cwd, files, &mut operation_id)
+                        .map(Output::Table);
+                }
                 Command::Power(action) => Request::Power(action),
                 Command::History => return capture(self.history()).map(Output::History),
                 Command::Clear => return Ok(Output::Cleared),

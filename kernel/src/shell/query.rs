@@ -1,4 +1,5 @@
 //! T19 的只读查询预检。计划只携带已绑定的字段、类型化字面量及规范化路径。
+mod execute;
 pub use super::lexer::LexError;
 use super::{
     lexer::{self, Segment, Word},
@@ -7,6 +8,8 @@ use super::{
 use crate::services::path::{Path, PathError};
 use alloc::{string::String, vec::Vec};
 use core::str::Chars;
+pub(super) use execute::execute;
+pub use execute::{ExecutionError, Table, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceKind {
@@ -30,6 +33,16 @@ pub enum ScalarType {
     String,
     U64,
     Bool,
+}
+
+impl ScalarType {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::String => "string",
+            Self::U64 => "u64",
+            Self::Bool => "bool",
+        }
+    }
 }
 
 impl SourceKind {

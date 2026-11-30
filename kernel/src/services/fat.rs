@@ -214,6 +214,9 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                             {
                                 matched = Some(entries.len());
                             }
+                            entries
+                                .try_reserve(1)
+                                .map_err(|_| Cause::Contract(Code::ResourceLimit))?;
                             entries.push(RawEntry {
                                 name,
                                 kind: if e.is_dir() {
