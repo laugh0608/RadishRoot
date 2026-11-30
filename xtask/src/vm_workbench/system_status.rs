@@ -273,7 +273,9 @@ fn verify_tables(replies: &[Value], facts: &Facts<'_>) -> Result<()> {
         facts.readonly,
         true,
         if facts.readonly { "ready" } else { "offline" },
-        failure
+        failure,
+        null,
+        null
     ]);
     for reply in [disks, inspect_disk] {
         if rows(reply)? != [disk_expected.clone()] {

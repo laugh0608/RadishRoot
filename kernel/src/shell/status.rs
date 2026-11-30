@@ -103,7 +103,7 @@ pub(super) fn volume_row(
     info: VolumeInfo,
     disk: Option<DiskInfo>,
     failure: Option<OperationId>,
-) -> [Value; 7] {
+) -> [Value; 9] {
     [
         identity(info.id.0),
         disk.map_or(Value::Null, |d| identity(d.id.0)),
@@ -112,5 +112,9 @@ pub(super) fn volume_row(
         Value::Boolean(info.flush_support),
         text(info.mount_state.name()),
         failure.map_or(Value::Null, |id| Value::Text(id.to_string().into())),
+        info.gpt_primary_issue
+            .map_or(Value::Null, |issue| text(issue.name())),
+        info.gpt_backup_issue
+            .map_or(Value::Null, |issue| text(issue.name())),
     ]
 }

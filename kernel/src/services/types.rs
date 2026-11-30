@@ -1,5 +1,5 @@
 use super::path::{Path, PathError};
-use crate::storage::{block, stream};
+use crate::storage::{block, gpt, stream};
 use alloc::{string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,8 @@ pub struct VolumeInfo {
     pub read_only: bool,
     pub flush_support: bool,
     pub mount_state: MountState,
+    pub gpt_primary_issue: Option<gpt::Issue>,
+    pub gpt_backup_issue: Option<gpt::Issue>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestKind {
@@ -164,6 +166,7 @@ pub enum Cause {
     Path(PathError),
     Contract(Code),
     Fat(FatCause),
+    Gpt(gpt::Error),
     Stream(stream::Error),
     Block(block::Error),
     Platform(PlatformCause),
@@ -186,6 +189,8 @@ impl Cause {
             Self::Fat(FatCause::DirectoryNotEmpty) => Code::DirectoryNotEmpty,
             Self::Fat(FatCause::NoSpace) => Code::NoSpace,
             Self::Fat(FatCause::Corrupt) => Code::Corrupt,
+            Self::Gpt(gpt::Error::Io(_)) => Code::Io,
+            Self::Gpt(_) => Code::Corrupt,
             Self::Fat(FatCause::InvalidInput) => Code::WrongKind,
             Self::Fat(FatCause::NameLength | FatCause::NameCharacter) => Code::InvalidPath,
             Self::Stream(stream::Error {

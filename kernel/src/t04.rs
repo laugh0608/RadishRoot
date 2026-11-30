@@ -47,7 +47,7 @@ fn expected_payload() -> [u8; 4096] {
     }
     bytes
 }
-fn exercise(serial: &mut Serial, disk: &mut Driver, mode: &str) -> Result<(), Error> {
+fn exercise(serial: &mut Serial, disk: &mut Driver, mode: &str) -> Result<gpt::Layout, Error> {
     let info = disk.info();
     emit(
         serial,
@@ -185,7 +185,7 @@ fn exercise(serial: &mut Serial, disk: &mut Driver, mode: &str) -> Result<(), Er
             format_args!("RR:T04:DEVICE_ERROR kind=unsupported source=real-response recovered=1\n"),
         )?;
     }
-    Ok(())
+    Ok(layout)
 }
 pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) -> Result<(), Error> {
     emit(serial, format_args!("RR:T04:ENTER\n"))?;
@@ -215,14 +215,46 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) -> Result<(), E
     emit(serial, format_args!("RR:T04:READY mode={label}\n"))
 }
 
-/// 默认服务路径继续拥有已初始化设备；独立存储验收仍使用 run 的停止 / 释放契约。
-pub fn probe(serial: &mut Serial, device: pci::Device) -> Result<Driver, Error> {
+pub struct Probe {
+    pub disk: Driver,
+    pub layout: Result<gpt::Layout, gpt::Error>,
+}
+
+/// 结构错误允许停止设备后继续诊断。正常路径移交同一设备和已核验的布局。
+pub fn probe(serial: &mut Serial, device: pci::Device) -> Result<Probe, Error> {
     emit(serial, format_args!("RR:T04:ENTER\n"))?;
     let mut disk = Driver::new(device, false)?;
-    if let Err(error) = exercise(serial, &mut disk, "") {
-        disk.stop()?;
-        return Err(error);
-    }
+    let layout = match exercise(serial, &mut disk, "") {
+        Ok(layout) => layout,
+        Err(Error::Gpt(
+            error @ (gpt::Error::Invalid { .. } | gpt::Error::ProtectiveMbr | gpt::Error::Conflict),
+        )) => {
+            let stopped = disk.stop();
+            emit(
+                serial,
+                format_args!(
+                    "RR:T04:GPT_UNMOUNTABLE code={} cause={error:?}\n",
+                    error.code()
+                ),
+            )?;
+            stopped?;
+            emit(
+                serial,
+                format_args!(
+                    "RR:T04:STOP reset=confirmed bus_master=0 allocations=0 shared=0 requests={} flushes={}\n",
+                    disk.requests, disk.flushes
+                ),
+            )?;
+            return Ok(Probe {
+                disk,
+                layout: Err(error),
+            });
+        }
+        Err(error) => {
+            disk.stop()?;
+            return Err(error);
+        }
+    };
     emit(
         serial,
         format_args!(
@@ -230,5 +262,8 @@ pub fn probe(serial: &mut Serial, device: pci::Device) -> Result<Driver, Error> 
             disk.requests, disk.flushes
         ),
     )?;
-    Ok(disk)
+    Ok(Probe {
+        disk,
+        layout: Ok(layout),
+    })
 }

@@ -335,7 +335,7 @@ fn foreign_references_skip_disk_lookup_and_read_errors_keep_the_query_id() {
         lookups: usize,
     }
     impl<B: Backend> Backend for FailingLookup<B> {
-        fn volume(&self) -> VolumeInfo {
+        fn volume(&self) -> Result<VolumeInfo, crate::storage::gpt::Error> {
             self.disk.volume()
         }
         fn run(

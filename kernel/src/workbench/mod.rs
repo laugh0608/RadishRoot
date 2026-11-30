@@ -165,6 +165,7 @@ pub struct View {
     pub list_operation: Option<OperationId>,
     pub list_generation: u64,
     pub volume: Option<VolumeInfo>,
+    missing_volume_operation: Option<OperationId>,
     pub results: VecDeque<CommandResult>,
     pub evicted: u64,
     pub selected: usize,
@@ -223,6 +224,7 @@ impl View {
             }),
             list_operation: None,
             list_generation: 0,
+            missing_volume_operation: None,
             volume: None,
             results: VecDeque::with_capacity(COMMANDS),
             evicted: 0,
@@ -399,7 +401,7 @@ impl View {
                 self.scroll_file_into_view();
             }
         }
-        self.volume = Some(files.volume());
+        self.volume = files.volume();
         self.observe_changes(files);
         self.dirty = true;
         reported

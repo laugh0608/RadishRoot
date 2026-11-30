@@ -16,19 +16,23 @@ pub(crate) fn timeout_case(mode: &str) -> bool {
     matches!(mode, BLOCK_TIMEOUT | RESET_UNCONFIRMED)
 }
 
-pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
+pub fn run(
+    serial: &mut Serial,
+    mut disk: Driver,
+    layout: Result<gpt::Layout, gpt::Error>,
+    facts: &Facts,
+) -> ! {
     let id = platform_identity::read().unwrap_or_else(|code| {
         crate::interrupts::fatal(format_args!("RR:T08:FAIL code={code} stage=identity\n"))
     });
-    let layout = gpt::inspect(&mut disk).unwrap_or_else(|e| {
-        crate::interrupts::fatal(format_args!("RR:T08:FAIL code={} stage=gpt\n", e.code()))
-    });
-    disk.enable_service_recovery();
+    if layout.is_ok() {
+        disk.enable_service_recovery();
+    }
     #[cfg(feature = "boot-test")]
     if timeout_case(facts.mode) {
         disk.inject_flush_timeout(facts.mode == RESET_UNCONFIRMED);
     }
-    let backend = FatBackend::new(&mut disk, layout);
+    let backend = FatBackend::from_gpt(&mut disk, layout);
     #[cfg(feature = "boot-test")]
     if facts.mode == "t12-platform-fail" {
         let _ = writeln!(
@@ -111,7 +115,9 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
         "RR:T08:DEFAULT entries={} more={} readonly={} generation={} operation={} boot_id={:032x}",
         page.as_ref().map_or(0, |p| p.entries.len()),
         u8::from(page.as_ref().is_some_and(|p| p.next.is_some())),
-        u8::from(files.volume().read_only),
+        files
+            .volume()
+            .map_or("unknown", |v| if v.read_only { "1" } else { "0" }),
         files.generation(),
         reply.operation_id.sequence,
         u128::from_be_bytes(id.0)

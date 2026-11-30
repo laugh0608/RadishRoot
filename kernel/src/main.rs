@@ -69,7 +69,9 @@ pub extern "C" fn _start() -> ! {
                     || file_runtime::timeout_case(facts.mode)
                 {
                     match t04::probe(&mut serial, device) {
-                        Ok(disk) => file_runtime::run(&mut serial, disk, &facts),
+                        Ok(probe) => {
+                            file_runtime::run(&mut serial, probe.disk, probe.layout, &facts)
+                        }
                         Err(error) => {
                             let _ = writeln!(serial, "RR:T04:DETAIL error={error:?}");
                             let _ =

@@ -3,6 +3,7 @@ pub mod fat;
 pub mod path;
 pub mod power;
 mod types;
+use crate::storage::gpt;
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use path::Path;
 use power::request_power;
@@ -107,7 +108,7 @@ pub enum BackendRequest<'a> {
     LookupFile,
 }
 pub trait Backend {
-    fn volume(&self) -> VolumeInfo;
+    fn volume(&self) -> Result<VolumeInfo, gpt::Error>;
     fn disk(&self) -> Option<DiskInfo> {
         None
     }
@@ -145,7 +146,7 @@ pub struct FileService<B: Backend> {
     queued_copy: Option<QueuedCopy>,
     copying: Option<OperationId>,
     boot: BootId,
-    volume: VolumeInfo,
+    volume: Result<VolumeInfo, gpt::Error>,
     volume_failure: Option<OperationId>,
     generation: u64,
     next_operation: u64,
@@ -158,7 +159,7 @@ pub struct FileService<B: Backend> {
 impl<B: Backend> FileService<B> {
     pub fn new(backend: B, boot: BootId) -> Result<Self, Code> {
         let volume = backend.volume();
-        if boot.0 == [0; 16] || volume.id.0 == [0; 16] {
+        if boot.0 == [0; 16] || volume.is_ok_and(|v| v.id.0 == [0; 16]) {
             return Err(Code::InvalidArgument);
         }
         let mut operations = History::new(RECORDS);
@@ -187,8 +188,8 @@ impl<B: Backend> FileService<B> {
     pub fn boot_id(&self) -> BootId {
         self.boot
     }
-    pub fn volume(&self) -> VolumeInfo {
-        self.volume
+    pub fn volume(&self) -> Option<VolumeInfo> {
+        self.volume.ok()
     }
     pub fn disk(&self) -> Option<DiskInfo> {
         match &self.backend {
@@ -224,9 +225,13 @@ impl<B: Backend> FileService<B> {
             .ok_or(OperationLookupError::Evicted)
     }
     fn take_volume_offline(&mut self, failure: Option<OperationId>) {
-        if self.volume.mount_state != MountState::Offline {
-            self.volume.mount_state = MountState::Offline;
-            self.volume_failure = failure;
+        match &mut self.volume {
+            Ok(volume) if volume.mount_state != MountState::Offline => {
+                volume.mount_state = MountState::Offline;
+                self.volume_failure = failure;
+            }
+            Err(_) if self.volume_failure.is_none() => self.volume_failure = failure,
+            _ => {}
         }
     }
     pub fn generation(&self) -> u64 {
@@ -235,22 +240,24 @@ impl<B: Backend> FileService<B> {
     fn reference(&self, path: Path) -> FileRef {
         FileRef {
             boot: self.boot,
-            volume: self.volume.id,
+            volume: self.volume.expect("file reference requires a volume").id,
             path,
             generation: self.generation,
         }
     }
     fn current(&self, reference: &FileRef, path: &Path) -> bool {
         reference.boot == self.boot
-            && reference.volume == self.volume.id
+            && self
+                .volume()
+                .is_some_and(|volume| reference.volume == volume.id)
             && reference.generation == self.generation
             && reference.path == *path
     }
-    fn validate_mutation(&self) -> Result<(), Cause> {
-        if self.volume.read_only {
+    fn validate_mutation(&self, volume: VolumeInfo) -> Result<(), Cause> {
+        if volume.read_only {
             return Err(Cause::Contract(Code::ReadOnly));
         }
-        if !self.volume.flush_support {
+        if !volume.flush_support {
             return Err(Cause::Contract(Code::FlushUnsupported));
         }
         if self.generation == u64::MAX {
@@ -270,12 +277,13 @@ impl<B: Backend> FileService<B> {
         {
             return Err(fail(Code::ShuttingDown));
         }
-        if self.volume.mount_state == MountState::Offline {
+        let volume = self.volume.map_err(|_| fail(Code::Offline))?;
+        if volume.mount_state == MountState::Offline {
             return Err(fail(Code::Offline));
         }
         match request {
             Request::Power(_) => {
-                if !self.volume.flush_support {
+                if !volume.flush_support {
                     return Err(fail(Code::FlushUnsupported));
                 }
                 Ok(BackendRequest::Sync)
@@ -289,7 +297,7 @@ impl<B: Backend> FileService<B> {
                     return Err(fail(Code::ResourceLimit));
                 }
                 let target_name = if let Request::LocatePage { target, .. } = request {
-                    if target.boot != self.boot || target.volume != self.volume.id {
+                    if target.boot != self.boot || target.volume != volume.id {
                         return Err(fail(Code::StaleReference));
                     }
                     if target.path.is_root() || target.path.parent() != *path {
@@ -332,7 +340,7 @@ impl<B: Backend> FileService<B> {
                 if text.len() > MAX_BYTES {
                     return Err(fail(Code::ResourceLimit));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::CreateText(text))
             }
             Request::OverwriteText { text, .. } => {
@@ -342,7 +350,7 @@ impl<B: Backend> FileService<B> {
                 if text.len() > MAX_BYTES {
                     return Err(fail(Code::ResourceLimit));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::OverwriteText(text))
             }
             Request::LookupFile { .. } => {
@@ -355,7 +363,7 @@ impl<B: Backend> FileService<B> {
                 if path.is_root() {
                     return Err(fail(Code::AlreadyExists));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::CreateDirectory)
             }
             Request::Remove { reference, .. } => {
@@ -365,7 +373,7 @@ impl<B: Backend> FileService<B> {
                 if reference.is_some_and(|r| !self.current(r, path)) {
                     return Err(fail(Code::StaleReference));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::Remove)
             }
             Request::Rename { reference, .. } => {
@@ -379,7 +387,7 @@ impl<B: Backend> FileService<B> {
                 if reference.is_some_and(|r| !self.current(r, source)) {
                     return Err(fail(Code::StaleReference));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::Rename { source })
             }
             Request::Copy {
@@ -396,7 +404,7 @@ impl<B: Backend> FileService<B> {
                 {
                     return Err(fail(Code::StaleReference));
                 }
-                self.validate_mutation()?;
+                self.validate_mutation(volume)?;
                 Ok(BackendRequest::Copy {
                     source,
                     overwrite: !matches!(overwrite, Overwrite::Deny),
@@ -446,6 +454,13 @@ impl<B: Backend> FileService<B> {
                 .transpose()
                 .map_err(Cause::Path)?;
             progress.record.source = source.clone();
+            if let Err(error) = self.volume
+                && self.volume_failure.is_none()
+            {
+                progress.completed();
+                progress.enter(Stage::Mount, Status::Running);
+                return Err(Cause::Gpt(error));
+            }
             let action = self.validate(&path, source.as_ref(), &request)?;
             progress.completed();
             if let Request::Power(action) = request {
@@ -572,7 +587,10 @@ impl<B: Backend> FileService<B> {
             Ok(data)
         });
         if progress.mounted {
-            self.volume.mount_state = MountState::Ready;
+            self.volume
+                .as_mut()
+                .expect("mount requires a volume")
+                .mount_state = MountState::Ready;
         }
         let effect = progress.record.partial_effect;
         if request.mutates()
@@ -585,7 +603,7 @@ impl<B: Backend> FileService<B> {
                 .as_ref()
                 .expect("effect requires a validated path");
             self.changes.push(ChangeEvent {
-                volume: self.volume.id,
+                volume: self.volume.expect("file changes require a volume").id,
                 target: path.clone(),
                 parent: path.parent(),
                 rename_source: progress

@@ -319,7 +319,7 @@ fn directory_mutations_use_fat_and_reject_without_modifying_existing_objects() {
                 "{line}"
             );
             assert_eq!(files.generation(), 2);
-            assert_eq!(files.volume().mount_state, MountState::Ready);
+            assert_eq!(files.volume().unwrap().mount_state, MountState::Ready);
         }
         assert!(
             matches!(shell.execute("cat 'New folder/kept.txt'", &mut files).unwrap().result,
@@ -563,14 +563,16 @@ struct Memory {
     calls: alloc::rc::Rc<core::cell::Cell<usize>>,
 }
 impl Backend for Memory {
-    fn volume(&self) -> VolumeInfo {
-        VolumeInfo {
+    fn volume(&self) -> Result<VolumeInfo, crate::storage::gpt::Error> {
+        Ok(VolumeInfo {
             id: VolumeId([2; 16]),
             capacity_bytes: 1024 * 1024,
             read_only: self.readonly,
             flush_support: true,
             mount_state: MountState::Unchecked,
-        }
+            gpt_primary_issue: None,
+            gpt_backup_issue: None,
+        })
     }
     fn run(
         &mut self,
@@ -1019,7 +1021,7 @@ fn at06_console_trace() {
     );
     std::println!(
         "RR:AT06:VOLUME {:032x}",
-        u128::from_be_bytes(files.volume().id.0)
+        u128::from_be_bytes(files.volume().unwrap().id.0)
     );
     let mut input = Input::new();
     let mut shell = Shell::new();
@@ -1044,6 +1046,6 @@ fn at06_console_trace() {
         files.operations.iter().count(),
         files.generation(),
         files.changes.iter().count(),
-        files.volume().mount_state
+        files.volume().unwrap().mount_state
     );
 }

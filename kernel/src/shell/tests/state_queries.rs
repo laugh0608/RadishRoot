@@ -143,6 +143,10 @@ fn disk_and_volume_lookups_reuse_real_fat_facts_and_the_live_mount_state() {
             .unwrap(),
     );
     assert_eq!(ready.rows().next().unwrap()[5], Value::Text("ready".into()));
+    assert_eq!(
+        &ready.rows().next().unwrap()[7..],
+        &[Value::Text("header-crc".into()), Value::Null]
+    );
     assert!(matches!(
         shell
             .execute(&format!("inspect disk {volume_id}"), &mut files)
@@ -161,4 +165,14 @@ fn disk_and_volume_lookups_reuse_real_fat_facts_and_the_live_mount_state() {
     );
     assert_eq!(files.operations.iter().count(), 1);
     assert_eq!(shell.directory().as_str(), "/data");
+    let write = shell.execute("write denied.txt x", &mut files).unwrap();
+    assert!(matches!(
+        write.result,
+        Err(Error::Service(services::SystemError {
+            code: Code::ReadOnly,
+            stage: Stage::Validate,
+            partial_effect,
+            ..
+        })) if partial_effect == services::PartialEffect::default()
+    ));
 }

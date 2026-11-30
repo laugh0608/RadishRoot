@@ -186,6 +186,8 @@ pub(super) fn query(text: &mut Text, result: &Table) {
         5 => query_columns::<5>(text, result),
         6 => query_columns::<6>(text, result),
         7 => query_columns::<7>(text, result),
+        8 => query_columns::<8>(text, result),
+        9 => query_columns::<9>(text, result),
         _ => unreachable!("query schema column count"),
     }
 }

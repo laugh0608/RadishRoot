@@ -162,6 +162,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         );
     }
+    if *action == Action::TestWorkbenchStorageFaults {
+        return crate::vm_workbench::storage_faults::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
     if *action == Action::TestWorkbenchTransfers {
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,

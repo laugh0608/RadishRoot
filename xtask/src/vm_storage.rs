@@ -122,21 +122,32 @@ fn crc(bytes: &[u8]) -> u32 {
     }
     !n
 }
-fn corrupt(source: &Path, mode: &str) -> Result<Vec<Patch>> {
+#[derive(Clone, Copy)]
+pub(super) enum GptFault {
+    Primary,
+    Both,
+    Conflict,
+}
+
+pub(super) fn corrupt_gpt(source: &Path, data: &Path, fault: GptFault) -> Result<()> {
+    let patches = gpt_patches(source, fault)?;
+    apply_patches(data, &patches, "gpt-fault")?;
+    compare(source, data, &patches)
+}
+
+fn gpt_patches(source: &Path, fault: GptFault) -> Result<Vec<Patch>> {
     let mut input = File::open(source)?;
-    let sectors = if mode == "t04-both-gpt" {
-        vec![1, 2097151]
-    } else if mode == "t04-conflict-gpt" {
-        vec![2097151]
-    } else {
-        vec![1]
+    let sectors: &[u64] = match fault {
+        GptFault::Primary => &[1],
+        GptFault::Both => &[1, 2097151],
+        GptFault::Conflict => &[2097151],
     };
     let mut patches = Vec::new();
-    for sector in sectors {
+    for &sector in sectors {
         let mut bytes = vec![0; 512];
         input.seek(SeekFrom::Start(sector * 512))?;
         input.read_exact(&mut bytes)?;
-        if mode == "t04-conflict-gpt" {
+        if matches!(fault, GptFault::Conflict) {
             bytes[56] ^= 1;
             bytes[16..20].fill(0);
             let checksum = crc(&bytes[..92]);
@@ -219,10 +230,14 @@ pub(super) fn execute(
     compare(source, &data, &expected)?;
     crate::digest(&data, runner)?;
     println!("T04 write, flush, restart and full-disk independent comparison: verified");
-    for mode in ["t04-primary-gpt", "t04-both-gpt", "t04-conflict-gpt"] {
+    for (mode, fault) in [
+        ("t04-primary-gpt", GptFault::Primary),
+        ("t04-both-gpt", GptFault::Both),
+        ("t04-conflict-gpt", GptFault::Conflict),
+    ] {
         let boot_disk = boot_image::create(&context.root, runner, manifest, kernel, mode)?;
         let data = clone_sparse(source, runner)?;
-        let patches = corrupt(source, mode)?;
+        let patches = gpt_patches(source, fault)?;
         apply_patches(&data, &patches, "gpt-fault")?;
         compare(source, &data, &patches)?;
         crate::digest(&data, runner)?;

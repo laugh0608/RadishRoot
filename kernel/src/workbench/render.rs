@@ -453,9 +453,16 @@ impl View {
             style::TEXT,
             l.cw,
         );
-        let volume = self.volume.map_or(String::from("Volume: loading"), |v| {
+        let volume = if let Some(v) = self.volume {
+            let gpt = if let Some(issue) = v.gpt_primary_issue {
+                format!("  GPT degraded: primary {}", issue.name())
+            } else if let Some(issue) = v.gpt_backup_issue {
+                format!("  GPT degraded: backup {}", issue.name())
+            } else {
+                String::new()
+            };
             format!(
-                "/data  {:?}  {}  Power: {}",
+                "/data  {:?}  {}{gpt}  Power: {}",
                 v.mount_state,
                 if self.copy_progress.is_some()
                     || !matches!(self.power, services::power::State::Running)
@@ -468,7 +475,11 @@ impl View {
                 },
                 self.power.label()
             )
-        });
+        } else if self.missing_volume_operation.is_some() {
+            String::from("/data  UNAVAILABLE  GPT layout unverified")
+        } else {
+            String::from("Volume: loading")
+        };
         label(
             s,
             rect(12, l.row + 12, w - 24, l.row),
@@ -566,6 +577,11 @@ impl View {
                 .unwrap()
                 .1;
             match &self.page {
+                Err(_) if self.missing_volume_operation.is_some() => {
+                    let mut t = Text::new((body.size.width / l.cw) as usize);
+                    let _ = write!(t, "DATA unavailable.\nOpen Details for the startup error.");
+                    lines(s, body, &t, 0, &l);
+                }
                 Err(shell::Error::Service(error)) if error.code == Code::NotFound => {
                     let mut t = Text::new((body.size.width / l.cw) as usize);
                     let _ = write!(

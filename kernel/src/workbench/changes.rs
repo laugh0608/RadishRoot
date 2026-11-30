@@ -43,9 +43,9 @@ impl UpdateState {
 #[derive(Clone, Copy)]
 pub(super) struct Subscription {
     boot: BootId,
-    volume: VolumeId,
+    volume: Option<VolumeId>,
     generation: u64,
-    state: MountState,
+    state: Option<MountState>,
 }
 pub(super) struct Refresh {
     target: Option<Path>,
@@ -86,20 +86,29 @@ impl View {
             };
             self.dirty = true;
         }
+        let volume = files.volume();
+        let missing_volume_operation = if volume.is_none() {
+            files.volume_failure()
+        } else {
+            None
+        };
+        let availability_changed = self.missing_volume_operation != missing_volume_operation;
+        self.missing_volume_operation = missing_volume_operation;
+        self.dirty |= availability_changed;
         let now = Subscription {
             boot: files.boot_id(),
-            volume: files.volume().id,
+            volume: volume.map(|v| v.id),
             generation: files.generation(),
-            state: files.volume().mount_state,
+            state: volume.map(|v| v.mount_state),
         };
         let Some(old) = self.subscription.replace(now) else {
-            return power_changed || copy_changed;
+            return power_changed || copy_changed || availability_changed;
         };
         let identity = old.boot != now.boot || old.volume != now.volume;
         if !identity && old.generation == now.generation && old.state == now.state {
-            return power_changed || copy_changed;
+            return power_changed || copy_changed || availability_changed;
         }
-        self.volume = Some(files.volume());
+        self.volume = volume;
         self.dirty |= identity || old.state != now.state;
         let mut latest = None;
         let mut check_alias = false;
@@ -112,7 +121,7 @@ impl View {
                 .filter(|e| e.generation > old.generation)
             {
                 if observed.checked_add(1) != Some(event.generation)
-                    || event.volume != now.volume
+                    || Some(event.volume) != now.volume
                     || event.operation_id.boot != now.boot
                 {
                     gap = true;
@@ -146,7 +155,10 @@ impl View {
             Some(UpdateReason::CheckPathAlias)
         } else if let Some(event) = latest {
             Some(UpdateReason::Operation(event.operation_id))
-        } else if old.state != now.state && now.state == MountState::Offline && self.page.is_ok() {
+        } else if old.state != now.state
+            && now.state == Some(MountState::Offline)
+            && self.page.is_ok()
+        {
             Some(UpdateReason::ServiceOffline)
         } else {
             None
@@ -196,7 +208,7 @@ impl View {
             && self.page.is_ok()
             && previous.is_none()
             && !identity
-            && now.state != MountState::Offline
+            && now.state.is_some_and(|state| state != MountState::Offline)
         {
             self.update = UpdateState::Refreshed(reason);
             return true;
@@ -265,7 +277,7 @@ impl View {
                 }
             }
         };
-        self.volume = Some(files.volume());
+        self.volume = files.volume();
         self.dirty = true;
     }
 }

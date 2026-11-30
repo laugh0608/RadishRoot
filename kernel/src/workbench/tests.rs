@@ -1193,7 +1193,7 @@ fn failed_list_keeps_original_io_cause_instead_of_replacing_it_with_offline() {
         lists: usize,
     }
     impl<B: Backend> Backend for FailSecondList<B> {
-        fn volume(&self) -> VolumeInfo {
+        fn volume(&self) -> Result<VolumeInfo, crate::storage::gpt::Error> {
             self.inner.volume()
         }
         fn run(
@@ -1247,7 +1247,7 @@ fn failed_list_keeps_original_io_cause_instead_of_replacing_it_with_offline() {
         }))
     ));
     let id = query.unwrap();
-    let volume = files.volume();
+    let volume = files.volume().unwrap();
     command(
         &mut v,
         &mut files,

@@ -371,20 +371,23 @@ fn collect_status<B: Backend>(
             }
         }
         Selection::Volume(requested) => {
-            let volume = files.volume();
-            if let Some(id) = requested
-                && id != volume.id
-            {
+            let volume = files
+                .volume()
+                .filter(|v| requested.is_none_or(|id| id == v.id));
+            if let Some(volume) = volume {
+                let failure = files.volume_failure();
+                if requested.is_some() {
+                    result.table.related_operation = failure;
+                }
+                result.push(status::volume_row(volume, files.disk(), failure))
+            } else if let Some(id) = requested {
                 return Err(Error::ObjectUnavailable {
                     kind: selection.kind(),
                     id: id.0,
                 });
+            } else {
+                Ok(())
             }
-            let failure = files.volume_failure();
-            if requested.is_some() {
-                result.table.related_operation = failure;
-            }
-            result.push(status::volume_row(volume, files.disk(), failure))
         }
     }
     .map_err(Error::QueryExecution)

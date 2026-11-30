@@ -114,6 +114,9 @@ impl View {
     }
 
     pub(super) fn file_detail_operation(&self) -> Option<OperationId> {
+        if self.missing_volume_operation.is_some() {
+            return self.missing_volume_operation;
+        }
         self.file_message.as_ref().map_or_else(
             || {
                 self.locate

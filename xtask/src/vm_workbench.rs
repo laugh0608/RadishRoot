@@ -13,6 +13,7 @@ mod power;
 pub(super) mod previews;
 pub(super) mod queries;
 pub(super) mod recovery;
+pub(super) mod storage_faults;
 pub(super) mod system_status;
 pub(super) mod transfers;
 pub(super) mod write_failures;
@@ -385,6 +386,9 @@ impl Session {
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
+        if storage_faults::is_case(&self.mode) {
+            return self.storage_fault_poll();
+        }
         if write_failures::is_case(&self.mode) {
             return self.write_failure_poll();
         }
@@ -500,6 +504,7 @@ pub fn verify(
         || session.mode == queries::MODE
         || session.mode == copy_progress::MODE
         || session.mode == system_status::READ_ONLY
+        || session.mode == storage_faults::PRIMARY
         || transfers::normal_shutdown(&session.mode)
     {
         Some("guest-shutdown")
@@ -529,6 +534,9 @@ pub fn verify(
         }
         _ if session.mode == device_timeout::UNCONFIRMED => InputEvidence::Keyboard,
         _ if session.mode == copy_progress::MODE => InputEvidence::Keyboard,
+        _ if storage_faults::is_case(&session.mode) && session.mode != storage_faults::BOTH => {
+            InputEvidence::Keyboard
+        }
         _ if full
             || session.gui
             || session.recovery.is_some()
@@ -536,6 +544,7 @@ pub fn verify(
             || session.mode == previews::MODE
             || session.mode == queries::MODE
             || system_status::is_case(&session.mode)
+            || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
             || session.mode == device_timeout::TIMEOUT
             || session.mode == at07::MODE
@@ -574,6 +583,8 @@ pub fn verify(
         queries::validate(directory, output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if storage_faults::is_case(&session.mode) {
+        storage_faults::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if write_failures::is_case(&session.mode) {
         write_failures::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if device_timeout::is_case(&session.mode) {

@@ -227,7 +227,7 @@ fn exercise(
         service.generation(),
         service.changes.iter().count(),
         service.operations.iter().count(),
-        service.volume().mount_state,
+        service.volume().ok_or("VOLUME")?.mount_state,
         u8::from(failure.is_some())
     )
     .map_err(|_| "SERIAL")?;

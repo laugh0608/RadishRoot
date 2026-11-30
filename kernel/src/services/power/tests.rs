@@ -203,7 +203,7 @@ fn sync_failures_keep_stage_stop_writes_and_do_not_prepare_power() {
                 .is_err()
         );
         assert_eq!(files.backend.as_ref().unwrap().device.log.len(), before);
-        assert_eq!(files.volume().mount_state, MountState::Offline);
+        assert_eq!(files.volume().unwrap().mount_state, MountState::Offline);
     }
 }
 #[test]

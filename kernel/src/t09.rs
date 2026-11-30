@@ -39,7 +39,7 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
                 writeln!(
                     serial,
                     "RR:AT06:VOLUME {:032x}",
-                    u128::from_be_bytes(files.volume().id.0)
+                    u128::from_be_bytes(files.volume().ok_or("VOLUME")?.id.0)
                 )
                 .map_err(|_| "SERIAL")?;
             }
@@ -61,7 +61,7 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
                 files.operations.iter().count(),
                 files.generation(),
                 files.changes.iter().count(),
-                files.volume().mount_state
+                files.volume().ok_or("VOLUME")?.mount_state
             )
             .map_err(|_| "SERIAL")?;
             Ok(())

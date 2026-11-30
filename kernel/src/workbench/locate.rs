@@ -116,7 +116,9 @@ impl View {
             return;
         };
         let reference = target.reference;
-        if reference.boot != files.boot_id() || reference.volume != files.volume().id {
+        if reference.boot != files.boot_id()
+            || !files.volume().is_some_and(|v| reference.volume == v.id)
+        {
             self.locate.feedback = Some(Feedback::Foreign);
             return;
         }

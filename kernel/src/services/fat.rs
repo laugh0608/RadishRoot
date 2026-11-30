@@ -12,7 +12,7 @@ use writes::Payload;
 
 pub struct FatBackend<'a, D: BlockDevice> {
     pub(super) device: &'a mut D,
-    layout: gpt::Layout,
+    layout: Result<gpt::Layout, gpt::Error>,
     #[cfg(any(test, feature = "boot-test"))]
     failure: Option<Stage>,
     #[cfg(any(test, feature = "boot-test"))]
@@ -20,6 +20,9 @@ pub struct FatBackend<'a, D: BlockDevice> {
 }
 impl<'a, D: BlockDevice> FatBackend<'a, D> {
     pub fn new(device: &'a mut D, layout: gpt::Layout) -> Self {
+        Self::from_gpt(device, Ok(layout))
+    }
+    pub fn from_gpt(device: &'a mut D, layout: Result<gpt::Layout, gpt::Error>) -> Self {
         Self {
             device,
             layout,
@@ -69,13 +72,14 @@ fn enter(progress: &mut Progress, state: &State, stage: Stage, phase: Phase, flu
 impl<D: BlockDevice> FatBackend<'_, D> {
     fn check_copy_identity(
         &mut self,
+        layout: &gpt::Layout,
         source: &Path,
         destination: &Path,
         state: &State,
         progress: &mut Progress,
     ) -> Result<(), Cause> {
         enter(progress, state, Stage::Mount, Phase::Mount, false);
-        let partition = Partition::open(self.device, &self.layout).map_err(Cause::Block)?;
+        let partition = Partition::open(self.device, layout).map_err(Cause::Block)?;
         let mut stream = Stream::new(partition.read_only(), state);
         let fs = FileSystem::new(&mut stream, FsOptions::new()).map_err(error)?;
         if fs.fat_type() != fatfs::FatType::Fat32 {
@@ -111,9 +115,10 @@ impl<D: BlockDevice> FatBackend<'_, D> {
 
 impl<D: BlockDevice> Backend for FatBackend<'_, D> {
     fn disk(&self) -> Option<DiskInfo> {
+        let layout = self.layout.ok()?;
         let info = self.device.info();
         Some(DiskInfo {
-            id: DiskId(self.layout.disk_guid.to_bytes()),
+            id: DiskId(layout.disk_guid.to_bytes()),
             capacity_bytes: info
                 .sectors
                 .checked_mul(crate::storage::block::SECTOR as u64),
@@ -122,14 +127,18 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
         })
     }
 
-    fn volume(&self) -> VolumeInfo {
-        VolumeInfo {
-            id: VolumeId(self.layout.data_guid.to_bytes()),
-            capacity_bytes: self.layout.data().1 * 512,
-            read_only: self.device.info().readonly || self.layout.readonly(),
-            flush_support: self.device.info().flush,
+    fn volume(&self) -> Result<VolumeInfo, gpt::Error> {
+        let layout = self.layout?;
+        let info = self.device.info();
+        Ok(VolumeInfo {
+            id: VolumeId(layout.data_guid.to_bytes()),
+            capacity_bytes: layout.data().1 * 512,
+            read_only: info.readonly || layout.readonly(),
+            flush_support: info.flush,
             mount_state: MountState::Unchecked,
-        }
+            gpt_primary_issue: layout.primary_issue,
+            gpt_backup_issue: layout.backup_issue,
+        })
     }
     fn run(
         &mut self,
@@ -147,6 +156,7 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
         progress: &mut Progress,
         checkpoint: &mut dyn FnMut(&mut Progress),
     ) -> Result<Data, Cause> {
+        let layout = self.layout.map_err(Cause::Gpt)?;
         let syncing = matches!(request, BackendRequest::Sync);
         let writing = matches!(
             request,
@@ -156,7 +166,7 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                 | BackendRequest::Remove
                 | BackendRequest::Rename { .. }
                 | BackendRequest::Copy { .. }
-        ) || (syncing && !self.volume().read_only);
+        ) || (syncing && !(self.device.info().readonly || layout.readonly()));
         let state = State::default();
         #[cfg(any(test, feature = "boot-test"))]
         let failure = if syncing {
@@ -171,10 +181,10 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
             overwrite: true,
         } = request
         {
-            self.check_copy_identity(source, path, &state, progress)?;
+            self.check_copy_identity(&layout, source, path, &state, progress)?;
         }
         enter(progress, &state, Stage::Mount, Phase::Mount, false);
-        let partition = Partition::open(self.device, &self.layout).map_err(Cause::Block)?;
+        let partition = Partition::open(self.device, &layout).map_err(Cause::Block)?;
         let mut stream = Stream::new(
             if writing {
                 partition

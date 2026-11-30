@@ -18,6 +18,21 @@ pub enum Issue {
     Overlap,
     VolumeSelection,
 }
+impl Issue {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Signature => "signature",
+            Self::HeaderFormat => "header-format",
+            Self::HeaderCrc => "header-crc",
+            Self::Bounds => "bounds",
+            Self::ArrayCrc => "array-crc",
+            Self::PartitionRange => "partition-range",
+            Self::DuplicateGuid => "duplicate-guid",
+            Self::Overlap => "overlap",
+            Self::VolumeSelection => "volume-selection",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Io(block::Error),

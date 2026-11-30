@@ -131,9 +131,14 @@ pub fn run(
         files.enable_cooperative_copy();
         let _ = writeln!(
             serial,
-            "RR:T08:AVAILABLE generation={} state={:?}",
+            "RR:T08:AVAILABLE generation={} state={}",
             files.generation(),
-            files.volume().mount_state
+            match files.volume().map(|v| v.mount_state) {
+                Some(radishroot_kernel::services::MountState::Ready) => "Ready",
+                Some(radishroot_kernel::services::MountState::Offline) => "Offline",
+                Some(radishroot_kernel::services::MountState::Unchecked) => "Unchecked",
+                None => "Unavailable",
+            }
         );
     }
 

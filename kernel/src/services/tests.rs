@@ -29,14 +29,16 @@ struct MemoryBackend {
     failure: Option<Stage>,
 }
 impl Backend for MemoryBackend {
-    fn volume(&self) -> VolumeInfo {
-        VolumeInfo {
+    fn volume(&self) -> Result<VolumeInfo, crate::storage::gpt::Error> {
+        Ok(VolumeInfo {
             id: VolumeId([2; 16]),
             capacity_bytes: 1_000_000,
             read_only: self.read_only,
             flush_support: true,
             mount_state: MountState::Unchecked,
-        }
+            gpt_primary_issue: None,
+            gpt_backup_issue: None,
+        })
     }
     fn run(
         &mut self,
@@ -112,14 +114,16 @@ pub(crate) struct QueryDirectory {
 }
 
 impl Backend for QueryDirectory {
-    fn volume(&self) -> VolumeInfo {
-        VolumeInfo {
+    fn volume(&self) -> Result<VolumeInfo, crate::storage::gpt::Error> {
+        Ok(VolumeInfo {
             id: VolumeId([2; 16]),
             capacity_bytes: 1024 * 1024,
             read_only: true,
             flush_support: true,
             mount_state: MountState::Unchecked,
-        }
+            gpt_primary_issue: None,
+            gpt_backup_issue: None,
+        })
     }
 
     fn run(
@@ -187,7 +191,7 @@ fn validation_and_readonly_are_rejected_before_backend_calls() {
     ] {
         assert!(s.execute(&root, request).unwrap().result.is_err());
     }
-    s.volume.read_only = true;
+    s.volume.as_mut().unwrap().read_only = true;
     assert_eq!(
         s.execute(&root, create("valid.txt", "ok"))
             .unwrap()
@@ -306,7 +310,7 @@ fn every_sync_failure_retains_progress_and_never_publishes_success() {
         assert_eq!(e.partial_effect.written_bytes, 3);
         assert!(e.partial_effect.created);
         assert!(!e.partial_effect.persistence_confirmed);
-        assert_eq!(s.volume().mount_state, MountState::Offline);
+        assert_eq!(s.volume().unwrap().mount_state, MountState::Offline);
         assert_eq!(s.changes.iter().count(), 1);
         assert!(!s.events.iter().any(|e| e.status == Status::Succeeded));
         assert_eq!(s.operations.iter().last().unwrap().error.as_ref(), Some(&e));
@@ -516,6 +520,48 @@ pub(crate) fn formatted() -> (Disk, gpt::Layout) {
     (d, layout)
 }
 
+#[test]
+fn invalid_gpt_retains_first_mount_error_without_sending_data_requests() {
+    let (mut disk, _) = formatted();
+    let before = (disk.reads, disk.writes, disk.flushes);
+    let gpt = gpt::Error::Invalid {
+        primary: gpt::Issue::HeaderCrc,
+        backup: gpt::Issue::HeaderCrc,
+    };
+    let mut files = FileService::new(
+        fat::FatBackend::from_gpt(&mut disk, Err(gpt)),
+        BootId([1; 16]),
+    )
+    .unwrap();
+    let root = Path::root();
+    let list = || Request::List {
+        path: "/data",
+        cursor: None,
+    };
+    let first = files.execute(&root, list()).unwrap();
+    assert_eq!(files.volume(), None);
+    assert_eq!(files.disk(), None);
+    assert_eq!(files.volume_failure(), Some(first.operation_id));
+    let error = first.result.unwrap_err();
+    assert_eq!(error.code, Code::Corrupt);
+    assert_eq!(error.stage, Stage::Mount);
+    assert_eq!(error.last_completed, Some(Stage::Validate));
+    assert_eq!(error.cause, Cause::Gpt(gpt));
+    assert_eq!(error.partial_effect, PartialEffect::default());
+    for request in [list(), Request::Power(power::Action::Shutdown)] {
+        let error = files.execute(&root, request).unwrap().result.unwrap_err();
+        assert_eq!(error.code, Code::Offline);
+        assert_eq!(error.stage, Stage::Validate);
+    }
+    assert_eq!(
+        files.operation(first.operation_id).unwrap().error.as_ref(),
+        Some(&error)
+    );
+    assert_eq!(files.generation(), 0);
+    assert_eq!(files.power(), power::State::Running);
+    assert_eq!((disk.reads, disk.writes, disk.flushes), before);
+}
+
 pub(crate) fn with_directories(paths: &[&str]) -> (Disk, gpt::Layout) {
     let (mut disk, layout) = formatted();
     let state = State::default();
@@ -621,7 +667,7 @@ fn copy_overwrite_checks_file_identity_before_writes_and_keeps_binary_bytes() {
             );
         }
         assert_eq!(files.generation(), 0);
-        assert_eq!(files.volume().mount_state, MountState::Ready);
+        assert_eq!(files.volume().unwrap().mount_state, MountState::Ready);
     }
     assert_eq!(disk.writes, writes_before);
 
@@ -824,7 +870,7 @@ fn overwrite_copy_failure_preserves_exact_acknowledged_progress_and_stage() {
     assert_eq!(error.partial_effect.persistence_state(), Some("unknown"));
     assert!(error.partial_effect.target_truncated && error.partial_effect.may_have_changed);
     assert!(!error.partial_effect.created && !error.partial_effect.persistence_confirmed);
-    assert_eq!(files.volume().mount_state, MountState::Offline);
+    assert_eq!(files.volume().unwrap().mount_state, MountState::Offline);
     let record = files.operations.iter().last().unwrap();
     assert_eq!(record.id, reply.operation_id);
     assert_eq!(record.status, Status::Failed);
@@ -966,7 +1012,7 @@ fn rename_flush_failure_keeps_both_paths_and_original_operation() {
     );
     assert!(error.partial_effect.may_have_changed);
     assert!(!error.partial_effect.persistence_confirmed);
-    assert_eq!(files.volume().mount_state, MountState::Offline);
+    assert_eq!(files.volume().unwrap().mount_state, MountState::Offline);
     let event = files.changes.iter().next().unwrap();
     assert_eq!(
         (event.generation, event.operation_id),
@@ -1007,7 +1053,7 @@ fn directory_mutations_keep_original_flush_failure_and_publish_possible_effect()
             error.partial_effect.created,
             kind == RequestKind::CreateDirectory
         );
-        assert_eq!(files.volume().mount_state, MountState::Offline);
+        assert_eq!(files.volume().unwrap().mount_state, MountState::Offline);
         let event = files.changes.iter().last().unwrap();
         assert_eq!(
             (event.operation_id, event.request_kind, event.generation),
@@ -1125,7 +1171,7 @@ fn real_fat_sync_failures_remain_failed_with_changes_and_offline_state() {
         assert!(!e.partial_effect.persistence_confirmed);
         assert!(e.partial_effect.may_have_changed);
         assert_eq!(s.changes.iter().count(), 1);
-        assert_eq!(s.volume().mount_state, MountState::Offline);
+        assert_eq!(s.volume().unwrap().mount_state, MountState::Offline);
     }
 }
 
@@ -1294,5 +1340,5 @@ fn full_volume_scan_is_bounded_without_inventing_a_no_space_cause() {
     assert_eq!(e.partial_effect.written_bytes, 0);
     assert!(!e.partial_effect.persistence_confirmed);
     assert_eq!(s.changes.iter().count(), 1);
-    assert_eq!(s.volume().mount_state, MountState::Offline);
+    assert_eq!(s.volume().unwrap().mount_state, MountState::Offline);
 }

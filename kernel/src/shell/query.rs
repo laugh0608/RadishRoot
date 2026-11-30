@@ -11,7 +11,7 @@ use alloc::{string::String, vec::Vec};
 use core::str::Chars;
 pub(super) use execute::execute;
 pub use execute::{ExecutionError, Table, Value};
-pub(super) const MAX_COLUMNS: usize = 7;
+pub(super) const MAX_COLUMNS: usize = SourceKind::Status(status::Kind::Volume).schema().len();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceKind {
@@ -43,6 +43,8 @@ pub enum Field {
     FlushSupport,
     MountState,
     FailureOperation,
+    GptPrimaryIssue,
+    GptBackupIssue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +65,7 @@ impl ScalarType {
 }
 
 impl SourceKind {
-    pub fn schema(self) -> &'static [Field] {
+    pub const fn schema(self) -> &'static [Field] {
         use Field::*;
         match self {
             Self::Files => &[Name, Path, Kind, SizeBytes],
@@ -83,6 +85,8 @@ impl SourceKind {
                 FlushSupport,
                 MountState,
                 FailureOperation,
+                GptPrimaryIssue,
+                GptBackupIssue,
             ],
         }
     }
@@ -111,6 +115,8 @@ impl Field {
             Self::FlushSupport => "flush_support",
             Self::MountState => "mount_state",
             Self::FailureOperation => "failure_operation",
+            Self::GptPrimaryIssue => "gpt_primary_issue",
+            Self::GptBackupIssue => "gpt_backup_issue",
         }
     }
     pub fn scalar_type(self) -> ScalarType {
@@ -135,6 +141,8 @@ impl Field {
                 | Self::CapacityBytes
                 | Self::MountState
                 | Self::FailureOperation
+                | Self::GptPrimaryIssue
+                | Self::GptBackupIssue
         )
     }
 }
