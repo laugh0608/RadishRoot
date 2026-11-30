@@ -4,6 +4,7 @@ pub(super) mod at07;
 pub(super) mod at08;
 mod cases;
 mod demo;
+pub(super) mod device_timeout;
 pub(super) mod history;
 mod link;
 pub(super) mod measurement;
@@ -378,6 +379,9 @@ impl Session {
         if write_failures::is_case(&self.mode) {
             return self.write_failure_poll();
         }
+        if device_timeout::is_case(&self.mode) {
+            return self.device_timeout_poll();
+        }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
         }
@@ -510,6 +514,7 @@ pub fn verify(
         _ if matches!(session.recovery, Some(recovery::Boot::Reopen { .. })) => {
             InputEvidence::Keyboard
         }
+        _ if session.mode == device_timeout::UNCONFIRMED => InputEvidence::Keyboard,
         _ if full
             || session.gui
             || session.recovery.is_some()
@@ -518,6 +523,7 @@ pub fn verify(
             || session.mode == queries::MODE
             || system_status::is_case(&session.mode)
             || write_failures::is_case(&session.mode)
+            || session.mode == device_timeout::TIMEOUT
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
@@ -556,6 +562,8 @@ pub fn verify(
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if write_failures::is_case(&session.mode) {
         write_failures::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if device_timeout::is_case(&session.mode) {
+        device_timeout::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {

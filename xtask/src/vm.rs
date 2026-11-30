@@ -152,6 +152,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     if *action == Action::TestWorkbenchRecovery {
         return crate::vm_workbench::recovery::execute(context, runner, &manifest, &machine, &disk);
     }
+    if *action == Action::TestWorkbenchDeviceTimeout {
+        return crate::vm_workbench::device_timeout::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
     if *action == Action::TestWorkbenchTransfers {
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,
@@ -468,7 +473,8 @@ fn boot_configured(
         || fault.starts_with("t12-")
         || fault == crate::vm_workbench::transfers::FAILURE
         || fault == crate::vm_workbench::write_failures::WRITE_FLUSH
-        || fault == crate::vm_workbench::recovery::CHANGE_GAP;
+        || fault == crate::vm_workbench::recovery::CHANGE_GAP
+        || crate::vm_workbench::device_timeout::is_case(fault);
     let disk = spec.data_disk.unwrap_or(spec.boot_disk);
     let qemu = &machine.qemu;
     let code = &machine.code;

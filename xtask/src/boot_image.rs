@@ -191,6 +191,8 @@ pub(super) fn create_display(
         "t15-copy-fail",
         crate::vm_workbench::write_failures::WRITE_FLUSH,
         crate::vm_workbench::recovery::CHANGE_GAP,
+        crate::vm_workbench::device_timeout::TIMEOUT,
+        crate::vm_workbench::device_timeout::UNCONFIRMED,
     ]
     .contains(&fault)
     {

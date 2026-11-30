@@ -625,6 +625,34 @@ pub fn quarantine_request() -> Result<Quarantine, &'static str> {
         allocation_rejected,
     })
 }
+/// 丢弃未完成请求的 bounce 页。复位可以中断任何长度的传输，绝不回拷。
+///
+/// # Safety
+/// 调用者必须已确认设备状态读回为零并关闭 PCI bus master。原始请求缓冲仍独占且存活，
+/// 此时没有其他持有队列的调用者，后续不得再使用该设备或通过 VirtQueue 完成本次请求。
+pub unsafe fn discard_reset_request() -> Result<(), &'static str> {
+    let mut m = MEMORY.lock();
+    if !m.device_enabled || m.request != RequestState::Quarantined {
+        return Err("DMA_REQUEST_STATE");
+    }
+    for index in 0..m.shared.len() {
+        if let Some(shared) = m.shared[index] {
+            m.ledger
+                .stopped(shared.token)
+                .map_err(|_| "DMA_RESET_STATE")?;
+            m.ledger
+                .release(shared.token)
+                .map_err(|_| "DMA_RESET_RELEASE")?;
+            m.frames
+                .release(shared.block)
+                .map_err(|_| "DMA_RESET_FRAME")?;
+            m.shared[index] = None;
+        }
+    }
+    m.request = RequestState::Idle;
+    m.device_enabled = false;
+    Ok(())
+}
 pub fn allocations() -> (usize, usize) {
     let m = MEMORY.lock();
     (

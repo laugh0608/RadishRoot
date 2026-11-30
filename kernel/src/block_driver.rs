@@ -28,8 +28,11 @@ pub struct Driver {
     bdf: DeviceFunction,
     info: Info,
     stopped: bool,
+    service_recovery: bool,
     timeout_next: bool,
     deadline_test: bool,
+    #[cfg(feature = "boot-test")]
+    flush_timeout: Option<bool>,
     unsupported_next: bool,
     pub requests: u64,
     pub flushes: u64,
@@ -95,8 +98,11 @@ impl Driver {
                 flush: true,
             },
             stopped: false,
+            service_recovery: false,
             timeout_next: false,
             deadline_test: false,
+            #[cfg(feature = "boot-test")]
+            flush_timeout: None,
             unsupported_next: false,
             requests: 0,
             flushes: 0,
@@ -104,6 +110,9 @@ impl Driver {
     }
     pub fn inject_timeout(&mut self) {
         self.timeout_next = true;
+    }
+    pub fn enable_service_recovery(&mut self) {
+        self.service_recovery = true;
     }
     pub fn inject_deadline_timeout(&mut self) {
         if !cfg!(feature = "boot-test") {
@@ -114,6 +123,10 @@ impl Driver {
     }
     pub fn inject_unsupported(&mut self) {
         self.unsupported_next = true;
+    }
+    #[cfg(feature = "boot-test")]
+    pub fn inject_flush_timeout(&mut self, hide_reset_confirmation: bool) {
+        self.flush_timeout = Some(hide_reset_confirmation);
     }
     fn header(&mut self, operation: u32, lba: u64) -> [u8; 16] {
         let mut header = [0u8; 16];
@@ -137,11 +150,19 @@ impl Driver {
         if self.stopped {
             return Err(Error::new(Kind::Offline, stage, lba));
         }
+        #[cfg(feature = "boot-test")]
+        let injected_reset = if stage == Stage::Flush {
+            self.flush_timeout.take()
+        } else {
+            None
+        };
+        #[cfg(not(feature = "boot-test"))]
+        let injected_reset: Option<bool> = None;
         let start = crate::clock::now().map_err(|_| Error::new(Kind::Clock, stage, lba))?;
         let mut wait = Wait::new(
             start,
             REQUEST_NS,
-            if self.deadline_test {
+            if self.deadline_test || injected_reset.is_some() {
                 u64::MAX
             } else {
                 REQUEST_POLLS
@@ -150,7 +171,7 @@ impl Driver {
         .map_err(|_| Error::new(Kind::Clock, stage, lba))?;
         platform_memory::begin_request().map_err(|_| protocol(stage))?;
         // SAFETY: header / data / status 保持在本次调用栈，唯一请求；所有地址由 HAL bounce 管理。
-        // 正常路径直到匹配 used token 才 pop / copy-back；异常未完成路径在本栈帧内 halt，绝不返回。
+        // 匹配 used token 后才 pop / copy-back；未完成时在缓冲仍存活的本帧内确认设备停止，或隔离停机。
         let added = unsafe { self.queue.add(inputs, outputs) };
         let token = match added {
             Ok(token) => token,
@@ -166,13 +187,34 @@ impl Driver {
         }
         self.requests += 1;
         self.transport.notify(0);
+        if let Some(hide_reset) = injected_reset
+            && let Ok(mut serial) = Serial::new()
+        {
+            let _ = writeln!(
+                serial,
+                "RR:T23:INJECTION stage={stage:?} submitted=real hide_used=1 hide_reset={}",
+                u8::from(hide_reset)
+            );
+        }
         loop {
             if let Err(reason) = wait.poll(crate::clock::now()) {
-                crate::runtime::wait_error(reason, wait.elapsed(), "request");
-                self.quarantine(Error::new(wait_kind(reason), stage, lba));
+                let first = Error::new(wait_kind(reason), stage, lba);
+                if self.timeout_next || !self.service_recovery {
+                    crate::runtime::wait_error(reason, wait.elapsed(), "request");
+                    self.quarantine(first);
+                }
+                if let Ok(mut serial) = Serial::new() {
+                    let _ = writeln!(
+                        serial,
+                        "RR:T23:WAIT reason={} elapsed_ns={} stage=request",
+                        reason.code(),
+                        wait.elapsed()
+                    );
+                }
+                return Err(self.recover_wait_failure(first, injected_reset.unwrap_or(false)));
             }
             // 注入只隐藏完成观察；真实请求已经发布 / notify，设备可能仍会写 DMA。
-            if !self.timeout_next {
+            if !self.timeout_next && injected_reset.is_none() {
                 if let Some(used) = self.queue.peek_used() {
                     if used != token {
                         self.quarantine(Error::new(Kind::Protocol, Stage::Complete, lba));
@@ -255,37 +297,103 @@ impl Driver {
         }
         crate::halt()
     }
+    fn recover_wait_failure(&mut self, first: Error, hide_reset_confirmation: bool) -> Error {
+        self.stopped = true;
+        let quarantine = platform_memory::quarantine_request().unwrap_or_else(|reason| {
+            crate::interrupts::fatal(format_args!(
+                "RR:T23:FAIL first={} stage=quarantine reason={reason}\n",
+                first.kind.code()
+            ))
+        });
+        if let Ok(mut serial) = Serial::new() {
+            let _ = writeln!(
+                serial,
+                "RR:T23:QUARANTINE first={} stage={:?} shares={} allocations={} release_rejected={} allocation_rejected={}",
+                first.kind.code(),
+                first.stage,
+                quarantine.shares,
+                quarantine.allocations,
+                u8::from(quarantine.release_rejected),
+                u8::from(quarantine.allocation_rejected)
+            );
+        }
+        if let Err(reset) = self.reset_device(hide_reset_confirmation) {
+            crate::interrupts::fatal(format_args!(
+                "RR:T23:HALTED first={} stage=reset reason={} allocations_retained={} shares_retained={}\n",
+                first.kind.code(),
+                reset.kind.code(),
+                quarantine.allocations,
+                quarantine.shares
+            ));
+        }
+        // SAFETY: reset_device 确认状态读回为零且关闭了 bus master。请求帧仍保留原始所有权。
+        if let Err(reason) = unsafe { platform_memory::discard_reset_request() } {
+            crate::interrupts::fatal(format_args!(
+                "RR:T23:FAIL first={} stage=discard reason={reason}\n",
+                first.kind.code()
+            ));
+        }
+        self.release_stopped_queue();
+        let (allocations, shares) = platform_memory::allocations();
+        if allocations != 0 || shares != 0 {
+            crate::interrupts::fatal(format_args!(
+                "RR:T23:FAIL first={} stage=release allocations={allocations} shares={shares}\n",
+                first.kind.code()
+            ));
+        }
+        if let Ok(mut serial) = Serial::new() {
+            let _ = writeln!(
+                serial,
+                "RR:T23:OFFLINE first={} reset=confirmed bus_master=0 allocations={allocations} shares={shares} copy_back=0",
+                first.kind.code()
+            );
+        }
+        first
+    }
+
     pub fn stop(&mut self) -> Result<(), Error> {
         if self.stopped {
             return Err(Error::new(Kind::Offline, Stage::Reset, 0));
         }
+        self.stopped = true;
+        self.reset_device(false)?;
+        platform_memory::device_stopped().map_err(|_| protocol(Stage::Reset))?;
+        self.release_stopped_queue();
+        if platform_memory::allocations() != (0, 0) {
+            return Err(protocol(Stage::Reset));
+        }
+        Ok(())
+    }
+
+    fn reset_device(&mut self, hide_confirmation: bool) -> Result<(), Error> {
         let start = crate::clock::now().map_err(|_| Error::new(Kind::Clock, Stage::Reset, 0))?;
         let mut wait = Wait::new(start, RESET_NS, RESET_POLLS)
             .map_err(|_| Error::new(Kind::Clock, Stage::Reset, 0))?;
         self.transport.set_status(DeviceStatus::empty());
         loop {
             if let Err(reason) = wait.poll(crate::clock::now()) {
-                crate::runtime::wait_error(reason, wait.elapsed(), "reset");
-                // 无未完成借用请求，但 queue 仍可能被访问；ManuallyDrop 保留到调用方立即停止。
-                self.stopped = true;
+                if let Ok(mut serial) = Serial::new() {
+                    let _ = writeln!(
+                        serial,
+                        "RR:T23:WAIT reason={} elapsed_ns={} stage=reset",
+                        reason.code(),
+                        wait.elapsed()
+                    );
+                }
                 return Err(Error::new(wait_kind(reason), Stage::Reset, 0));
             }
-            if self.transport.get_status().is_empty() {
+            if self.transport.get_status().is_empty() && !hide_confirmation {
                 pci::bus_master(self.bdf, false).map_err(|_| protocol(Stage::Reset))?;
-                platform_memory::device_stopped().map_err(|_| protocol(Stage::Reset))?;
-                // SAFETY: 真实 status=0 已确认复位完成，PCI bus master 已关闭，无 outstanding request。
-                // 此处唯一释放 queue；PciTransport 继续保留，避免其无界 Drop 和重复 MMIO claim。
-                unsafe {
-                    ManuallyDrop::drop(&mut self.queue);
-                }
-                self.stopped = true;
-                if platform_memory::allocations() != (0, 0) {
-                    return Err(protocol(Stage::Reset));
-                }
                 return Ok(());
             }
             core::hint::spin_loop();
         }
+    }
+
+    fn release_stopped_queue(&mut self) {
+        // SAFETY: 两条调用路径都已确认硬件停止、关闭 bus master，且 HAL 已注销请求和设备。
+        // 此处唯一释放队列。PciTransport 保留，避免无界 Drop 和重复 MMIO claim。
+        unsafe { ManuallyDrop::drop(&mut self.queue) };
     }
 }
 fn wait_kind(reason: WaitError) -> Kind {

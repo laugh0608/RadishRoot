@@ -9,6 +9,13 @@ pub type Service<'a> = FileService<FatBackend<'a, Driver>>;
 pub(crate) const WRITE_FLUSH_FAILURE: &str = "t21-write-flush";
 pub(crate) const CHANGE_GAP: &str = "t22-change-gap";
 pub(crate) const GAP_RESUME_GENERATION: u64 = 33;
+pub(crate) const BLOCK_TIMEOUT: &str = "t23-block-timeout";
+pub(crate) const RESET_UNCONFIRMED: &str = "t23-reset-unconfirmed";
+
+pub(crate) fn timeout_case(mode: &str) -> bool {
+    matches!(mode, BLOCK_TIMEOUT | RESET_UNCONFIRMED)
+}
+
 pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
     let id = platform_identity::read().unwrap_or_else(|code| {
         crate::interrupts::fatal(format_args!("RR:T08:FAIL code={code} stage=identity\n"))
@@ -16,6 +23,11 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
     let layout = gpt::inspect(&mut disk).unwrap_or_else(|e| {
         crate::interrupts::fatal(format_args!("RR:T08:FAIL code={} stage=gpt\n", e.code()))
     });
+    disk.enable_service_recovery();
+    #[cfg(feature = "boot-test")]
+    if timeout_case(facts.mode) {
+        disk.inject_flush_timeout(facts.mode == RESET_UNCONFIRMED);
+    }
     let backend = FatBackend::new(&mut disk, layout);
     #[cfg(feature = "boot-test")]
     if facts.mode == "t12-platform-fail" {

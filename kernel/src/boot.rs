@@ -101,6 +101,7 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         && mode != "t15-copy-fail"
         && mode != crate::file_runtime::WRITE_FLUSH_FAILURE
         && mode != crate::file_runtime::CHANGE_GAP
+        && !crate::file_runtime::timeout_case(mode)
     {
         emit(serial, format_args!("RR:T02:INJECT case={mode}\n"));
     }
@@ -273,6 +274,8 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         "t15-copy-fail",
         crate::file_runtime::WRITE_FLUSH_FAILURE,
         crate::file_runtime::CHANGE_GAP,
+        crate::file_runtime::BLOCK_TIMEOUT,
+        crate::file_runtime::RESET_UNCONFIRMED,
     ]
     .contains(&mode)
     {
