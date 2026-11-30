@@ -1,8 +1,12 @@
 use super::{
     LINE_BYTES, lexer,
     query::{self, Plan, QueryError, SourceKind},
+    status,
 };
-use crate::services::{BootId, FileRef, OperationId, path::Path};
+use crate::{
+    runtime_contract::MemoryScope,
+    services::{BootId, DiskId, FileRef, OperationId, VolumeId, path::Path},
+};
 use alloc::{string::String, vec::Vec};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -58,6 +62,7 @@ pub enum Command {
     },
     Operations,
     Explain(OperationId),
+    Status(status::Selection),
 }
 pub struct CommandSpec {
     pub name: &'static str,
@@ -66,7 +71,7 @@ pub struct CommandSpec {
     pub result: &'static str,
     pub query_source: Option<SourceKind>,
 }
-pub const COMMANDS: [CommandSpec; 18] = [
+pub const COMMANDS: [CommandSpec; 23] = [
     CommandSpec {
         name: "sync",
         usage: "sync",
@@ -193,7 +198,27 @@ pub const COMMANDS: [CommandSpec; 18] = [
         modifies: false,
         result: "explanation",
     },
+    status_command("system", status::Kind::System),
+    status_command("memory", status::Kind::Memory),
+    status_command("disks", status::Kind::Disk),
+    status_command("volumes", status::Kind::Volume),
+    CommandSpec {
+        name: "inspect",
+        usage: "inspect system | inspect memory <scope> | inspect disk/volume <id> | inspect operation <boot-hex:sequence>",
+        query_source: None,
+        modifies: false,
+        result: "table | explanation",
+    },
 ];
+const fn status_command(name: &'static str, kind: status::Kind) -> CommandSpec {
+    CommandSpec {
+        name,
+        usage: name,
+        query_source: Some(SourceKind::Status(kind)),
+        modifies: false,
+        result: "table",
+    }
+}
 fn number(text: &str) -> Result<u64, ParseError> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(ParseError::Number);
@@ -202,18 +227,32 @@ fn number(text: &str) -> Result<u64, ParseError> {
 }
 fn identity(text: &str) -> Result<OperationId, ParseError> {
     let (boot, sequence) = text.split_once(':').ok_or(ParseError::Identity)?;
-    if boot.len() != 32 || !boot.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(ParseError::Identity);
-    }
-    let id = u128::from_str_radix(boot, 16).map_err(|_| ParseError::Identity)?;
+    let boot = hex_id(boot)?;
     let sequence = number(sequence)?;
-    if id == 0 || sequence == 0 {
+    if boot == [0; 16] || sequence == 0 {
         return Err(ParseError::Identity);
     }
     Ok(OperationId {
-        boot: BootId(id.to_be_bytes()),
+        boot: BootId(boot),
         sequence,
     })
+}
+
+fn object_id(text: &str) -> Result<[u8; 16], ParseError> {
+    let id = hex_id(text)?;
+    if id == [0; 16] {
+        return Err(ParseError::Identity);
+    }
+    Ok(id)
+}
+
+fn hex_id(text: &str) -> Result<[u8; 16], ParseError> {
+    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ParseError::Identity);
+    }
+    u128::from_str_radix(text, 16)
+        .map(u128::to_be_bytes)
+        .map_err(|_| ParseError::Identity)
 }
 pub fn parse(line: &str) -> Result<Command, ParseError> {
     parse_in(line, &Path::root())
@@ -248,6 +287,14 @@ pub(super) fn parse_in(line: &str, cwd: &Path) -> Result<Command, ParseError> {
         return Err(ParseError::Operator);
     }
     let args: Vec<_> = first.words.iter().map(|w| w.text.as_str()).collect();
+    if let [name] = args.as_slice()
+        && let Some(SourceKind::Status(kind)) = COMMANDS
+            .iter()
+            .find(|s| s.name == *name)
+            .and_then(|s| s.query_source)
+    {
+        return Ok(Command::Status(kind.selection()));
+    }
     Ok(match args.as_slice() {
         [] => return Err(ParseError::Empty),
         ["sync"] => Command::Power(crate::services::power::Action::Sync),
@@ -299,6 +346,21 @@ pub(super) fn parse_in(line: &str, cwd: &Path) -> Result<Command, ParseError> {
         },
         ["operations"] => Command::Operations,
         ["explain", id] => Command::Explain(identity(id)?),
+        ["inspect", "system"] => Command::Status(status::Selection::System),
+        ["inspect", "memory", scope] => {
+            let scope = [MemoryScope::UsableFrames, MemoryScope::Heap]
+                .into_iter()
+                .find(|scope_kind| scope_kind.name() == *scope)
+                .ok_or(ParseError::Arguments)?;
+            Command::Status(status::Selection::Memory(Some(scope)))
+        }
+        ["inspect", "disk", id] => {
+            Command::Status(status::Selection::Disk(Some(DiskId(object_id(id)?))))
+        }
+        ["inspect", "volume", id] => {
+            Command::Status(status::Selection::Volume(Some(VolumeId(object_id(id)?))))
+        }
+        ["inspect", "operation", id] => Command::Explain(identity(id)?),
         [name, ..] if COMMANDS.iter().any(|s| s.name == *name) => {
             return Err(ParseError::Arguments);
         }

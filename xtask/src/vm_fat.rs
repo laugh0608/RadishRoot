@@ -97,6 +97,21 @@ pub(super) struct FatCheck<'a> {
     pub files: Vec<Expected>,
     pub directories: Vec<&'a str>,
 }
+pub(super) fn corrupt_sector_size(disk: &Path, manifest: &Manifest) -> Result<()> {
+    let mut file = OpenOptions::new().write(true).open(disk)?;
+    for sector in [0, 6] {
+        file.seek(SeekFrom::Start(
+            (manifest.number("data_start")? + sector) * 512 + 11,
+        ))?;
+        file.write_all(&[0, 0])?;
+    }
+    file.sync_all()?;
+    fs::write(
+        disk.with_file_name("fat-fault.txt"),
+        "DATA primary and backup BPB bytes_per_sector set to zero at offsets 11..13; no repair\n",
+    )?;
+    Ok(())
+}
 pub(super) fn tools_with_files(
     context: &Context,
     runner: &mut Runner,
@@ -307,18 +322,7 @@ pub(super) fn execute(
         let data = vm_storage::clone_sparse(source, runner)?;
         tools(context, runner, manifest, &data, "prepare", false)?;
         if mode == "t05-bad-fat" {
-            let mut f = OpenOptions::new().write(true).open(&data)?;
-            for sector in [0, 6] {
-                f.seek(SeekFrom::Start(
-                    (manifest.number("data_start")? + sector) * 512 + 11,
-                ))?;
-                f.write_all(&[0, 0])?;
-            }
-            f.sync_all()?;
-            fs::write(
-                data.parent().unwrap().join("fat-fault.txt"),
-                "DATA primary and backup BPB bytes_per_sector set to zero at offsets 11..13; no repair\n",
-            )?;
+            corrupt_sector_size(&data, manifest)?;
         }
         let readonly = matches!(mode, "t05-readonly" | "t05-bad-fat");
         let before = sha(&data, runner)?;

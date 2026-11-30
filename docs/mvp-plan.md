@@ -1126,13 +1126,28 @@ M2 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ### T20 真实系统状态与对象查询
 
-- [ ] 状态：未开始
+- [x] 状态：本地验收通过。五个入口通过共享 Shell 返回真实状态及对象详情。宿主验证未知值、管道、状态变化和首错关联。普通内核在真实 QEMU 通过 AT24 的健康只读盘及可写设备上的离线 DATA 对照。见[实际验收](development/environment.md#242-t20-系统状态与对象实际验收)。
 
 预计 3 人日 · 前置：T06、T08、T18 · 验收关联：AT24
 
 **交付：**system、memory、disks、volumes、inspect；明确对象枚举与覆盖范围。
 
 **通过条件：**状态与设备 / 分配器实际值匹配；未知值不写成零；查询能进入对象或相关操作详情；没有 UI 私有状态源。
+
+#### T20 状态与对象查询契约
+
+`system`、`memory`、`disks`、`volumes` 单独执行或作为 T19 只读管道源，结果沿用有序 `schema` 和 `records`。状态在提交时采样，查询保留目录、文件选择、分页游标和服务操作序号。
+
+| 源 | 列（默认顺序） | 枚举和事实来源 |
+| --- | --- | --- |
+| `system` | `name`、`version`、`boot_id`、`runtime` | 当前 RadishRoot 会话一行。构建版本来自 workspace 包，启动身份来自共享服务，`runtime` 表示 `kernel` 或 `host`。 |
+| `memory` | `scope`、`total_bytes`、`tracked_bytes`、`allocated_bytes` | 按 `usable-frames`、`heap` 两行报告实测范围。宿主缺少 guest 分配器时三列数值均为 null。帧统计的分母限已校验 Usable 字节，堆页已计入物理帧。 |
+| `disks` | `id`、`scope`、`capacity_bytes`、`read_only`、`flush_support`、`mount_state` | 枚举 FileService 后端管理的 `managed-data-disk`，使用 GPT 磁盘 GUID 和块设备实际容量及能力。整盘的挂载列为 null。引导设备及其 ESP 在此枚举范围之外。 |
+| `volumes` | `id`、`disk_id`、`capacity_bytes`、`read_only`、`flush_support`、`mount_state`、`failure_operation` | 枚举 FileService 的 DATA 卷。读取 GPT 分区身份、容量、组合后的只读策略及实时服务状态。`unchecked` 表示未完成挂载核验，`ready` 表示服务可使用，`offline` 表示停止提供文件请求。导致离线的操作 ID 已知时随卷保留。 |
+
+`inspect system`、`inspect memory <usable-frames|heap>`、`inspect disk <id>` 和 `inspect volume <id>` 返回对应的一行当前状态。对象 ID 沿用 32 位十六进制字节投影，磁盘与卷身份按参数类型区分。格式正确但不存在的对象返回 `ObjectUnavailable`。`inspect operation <boot-hex:sequence>` 复用 `explain` 原详情及启动身份校验。离线卷的 `inspect` 可通过工作台 Details 打开同一失败操作，串口可用 `failure_operation` 查询同一记录。记录被淘汰时沿用已有的不可用提示。`inspect` 单独执行，状态和对象查询的回复不创建新操作。
+
+宿主验证全部对象与管道入口、未知计数、卷的 `unchecked → ready → offline` 与首错身份。AT24 在固定 QEMU 中以只读和可写专用 DATA 核对驱动值，在卷错误场景复核可诊断状态和原错误。实际证据按设备配置、堆与帧采样范围分别留存。
 
 ### T21 失败阶段与部分修改解释
 

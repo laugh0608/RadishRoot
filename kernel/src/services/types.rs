@@ -7,9 +7,21 @@ pub struct BootId(pub [u8; 16]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeId(pub [u8; 16]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskId(pub [u8; 16]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OperationId {
     pub boot: BootId,
     pub sequence: u64,
+}
+impl core::fmt::Display for OperationId {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            out,
+            "{:032x}:{}",
+            u128::from_be_bytes(self.boot.0),
+            self.sequence
+        )
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRef {
@@ -35,6 +47,22 @@ pub enum MountState {
     Unchecked,
     Ready,
     Offline,
+}
+impl MountState {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unchecked => "unchecked",
+            Self::Ready => "ready",
+            Self::Offline => "offline",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskInfo {
+    pub id: DiskId,
+    pub capacity_bytes: Option<u64>,
+    pub read_only: bool,
+    pub flush_support: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeInfo {

@@ -274,6 +274,10 @@ pub fn map_hpet(base: u64, regions: &[Region]) -> Result<usize, &'static str> {
 pub fn stats() -> radishroot_kernel::runtime_contract::MemoryStats {
     MEMORY.lock().frames.stats()
 }
+
+pub fn query_stats() -> [radishroot_kernel::runtime_contract::MemoryStats; 2] {
+    [stats(), crate::heap::stats()]
+}
 /// 本内核静态 IST 的首个独占页改成 guard。不能传任意地址或解除 HHDM / 页表映射。
 pub unsafe fn guard_stack(address: u64) -> Result<(), &'static str> {
     let m = MEMORY.lock();

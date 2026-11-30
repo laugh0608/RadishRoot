@@ -21,7 +21,8 @@ pub struct Console {
 impl Console {
     pub fn new(serial: &mut Serial) -> Result<Self, &'static str> {
         Ok(Self {
-            shell: Shell::with_history(crate::platform_memory::input_history(serial, "com1")?),
+            shell: Shell::with_history(crate::platform_memory::input_history(serial, "com1")?)
+                .with_memory_source(crate::platform_memory::query_stats),
             input: Input::new(),
             received: 0,
             completed: 0,

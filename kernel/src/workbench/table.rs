@@ -5,7 +5,7 @@ use crate::{
     shell::{
         history::HistoryRows,
         parser::COMMANDS,
-        query::{Field, ScalarType, Table, Value},
+        query::{ScalarType, Table, Value},
     },
 };
 use alloc::{borrow::Cow, format, string::ToString};
@@ -178,16 +178,20 @@ pub(super) fn help(text: &mut Text) {
     );
 }
 pub(super) fn query(text: &mut Text, result: &Table) {
-    match result.columns() {
-        [a] => query_columns(text, result, [*a]),
-        [a, b] => query_columns(text, result, [*a, *b]),
-        [a, b, c] => query_columns(text, result, [*a, *b, *c]),
-        [a, b, c, d] => query_columns(text, result, [*a, *b, *c, *d]),
+    match result.columns().len() {
+        1 => query_columns::<1>(text, result),
+        2 => query_columns::<2>(text, result),
+        3 => query_columns::<3>(text, result),
+        4 => query_columns::<4>(text, result),
+        5 => query_columns::<5>(text, result),
+        6 => query_columns::<6>(text, result),
+        7 => query_columns::<7>(text, result),
         _ => unreachable!("query schema column count"),
     }
 }
-fn query_columns<const N: usize>(text: &mut Text, result: &Table, fields: [Field; N]) {
-    let columns = fields.map(|field| {
+fn query_columns<const N: usize>(text: &mut Text, result: &Table) {
+    let columns = core::array::from_fn::<_, N, _>(|i| {
+        let field = result.columns()[i];
         let cap = match field.scalar_type() {
             ScalarType::String => None,
             ScalarType::U64 => Some(20),

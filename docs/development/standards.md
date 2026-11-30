@@ -349,7 +349,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 ### T19 共享查询预检与执行
 
-查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]` 或 `help`，后段支持 `where`、`select` 和 `sort`。每段最多 8 个词元，含命令名。`select` 中未加引号的列分隔逗号也占一个词元。整行仍限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
+查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]`、`help` 及 T20 状态源，后段支持 `where`、`select` 和 `sort`。`select` 至多接收 7 列，未加引号的逗号也是词元，其他段最多 8 个词元。整行仍限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
 
 `xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
 
@@ -360,6 +360,16 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 ```
 
 该入口从普通 release 内核启动一台无窗口 QEMU，以只读专用 DATA 验证 QMP 键盘和 COM1 的共同查询样本。独立预期核对整数与空值排序、投影、201 项目录全局排序、错误阶段、无效管道无服务操作及原游标续页。工作台复验 1000 / 1001 行、超额后输入恢复与正常关机，精确 JSON 字节边界由宿主夹具覆盖。保留实际 PPM、键鼠重放比较、`t19-query-memory.json`、启动前后整盘 SHA-256 和独立 FAT 校验记录。
+
+### T20 系统状态查询与 AT24
+
+`xtask test --host` 通过共享 Shell、COM1 输入解码和工作台验证类型化状态、实时采样、磁盘与卷的身份区别、未知内存字段及离线首错详情。`inspect volume` 使用卷的诊断操作 ID 打开旧记录，状态查询本身不创建服务操作。[T20 查询契约](../mvp-plan.md#t20-状态与对象查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-status --timeout-secs 60
+```
+
+入口用普通 release 内核启动两次无窗口 QEMU。健康只读盘核对正常状态、成功与失败详情及自然关机。第二张专用盘只在宿主制造 DATA BPB 损坏，guest 验证挂载失败仍可查询状态并打开原始记录，由宿主回收。分别保留实际 COM1 回复、工作台帧、适用帧的宿主重放、驱动与分配器日志和整盘摘要。健康只读盘另做独立 FAT 读盘。
 
 ## 5. 视觉与数据材料
 

@@ -1172,4 +1172,26 @@ fn failed_list_keeps_original_io_cause_instead_of_replacing_it_with_offline() {
             ..
         }))
     ));
+    let id = query.unwrap();
+    let volume = files.volume();
+    command(
+        &mut v,
+        &mut files,
+        &format!("inspect volume {:032x}", u128::from_be_bytes(volume.id.0)),
+    );
+    let reply = &v.results.back().unwrap().reply;
+    assert!(reply.operation_id.is_none());
+    let Ok(shell::Output::Table(table)) = &reply.result else {
+        panic!("offline volume status")
+    };
+    let row = table.rows().next().unwrap();
+    assert_eq!(row[5], shell::query::Value::Text("offline".into()));
+    assert_eq!(row[6], shell::query::Value::Text(format!("{id}").into()));
+    v.activate(Focus::Details);
+    settle(&mut v, &mut files);
+    assert!(
+        matches!(&v.details.as_ref().unwrap().result, Ok(shell::Output::Explanation { record, .. })
+        if record.id == id && record.error.as_ref().is_some_and(|error| error.code == Code::Io && error.stage == Stage::List))
+    );
+    assert_eq!(files.volume_failure(), Some(id));
 }

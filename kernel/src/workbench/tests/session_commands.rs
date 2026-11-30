@@ -510,3 +510,43 @@ fn query_results_respect_the_workbench_queue_budget_and_input_recovers() {
         frame(4, r#"{"kind":"directory","path":"/data"}"#)
     );
 }
+
+#[test]
+fn status_queries_share_system_identity_unknown_memory_and_typed_disk_facts() {
+    let (mut disk, layout) = formatted();
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    let mut view = view();
+    settle(&mut view, &mut files);
+    let (mut input, mut serial) = (Input::new(), Shell::new());
+    let before = files.operations.iter().count();
+    for (line, records) in [
+        (
+            "inspect system",
+            format!(
+                r#"[["RadishRoot","{}","{}","host"]]"#,
+                env!("CARGO_PKG_VERSION"),
+                "01".repeat(16)
+            ),
+        ),
+        (
+            "memory | select scope,allocated_bytes",
+            String::from(r#"[["usable-frames",null],["heap",null]]"#),
+        ),
+        (
+            "disks | select scope,capacity_bytes,read_only,flush_support,mount_state",
+            String::from(r#"[["managed-data-disk",40960000,false,true,null]]"#),
+        ),
+        (
+            "volumes | select mount_state,read_only,failure_operation",
+            String::from(r#"[["ready",false,null]]"#),
+        ),
+    ] {
+        let actual = gui(&mut view, &mut files, line);
+        assert!(
+            actual.contains(&format!("\"records\":{records},\"truncated\":false")),
+            "{actual}"
+        );
+        assert_eq!(actual, uart(&mut input, &mut serial, &mut files, line));
+    }
+    assert_eq!(files.operations.iter().count(), before);
+}

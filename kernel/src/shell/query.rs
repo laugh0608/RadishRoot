@@ -4,17 +4,20 @@ pub use super::lexer::LexError;
 use super::{
     lexer::{self, Segment, Word},
     parser::COMMANDS,
+    status,
 };
 use crate::services::path::{Path, PathError};
 use alloc::{string::String, vec::Vec};
 use core::str::Chars;
 pub(super) use execute::execute;
 pub use execute::{ExecutionError, Table, Value};
+pub(super) const MAX_COLUMNS: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceKind {
     Files,
     Help,
+    Status(status::Kind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +29,20 @@ pub enum Field {
     Modifies,
     Result,
     Usage,
+    Version,
+    BootIdentity,
+    Runtime,
+    Scope,
+    TotalBytes,
+    TrackedBytes,
+    AllocatedBytes,
+    Id,
+    DiskIdentity,
+    CapacityBytes,
+    ReadOnly,
+    FlushSupport,
+    MountState,
+    FailureOperation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +68,22 @@ impl SourceKind {
         match self {
             Self::Files => &[Name, Path, Kind, SizeBytes],
             Self::Help => &[Name, Modifies, Result, Usage],
+            Self::Status(status::Kind::System) => &[Name, Version, BootIdentity, Runtime],
+            Self::Status(status::Kind::Memory) => {
+                &[Scope, TotalBytes, TrackedBytes, AllocatedBytes]
+            }
+            Self::Status(status::Kind::Disk) => {
+                &[Id, Scope, CapacityBytes, ReadOnly, FlushSupport, MountState]
+            }
+            Self::Status(status::Kind::Volume) => &[
+                Id,
+                DiskIdentity,
+                CapacityBytes,
+                ReadOnly,
+                FlushSupport,
+                MountState,
+                FailureOperation,
+            ],
         }
     }
 }
@@ -64,17 +97,45 @@ impl Field {
             Self::Modifies => "modifies",
             Self::Result => "result",
             Self::Usage => "usage",
+            Self::Version => "version",
+            Self::BootIdentity => "boot_id",
+            Self::Runtime => "runtime",
+            Self::Scope => "scope",
+            Self::TotalBytes => "total_bytes",
+            Self::TrackedBytes => "tracked_bytes",
+            Self::AllocatedBytes => "allocated_bytes",
+            Self::Id => "id",
+            Self::DiskIdentity => "disk_id",
+            Self::CapacityBytes => "capacity_bytes",
+            Self::ReadOnly => "read_only",
+            Self::FlushSupport => "flush_support",
+            Self::MountState => "mount_state",
+            Self::FailureOperation => "failure_operation",
         }
     }
     pub fn scalar_type(self) -> ScalarType {
         match self {
-            Self::SizeBytes => ScalarType::U64,
-            Self::Modifies => ScalarType::Bool,
+            Self::SizeBytes
+            | Self::TotalBytes
+            | Self::TrackedBytes
+            | Self::AllocatedBytes
+            | Self::CapacityBytes => ScalarType::U64,
+            Self::Modifies | Self::ReadOnly | Self::FlushSupport => ScalarType::Bool,
             _ => ScalarType::String,
         }
     }
     pub fn nullable(self) -> bool {
-        self == Self::SizeBytes
+        matches!(
+            self,
+            Self::SizeBytes
+                | Self::TotalBytes
+                | Self::TrackedBytes
+                | Self::AllocatedBytes
+                | Self::DiskIdentity
+                | Self::CapacityBytes
+                | Self::MountState
+                | Self::FailureOperation
+        )
     }
 }
 
@@ -82,6 +143,17 @@ impl Field {
 pub enum Source {
     Files(Path),
     Help,
+    Status(status::Selection),
+}
+
+impl Source {
+    pub(super) fn kind(&self) -> SourceKind {
+        match self {
+            Self::Files(_) => SourceKind::Files,
+            Self::Help => SourceKind::Help,
+            Self::Status(selection) => SourceKind::Status(selection.kind()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +192,22 @@ pub struct Plan {
     pub source: Source,
     pub stages: Vec<Transform>,
     pub columns: Vec<Field>,
+}
+
+impl Plan {
+    pub(super) fn new(source: Source) -> Result<Self, ExecutionError> {
+        let schema = source.kind().schema();
+        let mut columns = Vec::new();
+        columns
+            .try_reserve_exact(schema.len())
+            .map_err(|_| ExecutionError::WorkspaceLimit { stage: 1 })?;
+        columns.extend_from_slice(schema);
+        Ok(Self {
+            source,
+            stages: Vec::new(),
+            columns,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,18 +294,11 @@ pub(super) fn compile(
                 .map_err(|cause| QueryError::new(1, QueryCode::InvalidPath(cause), &word.text))?,
         ),
         (SourceKind::Help, []) => Source::Help,
+        (SourceKind::Status(kind), []) => Source::Status(kind.selection()),
         _ => return Err(QueryError::new(1, QueryCode::Arguments, name)),
     };
-    let mut columns = Vec::new();
-    columns
-        .try_reserve_exact(kind.schema().len())
-        .map_err(|_| QueryError::new(1, QueryCode::WorkspaceLimit, ""))?;
-    columns.extend_from_slice(kind.schema());
-    let mut plan = Plan {
-        source,
-        stages: Vec::new(),
-        columns,
-    };
+    let mut plan =
+        Plan::new(source).map_err(|_| QueryError::new(1, QueryCode::WorkspaceLimit, ""))?;
     while more {
         let segment = lexer::segment(chars);
         more = segment.more;

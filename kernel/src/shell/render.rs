@@ -60,12 +60,7 @@ fn query_table(w: &mut impl Write, table: &Table) -> fmt::Result {
     w.write_str("],\"truncated\":false}")
 }
 pub fn id(w: &mut impl Write, id: OperationId) -> fmt::Result {
-    write!(
-        w,
-        "\"{:032x}:{}\"",
-        u128::from_be_bytes(id.boot.0),
-        id.sequence
-    )
+    write!(w, "\"{id}\"")
 }
 fn effect(w: &mut impl Write, e: PartialEffect) -> fmt::Result {
     write!(
@@ -203,6 +198,12 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                 Error::OperationUnavailable { evicted } => write!(
                     w,
                     "{{\"kind\":\"OperationUnavailable\",\"evicted\":{evicted}}}"
+                )?,
+                Error::ObjectUnavailable { kind, id } => write!(
+                    w,
+                    "{{\"kind\":\"ObjectUnavailable\",\"object\":\"{}\",\"id\":\"{:032x}\"}}",
+                    kind.name(),
+                    u128::from_be_bytes(*id)
                 )?,
             }
         }

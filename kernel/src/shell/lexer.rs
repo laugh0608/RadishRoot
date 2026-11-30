@@ -35,7 +35,12 @@ pub(super) struct Segment {
 
 impl Segment {
     fn push(&mut self, word: Word) {
-        if self.words.len() == 8 {
+        let limit = if self.words.first().is_some_and(|w| w.text == "select") {
+            super::query::MAX_COLUMNS * 2
+        } else {
+            8
+        };
+        if self.words.len() == limit {
             self.error.get_or_insert((LexError::Arguments, word.text));
         } else {
             self.words.push(word);

@@ -4,6 +4,7 @@ use editor::{Edit, Editor};
 use input::{Action, Input, InputError};
 use parser::{Command, ParseError, parse};
 mod queries;
+mod state_queries;
 #[test]
 fn quoted_arguments_and_control_syntax_are_explicit() {
     assert_eq!(

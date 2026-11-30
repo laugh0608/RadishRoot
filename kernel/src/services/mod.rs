@@ -106,6 +106,9 @@ pub enum BackendRequest<'a> {
 }
 pub trait Backend {
     fn volume(&self) -> VolumeInfo;
+    fn disk(&self) -> Option<DiskInfo> {
+        None
+    }
     fn run(
         &mut self,
         path: &Path,
@@ -117,6 +120,7 @@ pub struct FileService<B: Backend> {
     backend: B,
     boot: BootId,
     volume: VolumeInfo,
+    volume_failure: Option<OperationId>,
     generation: u64,
     next_operation: u64,
     next_event: u64,
@@ -135,6 +139,7 @@ impl<B: Backend> FileService<B> {
             backend,
             boot,
             volume,
+            volume_failure: None,
             generation: 0,
             next_operation: 1,
             next_event: 1,
@@ -149,6 +154,18 @@ impl<B: Backend> FileService<B> {
     }
     pub fn volume(&self) -> VolumeInfo {
         self.volume
+    }
+    pub fn disk(&self) -> Option<DiskInfo> {
+        self.backend.disk()
+    }
+    pub fn volume_failure(&self) -> Option<OperationId> {
+        self.volume_failure
+    }
+    fn take_volume_offline(&mut self, failure: Option<OperationId>) {
+        if self.volume.mount_state != MountState::Offline {
+            self.volume.mount_state = MountState::Offline;
+            self.volume_failure = failure;
+        }
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -527,7 +544,7 @@ impl<B: Backend> FileService<B> {
                     || matches!(error.code, Code::Io | Code::Corrupt)
                     || matches!(cause, Cause::Stream(_))
                 {
-                    self.volume.mount_state = MountState::Offline;
+                    self.take_volume_offline(Some(id));
                 }
                 progress.enter(error.stage, Status::Failed);
                 progress.record.error = Some(error.clone());

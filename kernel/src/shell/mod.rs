@@ -7,6 +7,7 @@ pub mod parser;
 mod preview;
 pub mod query;
 pub mod render;
+pub mod status;
 use crate::services::{self, path::Path, *};
 use alloc::{string::String, vec::Vec};
 use history::{History, HistoryMemory, HistoryRows};
@@ -24,6 +25,7 @@ pub enum Error {
     NoNextPage,
     ForeignBoot,
     OperationUnavailable { evicted: u64 },
+    ObjectUnavailable { kind: status::Kind, id: [u8; 16] },
 }
 pub enum Output<'a> {
     Synced,
@@ -73,6 +75,7 @@ pub struct Shell {
     cwd: Path,
     next_command: u64,
     next_page: Option<(String, ListCursor)>,
+    memory_source: Option<status::MemorySource>,
 }
 #[cfg(not(target_os = "none"))]
 impl Default for Shell {
@@ -94,7 +97,12 @@ impl Shell {
             cwd: Path::root(),
             next_command: 1,
             next_page: None,
+            memory_source: None,
         }
+    }
+    pub fn with_memory_source(mut self, source: status::MemorySource) -> Self {
+        self.memory_source = Some(source);
+        self
     }
     pub(crate) fn open_directory(&mut self, page: ListPage) {
         self.cwd = page.directory;
@@ -187,8 +195,26 @@ impl Shell {
             let command = command.map_err(Error::Parse)?;
             let request = match command {
                 Command::Query(plan) => {
-                    return query::execute(plan, &self.cwd, files, &mut operation_id)
-                        .map(Output::Table);
+                    return query::execute(
+                        plan,
+                        &self.cwd,
+                        files,
+                        &mut operation_id,
+                        self.memory_source,
+                    )
+                    .map(Output::Table);
+                }
+                Command::Status(selection) => {
+                    let plan = query::Plan::new(query::Source::Status(selection))
+                        .map_err(Error::QueryExecution)?;
+                    return query::execute(
+                        plan,
+                        &self.cwd,
+                        files,
+                        &mut operation_id,
+                        self.memory_source,
+                    )
+                    .map(Output::Table);
                 }
                 Command::Power(action) => Request::Power(action),
                 Command::History => return capture(self.history()).map(Output::History),

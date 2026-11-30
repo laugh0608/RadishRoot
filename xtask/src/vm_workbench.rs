@@ -10,6 +10,7 @@ pub(super) mod measurement;
 mod power;
 pub(super) mod previews;
 pub(super) mod queries;
+pub(super) mod system_status;
 pub(super) mod transfers;
 use crate::{
     error::{Error, Result},
@@ -361,6 +362,9 @@ impl Session {
         if self.mode == queries::MODE {
             return self.query_poll(state);
         }
+        if system_status::is_case(&self.mode) {
+            return self.system_status_poll(state);
+        }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
         }
@@ -464,6 +468,7 @@ pub fn verify(
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
         || session.mode == queries::MODE
+        || session.mode == system_status::READ_ONLY
         || transfers::normal_shutdown(&session.mode)
     {
         Some("guest-shutdown")
@@ -493,6 +498,7 @@ pub fn verify(
             || session.mode == history::MODE
             || session.mode == previews::MODE
             || session.mode == queries::MODE
+            || system_status::is_case(&session.mode)
             || session.mode == at07::MODE
             || at08::is_directory_case(&session.mode) =>
         {
@@ -525,6 +531,8 @@ pub fn verify(
         previews::validate(output, boot, &session.snapshots)?;
     } else if session.mode == queries::MODE {
         queries::validate(directory, output, boot, &session.snapshots)?;
+    } else if system_status::is_case(&session.mode) {
+        system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {
@@ -551,10 +559,10 @@ pub fn verify(
         let image = Ppm::read(&snapshot.path)?;
         independent(&image, &snapshot.frame, geometry)?;
         let compare_host = session.demo.is_none()
-            && matches!(
+            && (matches!(
                 session.mode.as_str(),
                 "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE | queries::MODE
-            );
+            ) || system_status::replayable(&session.mode, &snapshot.name));
         if session.mode == at07::MODE {
             at07::pixels(&image, &snapshot.name)?;
         }

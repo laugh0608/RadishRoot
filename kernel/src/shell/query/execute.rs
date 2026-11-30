@@ -1,8 +1,9 @@
 //! 执行已经完成预检的查询，返回与来源解耦的类型化快照。
-use super::{Comparison, Direction, Field, Literal, Plan, Source, SourceKind, Transform};
+use super::{Comparison, Direction, Field, Literal, MAX_COLUMNS, Plan, Source, Transform};
 use crate::{
+    runtime_contract::MemoryScope,
     services::{self, Backend, FileEntry, FileKind, FileService, OperationId, Request, path::Path},
-    shell::{Error, parser::COMMANDS, render},
+    shell::{Error, parser::COMMANDS, render, status},
 };
 use alloc::{borrow::Cow, vec::Vec};
 use core::{
@@ -11,7 +12,6 @@ use core::{
     mem::size_of,
 };
 
-const MAX_COLUMNS: usize = 4;
 const MAX_ROWS: usize = 1000;
 const MAX_BYTES: usize = 1024 * 1024;
 
@@ -76,11 +76,15 @@ pub struct Table {
     columns: Vec<Field>,
     values: Vec<Value>,
     order: Vec<usize>,
+    related_operation: Option<OperationId>,
 }
 
 impl Table {
     pub fn columns(&self) -> &[Field] {
         &self.columns
+    }
+    pub(crate) fn related_operation(&self) -> Option<OperationId> {
+        self.related_operation
     }
 
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[Value]> {
@@ -170,12 +174,14 @@ impl<'a> Collector<'a> {
                 columns,
                 values: Vec::new(),
                 order: Vec::new(),
+                related_operation: None,
             },
             records_bytes: 2,
         }
     }
 
-    fn push(&mut self, mut values: [Value; MAX_COLUMNS]) -> Result<(), ExecutionError> {
+    fn push<const N: usize>(&mut self, mut values: [Value; N]) -> Result<(), ExecutionError> {
+        debug_assert_eq!(N, self.schema.len());
         // Filtering preserves relative order. Projection never changes a surviving field's value.
         for transform in self.stages {
             if let Transform::Where(field, comparison, literal) = transform
@@ -275,17 +281,14 @@ pub(in crate::shell) fn execute<B: Backend>(
     cwd: &Path,
     files: &mut FileService<B>,
     operation_id: &mut Option<OperationId>,
+    memory_source: Option<status::MemorySource>,
 ) -> Result<Table, Error> {
     let Plan {
         source,
         stages,
         columns,
     } = plan;
-    let schema = match &source {
-        Source::Help => SourceKind::Help.schema(),
-        Source::Files(_) => SourceKind::Files.schema(),
-    };
-    let mut result = Collector::new(schema, &stages, columns);
+    let mut result = Collector::new(source.kind().schema(), &stages, columns);
     match source {
         Source::Help => {
             for command in &COMMANDS {
@@ -326,11 +329,68 @@ pub(in crate::shell) fn execute<B: Backend>(
                 }
             }
         }
+        Source::Status(selection) => collect_status(&mut result, selection, files, memory_source)?,
     }
     result.finish().map_err(Error::QueryExecution)
 }
 
-fn file_values(entry: FileEntry) -> [Value; MAX_COLUMNS] {
+fn collect_status<B: Backend>(
+    result: &mut Collector<'_>,
+    selection: status::Selection,
+    files: &FileService<B>,
+    memory_source: Option<status::MemorySource>,
+) -> Result<(), Error> {
+    use status::Selection;
+    match selection {
+        Selection::System => result.push(status::system_row(files.boot_id())),
+        Selection::Memory(requested) => {
+            let sample = memory_source.map(|read| read());
+            for scope in [MemoryScope::UsableFrames, MemoryScope::Heap] {
+                if requested.is_none_or(|selected| selected == scope) {
+                    let stats = sample.and_then(|rows| rows.into_iter().find(|r| r.scope == scope));
+                    result
+                        .push(status::memory_row(scope, stats))
+                        .map_err(Error::QueryExecution)?;
+                }
+            }
+            Ok(())
+        }
+        Selection::Disk(requested) => {
+            let disk = files
+                .disk()
+                .filter(|d| requested.is_none_or(|id| id == d.id));
+            if let Some(disk) = disk {
+                result.push(status::disk_row(disk))
+            } else if let Some(id) = requested {
+                return Err(Error::ObjectUnavailable {
+                    kind: selection.kind(),
+                    id: id.0,
+                });
+            } else {
+                Ok(())
+            }
+        }
+        Selection::Volume(requested) => {
+            let volume = files.volume();
+            if let Some(id) = requested
+                && id != volume.id
+            {
+                return Err(Error::ObjectUnavailable {
+                    kind: selection.kind(),
+                    id: id.0,
+                });
+            }
+            let failure = files.volume_failure();
+            if requested.is_some() {
+                result.table.related_operation = failure;
+            }
+            result.push(status::volume_row(volume, files.disk(), failure))
+        }
+    }
+    .map_err(Error::QueryExecution)
+}
+
+fn file_values(entry: FileEntry) -> [Value; 4] {
     let (kind, size) = match entry.kind {
         FileKind::File => ("file", entry.size_bytes.map_or(Value::Null, Value::Integer)),
         FileKind::Directory => ("directory", Value::Null),
@@ -348,6 +408,7 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::shell::query::SourceKind;
     use core::{
         alloc::{GlobalAlloc, Layout},
         cell::Cell,

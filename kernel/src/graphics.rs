@@ -72,7 +72,8 @@ impl Graphics {
             None
         } else {
             let memory = platform_memory::input_history(serial, "workbench")?;
-            let shell = radishroot_kernel::shell::Shell::with_history(memory);
+            let shell = radishroot_kernel::shell::Shell::with_history(memory)
+                .with_memory_source(platform_memory::query_stats);
             Some(radishroot_kernel::workbench::View::with_shell(
                 display.format.geometry,
                 shell,

@@ -110,6 +110,18 @@ impl<D: BlockDevice> FatBackend<'_, D> {
 }
 
 impl<D: BlockDevice> Backend for FatBackend<'_, D> {
+    fn disk(&self) -> Option<DiskInfo> {
+        let info = self.device.info();
+        Some(DiskInfo {
+            id: DiskId(self.layout.disk_guid.to_bytes()),
+            capacity_bytes: info
+                .sectors
+                .checked_mul(crate::storage::block::SECTOR as u64),
+            read_only: info.readonly,
+            flush_support: info.flush,
+        })
+    }
+
     fn volume(&self) -> VolumeInfo {
         VolumeInfo {
             id: VolumeId(self.layout.data_guid.to_bytes()),

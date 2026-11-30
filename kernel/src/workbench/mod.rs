@@ -485,6 +485,9 @@ impl View {
                     .get(self.selected)
                     .and_then(|r| match &r.reply.result {
                         Ok(shell::Output::Explanation { record, .. }) => Some(record.id),
+                        Ok(shell::Output::Table(table)) => {
+                            table.related_operation().or(r.reply.operation_id)
+                        }
                         _ => r.reply.operation_id,
                     });
                 if let Some(id) = id {
@@ -867,12 +870,7 @@ impl View {
 }
 fn describe(text: &mut Text, reply: &shell::Reply) {
     if let Some(id) = reply.operation_id {
-        let _ = writeln!(
-            text,
-            "Operation {:032x}:{}",
-            u128::from_be_bytes(id.boot.0),
-            id.sequence
-        );
+        let _ = writeln!(text, "Operation {id}");
     }
     match &reply.result {
         Err(shell::Error::Service(e)) => {
@@ -897,6 +895,14 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             if let Some((limit, observed)) = capacity {
                 let _ = writeln!(text, "Observed: {observed}; limit: {limit}");
             }
+        }
+        Err(shell::Error::ObjectUnavailable { kind, id }) => {
+            let _ = writeln!(
+                text,
+                "Object unavailable: {} {:032x}",
+                kind.name(),
+                u128::from_be_bytes(*id)
+            );
         }
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");

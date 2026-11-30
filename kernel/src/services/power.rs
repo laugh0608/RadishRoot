@@ -112,13 +112,13 @@ impl<D: crate::storage::block::Quiesce> FileService<fat::FatBackend<'_, D>> {
                     unreachable!()
                 };
                 self.power = State::Stopped(a, id);
-                self.volume.mount_state = MountState::Offline;
+                self.take_volume_offline(None);
                 self.power_transition(Stage::DeviceStop, Status::Running, None);
                 Ok(())
             }
             Err(e) => {
                 let cause = Cause::Block(e);
-                self.volume.mount_state = MountState::Offline;
+                self.take_volume_offline(self.prepared_power().map(|(_, id)| id));
                 self.fail_power(Stage::DeviceStop, cause);
                 Err(cause)
             }

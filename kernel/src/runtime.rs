@@ -259,13 +259,11 @@ pub fn run(
                 u8::from(saturated),
                 u8::from(ordered)
             );
-            for (scope, stats) in [
-                ("usable-frames", platform_memory::stats()),
-                ("heap", heap::stats()),
-            ] {
+            for stats in platform_memory::query_stats() {
                 let _ = writeln!(
                     serial,
-                    "RR:T06:MEMORY scope={scope} total_bytes={} tracked_bytes={} allocated_bytes={} tracked_free={} untracked={} whole_machine=unknown",
+                    "RR:T06:MEMORY scope={} total_bytes={} tracked_bytes={} allocated_bytes={} tracked_free={} untracked={} whole_machine=unknown",
+                    stats.scope.name(),
                     stats.total_bytes,
                     stats.tracked_bytes,
                     stats.allocated_bytes,
