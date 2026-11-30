@@ -157,6 +157,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         );
     }
+    if *action == Action::TestWorkbenchCopyProgress {
+        return crate::vm_workbench::copy_progress::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
     if *action == Action::TestWorkbenchTransfers {
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,

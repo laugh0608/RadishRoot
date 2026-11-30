@@ -1,4 +1,4 @@
-//! 唯一文件语义入口。单 BSP 同步请求；真实后端只通过 DATA Partition 访问设备。
+//! 唯一文件语义入口。单 BSP 独占后端；真实后端只通过 DATA Partition 访问设备。
 pub mod fat;
 pub mod path;
 pub mod power;
@@ -44,6 +44,7 @@ pub struct Progress {
     pub record: OperationRecord,
     pub mounted: bool,
     transitions: Vec<(Stage, Status)>,
+    published: usize,
 }
 impl Progress {
     pub fn enter(&mut self, stage: Stage, status: Status) {
@@ -116,9 +117,33 @@ pub trait Backend {
         request: BackendRequest<'_>,
         progress: &mut Progress,
     ) -> Result<Data, Cause>;
+    fn run_with_checkpoints(
+        &mut self,
+        path: &Path,
+        request: BackendRequest<'_>,
+        progress: &mut Progress,
+        _checkpoint: &mut dyn FnMut(&mut Progress),
+    ) -> Result<Data, Cause> {
+        self.run(path, request, progress)
+    }
 }
+
+struct QueuedCopy {
+    progress: Progress,
+    overwrite: bool,
+}
+
+enum Execution {
+    Complete(Data),
+    QueueCopy { overwrite: bool },
+}
+
 pub struct FileService<B: Backend> {
-    backend: B,
+    backend: Option<B>,
+    disk_during_copy: Option<DiskInfo>,
+    cooperative_copy: bool,
+    queued_copy: Option<QueuedCopy>,
+    copying: Option<OperationId>,
     boot: BootId,
     volume: VolumeInfo,
     volume_failure: Option<OperationId>,
@@ -142,7 +167,11 @@ impl<B: Backend> FileService<B> {
             .try_reserve_exact(RECORDS)
             .map_err(|_| Code::ResourceLimit)?;
         Ok(Self {
-            backend,
+            backend: Some(backend),
+            disk_during_copy: None,
+            cooperative_copy: false,
+            queued_copy: None,
+            copying: None,
             boot,
             volume,
             volume_failure: None,
@@ -162,7 +191,22 @@ impl<B: Backend> FileService<B> {
         self.volume
     }
     pub fn disk(&self) -> Option<DiskInfo> {
-        self.backend.disk()
+        match &self.backend {
+            Some(backend) => backend.disk(),
+            None => self.disk_during_copy,
+        }
+    }
+    pub fn enable_cooperative_copy(&mut self) {
+        self.cooperative_copy = true;
+    }
+    pub fn active_copy(&self) -> Option<CopyProgress> {
+        let record = self.operation(self.copying?).expect("retained active copy");
+        Some(CopyProgress {
+            id: record.id,
+            stage: record.stage,
+            written_bytes: record.partial_effect.written_bytes,
+            total_bytes: record.total_bytes,
+        })
     }
     pub fn volume_failure(&self) -> Option<OperationId> {
         self.volume_failure
@@ -361,6 +405,9 @@ impl<B: Backend> FileService<B> {
         }
     }
     pub fn execute(&mut self, cwd: &Path, request: Request<'_>) -> Result<Reply, Code> {
+        if self.copying.is_some() {
+            return Err(Code::Busy);
+        }
         // 本后端每请求最多 16 个阶段；预留空间，耗尽时在 IO 前拒绝，不允许回绕。
         if self.next_operation == u64::MAX || self.next_event > u64::MAX - 32 {
             return Err(Code::IdentityExhausted);
@@ -385,6 +432,7 @@ impl<B: Backend> FileService<B> {
             },
             mounted: false,
             transitions: Vec::new(),
+            published: 0,
         };
         progress.enter(Stage::Validate, Status::Created);
         progress.enter(Stage::Validate, Status::Validating);
@@ -407,14 +455,122 @@ impl<B: Backend> FileService<B> {
                 progress.enter(Stage::Drain, Status::Running);
                 progress.completed();
             }
-            let data = self.backend.run(&path, action, &mut progress)?;
+            if self.cooperative_copy
+                && let BackendRequest::Copy { overwrite, .. } = action
+            {
+                return Ok(Execution::QueueCopy { overwrite });
+            }
+            self.backend
+                .as_mut()
+                .expect("available backend")
+                .run(&path, action, &mut progress)
+                .map(Execution::Complete)
+        })();
+        let result = match result {
+            Ok(Execution::QueueCopy { overwrite }) => {
+                self.publish_stages(&mut progress);
+                self.record_operation(progress.record.clone());
+                self.copying = Some(id);
+                self.queued_copy = Some(QueuedCopy {
+                    progress,
+                    overwrite,
+                });
+                return Ok(Reply {
+                    operation_id: id,
+                    result: Ok(Output::CopyQueued),
+                });
+            }
+            Ok(Execution::Complete(data)) => Ok(data),
+            Err(cause) => Err(cause),
+        };
+        Ok(self.finish(request, progress, result, power_started))
+    }
+
+    /// 后端借给唯一挂载。检查点可处理输入和诊断，所有新的磁盘请求在入口拒绝。
+    pub fn run_queued_copy(
+        &mut self,
+        mut yield_to_input: impl FnMut(&mut Self, CopyProgress),
+    ) -> Option<Reply> {
+        let QueuedCopy {
+            mut progress,
+            overwrite,
+        } = self.queued_copy.take()?;
+        let source = progress
+            .record
+            .source
+            .as_ref()
+            .expect("queued copy source")
+            .clone();
+        let target = progress
+            .record
+            .target
+            .as_ref()
+            .expect("queued copy target")
+            .clone();
+        let mut backend = self.backend.take().expect("queued copy has a backend");
+        self.disk_during_copy = backend.disk();
+        let result = backend.run_with_checkpoints(
+            &target,
+            BackendRequest::Copy {
+                source: &source,
+                overwrite,
+            },
+            &mut progress,
+            &mut |progress| {
+                self.publish_stages(progress);
+                let record = self
+                    .operations
+                    .entries
+                    .back_mut()
+                    .expect("retained active copy");
+                debug_assert_eq!(Some(record.id), self.copying);
+                record.stage = progress.record.stage;
+                record.status = progress.record.status;
+                record.last_completed = progress.record.last_completed;
+                record.total_bytes = progress.record.total_bytes;
+                record.partial_effect = progress.record.partial_effect;
+                let snapshot = self.active_copy().expect("active checkpoint");
+                yield_to_input(self, snapshot);
+            },
+        );
+        self.backend = Some(backend);
+        self.disk_during_copy = None;
+        let record = self
+            .operations
+            .entries
+            .pop_back()
+            .expect("retained active copy");
+        debug_assert_eq!(Some(record.id), self.copying);
+        self.copying = None;
+        let request = Request::Copy {
+            source: source.as_str(),
+            destination: target.as_str(),
+            reference: None,
+            overwrite: if overwrite {
+                Overwrite::Explicit
+            } else {
+                Overwrite::Deny
+            },
+        };
+        Some(self.finish(request, progress, result, false))
+    }
+
+    fn finish(
+        &mut self,
+        request: Request<'_>,
+        mut progress: Progress,
+        result: Result<Data, Cause>,
+        power_started: bool,
+    ) -> Reply {
+        let id = progress.record.id;
+        let result = result.and_then(|data| {
             if (request.mutates() || matches!(request, Request::Power(_)))
                 && !progress.record.partial_effect.persistence_confirmed
             {
                 return Err(Cause::Contract(Code::Io));
             }
             Ok(data)
-        })();
+        });
         if progress.mounted {
             self.volume.mount_state = MountState::Ready;
         }
@@ -572,20 +728,25 @@ impl<B: Backend> FileService<B> {
                 Err(error)
             }
         };
-        for (stage, status) in &progress.transitions {
+        self.publish_stages(&mut progress);
+        self.record_operation(progress.record);
+        Reply {
+            operation_id: id,
+            result,
+        }
+    }
+
+    fn publish_stages(&mut self, progress: &mut Progress) {
+        for (stage, status) in &progress.transitions[progress.published..] {
             self.events.push(OperationEvent {
-                operation_id: id,
+                operation_id: progress.record.id,
                 seq: self.next_event,
                 stage: *stage,
                 status: *status,
             });
             self.next_event += 1;
         }
-        self.record_operation(progress.record);
-        Ok(Reply {
-            operation_id: id,
-            result,
-        })
+        progress.published = progress.transitions.len();
     }
 
     fn record_operation(&mut self, record: OperationRecord) {

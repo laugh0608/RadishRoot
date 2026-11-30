@@ -34,7 +34,7 @@ fn main() {
 fn execute(options: Options) -> Result<()> {
     if options.action == Action::Help {
         println!(
-            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--m1-measure|--link-only|--power-only|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
+            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--workbench-copy-progress|--m1-measure|--link-only|--power-only|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
         );
         return Ok(());
     }
@@ -203,6 +203,7 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         | Action::TestWorkbenchWriteFailures
         | Action::TestWorkbenchRecovery
         | Action::TestWorkbenchDeviceTimeout
+        | Action::TestWorkbenchCopyProgress
         | Action::TestM1Measurement
         | Action::TestPowerCases(_)
         | Action::TestPowerVm

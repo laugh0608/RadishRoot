@@ -196,7 +196,7 @@ fn validation_and_readonly_are_rejected_before_backend_calls() {
             .code,
         Code::ReadOnly
     );
-    assert_eq!(s.backend.calls, 0);
+    assert_eq!(s.backend.as_ref().unwrap().calls, 0);
     assert_eq!(s.generation(), 0);
     assert_eq!(s.changes.iter().count(), 0);
 }
@@ -286,7 +286,7 @@ fn references_and_pagination_bind_boot_volume_path_and_generation() {
         .code,
         Code::StaleReference
     );
-    assert_eq!(s.backend.calls, 2);
+    assert_eq!(s.backend.as_ref().unwrap().calls, 2);
 }
 #[test]
 fn every_sync_failure_retains_progress_and_never_publishes_success() {
@@ -297,7 +297,7 @@ fn every_sync_failure_retains_progress_and_never_publishes_success() {
         Stage::DeviceFlush,
     ] {
         let mut s = service();
-        s.backend.failure = Some(stage);
+        s.backend.as_mut().unwrap().failure = Some(stage);
         let reply = s
             .execute(&Path::root(), create("partial.txt", "abc"))
             .unwrap();
@@ -318,7 +318,7 @@ fn every_sync_failure_retains_progress_and_never_publishes_success() {
                 .code,
             Code::Offline
         );
-        assert_eq!(s.backend.calls, 1);
+        assert_eq!(s.backend.as_ref().unwrap().calls, 1);
     }
 }
 #[test]
@@ -376,20 +376,20 @@ fn histories_report_eviction_and_ids_never_wrap() {
     assert!(s.events.evicted > 0);
     let ids: Vec<_> = s.events.iter().map(|e| e.seq).collect();
     assert!(ids.windows(2).all(|w| w[0] + 1 == w[1]));
-    let calls = s.backend.calls;
+    let calls = s.backend.as_ref().unwrap().calls;
     s.next_operation = u64::MAX;
     assert!(matches!(
         s.execute(&Path::root(), create("x", "")),
         Err(Code::IdentityExhausted)
     ));
-    assert_eq!(s.backend.calls, calls);
+    assert_eq!(s.backend.as_ref().unwrap().calls, calls);
     s.next_operation = 1;
     s.next_event = u64::MAX;
     assert!(matches!(
         s.execute(&Path::root(), create("x", "")),
         Err(Code::IdentityExhausted)
     ));
-    assert_eq!(s.backend.calls, calls);
+    assert_eq!(s.backend.as_ref().unwrap().calls, calls);
     s.next_event = 1;
     s.generation = u64::MAX;
     assert_eq!(
@@ -400,7 +400,7 @@ fn histories_report_eviction_and_ids_never_wrap() {
             .code,
         Code::IdentityExhausted
     );
-    assert_eq!(s.backend.calls, calls);
+    assert_eq!(s.backend.as_ref().unwrap().calls, calls);
 }
 
 #[test]
@@ -681,6 +681,104 @@ fn copy_overwrite_checks_file_identity_before_writes_and_keeps_binary_bytes() {
 }
 
 #[test]
+fn queued_copy_diagnostics_share_the_terminal_record_without_reentering_fat() {
+    for interrupt in [false, true] {
+        let (mut disk, layout) = formatted();
+        let bytes = vec![0x51; 8193];
+        seed_files(
+            &mut disk,
+            &layout,
+            &[("source.bin", &bytes), ("target.bin", b"old")],
+        );
+        let mut backend = fat::FatBackend::new(&mut disk, layout);
+        if interrupt {
+            backend.inject(Stage::Copy);
+        }
+        let mut files = FileService::new(backend, BootId([1; 16])).unwrap();
+        files.enable_cooperative_copy();
+        let mut shell = crate::shell::Shell::new();
+        let queued = shell
+            .execute("cp --overwrite source.bin target.bin", &mut files)
+            .unwrap();
+        assert!(matches!(
+            queued.result,
+            Ok(crate::shell::Output::CopyQueued)
+        ));
+        let id = queued.operation_id.unwrap();
+        assert_eq!(id.sequence, 1);
+        let mut phases = Vec::new();
+        let finished = files.run_queued_copy(|files, current| {
+            assert_eq!(current.id, id);
+            assert_eq!(current.total_bytes, Some(8193));
+            phases.push((current.stage, current.written_bytes));
+            let lookup = shell.execute(&alloc::format!("inspect operation {id}"), files).unwrap();
+            assert!(matches!(lookup.result, Ok(crate::shell::Output::Explanation { record, events, .. })
+                if record.id == id && record.partial_effect.written_bytes == current.written_bytes
+                    && !record.partial_effect.persistence_confirmed && !events.is_empty()));
+            assert!(shell.execute("disks", files).unwrap().result.is_ok());
+            for line in ["ls", "cp source.bin other.bin", "shutdown"] {
+                let rejected = shell.execute(line, files).unwrap();
+                assert!(rejected.operation_id.is_none());
+                assert!(matches!(rejected.result, Err(crate::shell::Error::ServiceIdentity(Code::Busy))));
+            }
+            assert_eq!(files.generation(), 0);
+            assert_eq!(files.operations.iter().len(), 1);
+            assert_eq!(files.changes.iter().len(), 0);
+        }).unwrap();
+        assert_eq!(finished.operation_id, id);
+        assert_eq!(files.changes.iter().next().unwrap().operation_id, id);
+        assert_eq!(files.generation(), 1);
+        assert_eq!(files.operations.iter().len(), 1);
+        assert!(
+            files.active_copy().is_none() && files.run_queued_copy(|_, _| unreachable!()).is_none()
+        );
+        if interrupt {
+            assert_eq!(phases, [(Stage::Copy, 0), (Stage::Copy, 4096)]);
+            let error = finished.result.unwrap_err();
+            assert_eq!(error.last_completed, Some(Stage::Truncate));
+            assert_eq!(error.stage, Stage::Copy);
+            assert_eq!(error.partial_effect.written_bytes, 4096);
+            assert_eq!(
+                error.partial_effect.target_state,
+                Some(TargetState::Unknown)
+            );
+            assert_eq!(files.operation(id).unwrap().error, Some(error));
+        } else {
+            assert_eq!(
+                phases,
+                [
+                    (Stage::Copy, 0),
+                    (Stage::Copy, 4096),
+                    (Stage::Copy, 8192),
+                    (Stage::Copy, 8193),
+                    (Stage::FileSync, 8193)
+                ]
+            );
+            assert!(matches!(
+                finished.result,
+                Ok(Output::Copied {
+                    bytes: 8193,
+                    overwritten: true,
+                    ..
+                })
+            ));
+            assert!(
+                files
+                    .operation(id)
+                    .unwrap()
+                    .partial_effect
+                    .persistence_confirmed
+            );
+            let read = shell.execute("cat target.bin 8192", &mut files).unwrap();
+            assert_eq!(read.operation_id.unwrap().sequence, 2);
+            assert!(
+                matches!(read.result, Ok(crate::shell::Output::Bytes { bytes, eof: true, .. }) if bytes == [0x51])
+            );
+        }
+    }
+}
+
+#[test]
 fn overwrite_copy_failure_preserves_exact_acknowledged_progress_and_stage() {
     let (mut disk, layout) = formatted();
     let input = vec![0x81; 8193];
@@ -936,7 +1034,7 @@ fn real_fat_backend_persists_reopens_and_rejects_alias_without_mutation() {
             .result
             .unwrap();
         assert!(matches!(output, Output::Created(_)));
-        let before = s.backend.device.writes;
+        let before = s.backend.as_ref().unwrap().device.writes;
         assert_eq!(
             s.execute(&root, create("README.TXT", "overwrite"))
                 .unwrap()
@@ -945,7 +1043,7 @@ fn real_fat_backend_persists_reopens_and_rejects_alias_without_mutation() {
                 .code,
             Code::AlreadyExists
         );
-        assert_eq!(s.backend.device.writes, before);
+        assert_eq!(s.backend.as_ref().unwrap().device.writes, before);
         assert_eq!(s.generation(), 1);
         assert_eq!(s.changes.iter().count(), 1);
         assert_eq!(
@@ -1115,7 +1213,7 @@ fn real_directory_pages_preserve_entries_and_read_limits_are_explicit() {
         }
     );
     let too_big = "x".repeat(MAX_BYTES + 1);
-    let before = s.backend.device.writes;
+    let before = s.backend.as_ref().unwrap().device.writes;
     assert_eq!(
         s.execute(&root, create("large.txt", &too_big))
             .unwrap()
@@ -1124,7 +1222,7 @@ fn real_directory_pages_preserve_entries_and_read_limits_are_explicit() {
             .code,
         Code::ResourceLimit
     );
-    assert_eq!(s.backend.device.writes, before);
+    assert_eq!(s.backend.as_ref().unwrap().device.writes, before);
 }
 
 #[test]
@@ -1156,8 +1254,8 @@ fn real_prefix_read_checks_the_boundary_without_traversing_the_tail() {
             eof: false
         }
     );
-    assert!(files.backend.device.reads - reads < 1024);
-    assert_eq!(files.backend.device.writes, writes);
+    assert!(files.backend.as_ref().unwrap().device.reads - reads < 1024);
+    assert_eq!(files.backend.as_ref().unwrap().device.writes, writes);
 }
 #[test]
 fn full_volume_scan_is_bounded_without_inventing_a_no_space_cause() {

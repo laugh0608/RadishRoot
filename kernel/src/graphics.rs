@@ -35,6 +35,24 @@ pub struct Graphics {
     measurement_samples: usize,
 }
 impl Graphics {
+    pub fn complete_copy(
+        &mut self,
+        serial: &mut Serial,
+        reply: radishroot_kernel::services::Reply,
+    ) -> Result<(), &'static str> {
+        self.workbench
+            .as_mut()
+            .ok_or("COPY_WORKBENCH")?
+            .complete_copy(reply, |reply| {
+                write!(serial, "RR:T10:REPLY ")?;
+                radishroot_kernel::shell::render::reply(serial, reply)?;
+                writeln!(serial)
+            })
+            .transpose()
+            .map_err(|_| "SERIAL")?;
+        Ok(())
+    }
+
     pub fn new(serial: &mut Serial, facts: &Facts) -> Result<Self, &'static str> {
         let _ = writeln!(
             serial,
@@ -406,7 +424,7 @@ impl Graphics {
             let count = view.page.as_ref().map_or(0, |p| p.entries.len());
             let _ = writeln!(
                 serial,
-                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} heap_peak={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={}",
+                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} heap_peak={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={} copy_operation={} copy_bytes={}",
                 self.display.presents,
                 view.geometry().width(),
                 view.geometry().height(),
@@ -438,7 +456,9 @@ impl Graphics {
                 view.list_generation,
                 view.file_row,
                 view.file_scroll,
-                view.power.label()
+                view.power.label(),
+                view.copy_progress.map_or(0, |copy| copy.id.sequence),
+                view.copy_progress.map_or(0, |copy| copy.written_bytes),
             );
             return Ok(());
         }

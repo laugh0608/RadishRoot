@@ -401,6 +401,16 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 入口在同一只读任务专用 DATA 上执行两次 boot-test。两例均提交真实设备 flush，并隐藏完成观察以触发 HPET 时限。第一例确认复位后 DMA 计数归零，工作台接收等待期间送入的一个按键，随后完成系统状态查询。工作台与 COM1 查回同一首错，文件查询与正常电源请求被拒。第二例另隐藏复位确认，检查隔离资源仍保留及来宾终止。宿主回收两个进程后核对整盘摘要、FAT 内容和 DATA 外字节。
 
+### T23 复制协作与状态查询
+
+来宾复制在单一 FAT 挂载中按最大 4096 字节的块推进。每个检查点处理有界的工作台和 COM1 输入。`operations` 与 `inspect operation` 可查询原操作的阶段和已接受字节。文件区保留已提交的目录快照，新的磁盘与电源请求返回 `Busy`。复制终态回复仍使用提交时分配的 `command_id`，中途查询可能先收到回复。[T23 复制协作与查询契约](../mvp-plan.md#t23-复制协作与查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-copy-progress --timeout-secs 60
+```
+
+入口在普通 release 内核上用工作台创建副本，再通过 COM1 显式覆盖。两次复制期间交叉核对图形和串口的真实查询、操作身份、目录代次和已接受字节，并查验忙碌请求未获得操作 ID。正常关机后独立读回两个文件，比较全部字节、FAT 结构及 DATA 外区域。M4 的固定负载输入延迟由 AT18 单独测量。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

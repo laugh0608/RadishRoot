@@ -18,10 +18,32 @@ impl View {
             make_room(results, evicted, line.capacity() + history.snapshot_bytes())?;
             capture(history).map_err(|_| shell::Error::ResourceLimit { evicted_results: 0 })
         });
-        let Ok(mut reply) = reply else {
+        let Ok(reply) = reply else {
             self.notice = Notice::IdentityExhausted;
             return None;
         };
+        if matches!(reply.result, Ok(shell::Output::CopyQueued)) {
+            self.copy_origin = Some((
+                reply.operation_id.expect("queued copy identity"),
+                CopyOrigin::Command {
+                    line,
+                    command_id: reply.command_id,
+                },
+            ));
+            return None;
+        }
+        Some(self.store_command(line, reply, previous_count, report))
+    }
+
+    pub(super) fn store_command<R>(
+        &mut self,
+        line: String,
+        mut reply: shell::Reply<'static>,
+        previous_count: usize,
+        report: impl FnOnce(&shell::Reply) -> R,
+    ) -> R {
+        let results = &mut self.results;
+        let evicted = &mut self.evicted;
         if matches!(reply.result, Ok(shell::Output::Cleared)) {
             results.clear();
             self.selected = 0;
@@ -31,7 +53,7 @@ impl View {
                 self.detail_scroll = 0;
             }
             self.focus = Focus::Input;
-            return Some(report(&reply));
+            return report(&reply);
         }
         if let Err(error) = make_room(results, evicted, line.capacity() + reply_bytes(&reply)) {
             reply.result = Err(error);
@@ -45,7 +67,7 @@ impl View {
         results.push_back(CommandResult { line, reply });
         self.selected = results.len() - 1;
         self.output_scroll = 0;
-        Some(reported)
+        reported
     }
 }
 

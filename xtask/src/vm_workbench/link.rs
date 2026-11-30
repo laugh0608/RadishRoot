@@ -86,7 +86,9 @@ impl Session {
     pub(super) fn wait_for_visible(&mut self, name: &str, generation: u64) -> Result<()> {
         self.wait(|s| {
             let f = fields(s)?;
-            Ok(number(&f, "pending")? == 0 && f.get("update") == Some(&"refreshed"))
+            Ok(number(&f, "pending")? == 0
+                && number(&f, "list_generation")? == generation
+                && f.get("update") == Some(&"refreshed"))
         })?;
         let text = read_serial(&self.serial)?;
         visible(&text, name, generation)

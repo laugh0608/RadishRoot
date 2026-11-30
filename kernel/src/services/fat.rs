@@ -137,6 +137,16 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
         request: BackendRequest<'_>,
         progress: &mut Progress,
     ) -> Result<Data, Cause> {
+        self.run_with_checkpoints(path, request, progress, &mut |_| ())
+    }
+
+    fn run_with_checkpoints(
+        &mut self,
+        path: &Path,
+        request: BackendRequest<'_>,
+        progress: &mut Progress,
+        checkpoint: &mut dyn FnMut(&mut Progress),
+    ) -> Result<Data, Cause> {
         let syncing = matches!(request, BackendRequest::Sync);
         let writing = matches!(
             request,
@@ -304,10 +314,13 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                         path,
                         Payload::Text(text),
                         matches!(request, BackendRequest::OverwriteText(_)),
-                        &state,
-                        progress,
-                        #[cfg(any(test, feature = "boot-test"))]
-                        failure,
+                        writes::WriteSteps {
+                            state: &state,
+                            progress,
+                            checkpoint,
+                            #[cfg(any(test, feature = "boot-test"))]
+                            failure,
+                        },
                     )?
                 }
                 BackendRequest::Copy { source, overwrite } => writes::write_payload(
@@ -315,10 +328,13 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                     path,
                     Payload::File(source),
                     overwrite,
-                    &state,
-                    progress,
-                    #[cfg(any(test, feature = "boot-test"))]
-                    failure,
+                    writes::WriteSteps {
+                        state: &state,
+                        progress,
+                        checkpoint,
+                        #[cfg(any(test, feature = "boot-test"))]
+                        failure,
+                    },
                 )?,
                 BackendRequest::CreateDirectory => {
                     enter(progress, &state, Stage::Create, Phase::Create, false);

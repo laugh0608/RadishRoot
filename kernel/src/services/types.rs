@@ -138,6 +138,7 @@ pub enum Code {
     Corrupt,
     Io,
     Offline,
+    Busy,
     ResourceLimit,
     IdentityExhausted,
     ShuttingDown,
@@ -352,6 +353,7 @@ pub enum Output {
         bytes: usize,
         overwritten: bool,
     },
+    CopyQueued,
     Overwritten(FileRef),
     File(FileRef),
     Synced,
@@ -360,6 +362,14 @@ pub enum Output {
 pub struct Reply {
     pub operation_id: OperationId,
     pub result: Result<Output, SystemError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyProgress {
+    pub id: OperationId,
+    pub stage: Stage,
+    pub written_bytes: usize,
+    pub total_bytes: Option<u64>,
 }
 #[derive(Clone, Copy)]
 pub enum Overwrite<'a> {

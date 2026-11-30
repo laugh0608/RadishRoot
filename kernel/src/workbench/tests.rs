@@ -1084,6 +1084,51 @@ fn partial_write_triggers_failed_refresh_and_details_keep_original_write() {
 }
 
 #[test]
+fn queued_copy_keeps_last_directory_snapshot_and_returns_to_its_workbench_command() {
+    let (mut disk, layout) = formatted();
+    seed_files(&mut disk, &layout, &[("source.bin", &[0x42; 8193])]);
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    files.enable_cooperative_copy();
+    let mut v = view();
+    v.execute_pending(&mut files);
+    let old_list = v.list_operation;
+    command(&mut v, &mut files, "cp source.bin new.bin");
+    let id = files.active_copy().unwrap().id;
+    assert!(v.results.is_empty());
+    let completed = files
+        .run_queued_copy(|files, progress| {
+            if progress.written_bytes == 4096 {
+                v.activate(Focus::Refresh);
+                v.execute_pending(files);
+                assert_eq!(v.list_operation, old_list);
+                assert_eq!(v.page.as_ref().unwrap().entries.len(), 1);
+                command(&mut v, files, "system");
+                assert!(matches!(
+                    v.results.back().unwrap().reply.result,
+                    Ok(shell::Output::Table(_))
+                ));
+            }
+        })
+        .unwrap();
+    v.complete_copy(completed, |reply| {
+        assert_eq!(reply.operation_id, Some(id));
+        assert_eq!(reply.command_id, 1);
+        assert!(matches!(
+            reply.result,
+            Ok(shell::Output::Copied { bytes: 8193, .. })
+        ));
+    });
+    v.observe_changes(&files);
+    settle(&mut v, &mut files);
+    assert_eq!(v.page.as_ref().unwrap().entries.len(), 2);
+    assert_eq!(v.results.back().unwrap().line, "cp source.bin new.bin");
+    assert_eq!(
+        v.update,
+        UpdateState::Refreshed(UpdateReason::Operation(id))
+    );
+}
+
+#[test]
 fn continuous_changes_stop_refresh_and_explicit_reload_recovers() {
     let (mut disk, layout) = formatted();
     let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();

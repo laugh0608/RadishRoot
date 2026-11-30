@@ -2,6 +2,7 @@
 use super::*;
 const RESTARTS: u8 = 4;
 const PAGES: u32 = services::MAX_ENTRIES.div_ceil(services::PAGE_SIZE as u32);
+const COPY_PRESENT_BYTES: usize = 32 * 1024;
 
 fn might_alias(path: &Path, directory: &Path) -> bool {
     !path.is_root()
@@ -56,6 +57,22 @@ pub(super) struct Refresh {
 impl View {
     /// 只检查最多 32 条变更事实；返回是否观察到新状态，不执行 IO。
     pub fn observe_changes<B: Backend>(&mut self, files: &FileService<B>) -> bool {
+        let copy = files.active_copy();
+        let copy_changed = self.copy_progress.map(copy_checkpoint) != copy.map(copy_checkpoint);
+        if self.copy_progress.is_some()
+            && copy.is_none()
+            && matches!(
+                self.file_message,
+                Some((
+                    None,
+                    FileMessage::Failed(shell::Error::ServiceIdentity(Code::Busy))
+                ))
+            )
+        {
+            self.file_message = None;
+        }
+        self.copy_progress = copy;
+        self.dirty |= copy_changed;
         let power_changed = self.power != files.power();
         if power_changed {
             self.power = files.power();
@@ -76,11 +93,11 @@ impl View {
             state: files.volume().mount_state,
         };
         let Some(old) = self.subscription.replace(now) else {
-            return power_changed;
+            return power_changed || copy_changed;
         };
         let identity = old.boot != now.boot || old.volume != now.volume;
         if !identity && old.generation == now.generation && old.state == now.state {
-            return power_changed;
+            return power_changed || copy_changed;
         }
         self.volume = Some(files.volume());
         self.dirty |= identity || old.state != now.state;
@@ -251,4 +268,8 @@ impl View {
         self.volume = Some(files.volume());
         self.dirty = true;
     }
+}
+
+fn copy_checkpoint(copy: CopyProgress) -> (OperationId, Stage, usize) {
+    (copy.id, copy.stage, copy.written_bytes / COPY_PRESENT_BYTES)
 }

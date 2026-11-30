@@ -147,6 +147,11 @@ pub struct CommandResult {
     pub line: String,
     pub reply: shell::Reply<'static>,
 }
+enum CopyOrigin {
+    Command { line: String, command_id: u64 },
+    Files { conflict: Option<(FileRef, String)> },
+}
+
 pub struct View {
     geometry: Geometry,
     pub editor: Editor,
@@ -193,6 +198,8 @@ pub struct View {
     pub change_operation: Option<OperationId>,
     pub power: services::power::State,
     pub power_error: Option<SystemError>,
+    pub copy_progress: Option<CopyProgress>,
+    copy_origin: Option<(OperationId, CopyOrigin)>,
 }
 impl View {
     #[cfg(not(target_os = "none"))]
@@ -250,6 +257,8 @@ impl View {
             change_operation: None,
             power: services::power::State::Running,
             power_error: None,
+            copy_progress: None,
+            copy_origin: None,
         }
     }
     pub fn geometry(&self) -> Geometry {
@@ -284,15 +293,23 @@ impl View {
         report: impl FnOnce(&shell::Reply) -> R,
     ) -> Option<R> {
         let Some(intent) = self.pending.take() else {
-            if self.locate.searching() {
-                self.locate_step(files);
-            } else {
-                self.refresh_step(files);
+            if files.active_copy().is_none() {
+                if self.locate.searching() {
+                    self.locate_step(files);
+                } else {
+                    self.refresh_step(files);
+                }
             }
             self.observe_changes(files);
             return None;
         };
         self.notice = Notice::Ready;
+        if files.active_copy().is_some() && !matches!(intent, Intent::Command | Intent::Details(..))
+        {
+            self.mutation_busy();
+            self.dirty = true;
+            return None;
+        }
         let mut reported = None;
         match intent {
             Intent::List(next) => {
@@ -386,6 +403,39 @@ impl View {
         self.observe_changes(files);
         self.dirty = true;
         reported
+    }
+
+    pub fn complete_copy<R>(
+        &mut self,
+        reply: services::Reply,
+        report: impl FnOnce(&shell::Reply) -> R,
+    ) -> Option<R> {
+        let (id, origin) = self
+            .copy_origin
+            .take()
+            .expect("workbench started this copy");
+        assert_eq!(id, reply.operation_id, "copy result identity");
+        self.dirty = true;
+        match origin {
+            CopyOrigin::Command { line, command_id } => {
+                self.select_record(0);
+                let count = self.results.len();
+                Some(self.store_command(
+                    line,
+                    shell::Shell::complete_copy(command_id, reply),
+                    count,
+                    report,
+                ))
+            }
+            CopyOrigin::Files { conflict } => {
+                if let Some((source, destination)) = conflict {
+                    self.finish_copy_to_path(Ok(reply), source, destination);
+                } else {
+                    self.record_mutation(Ok(reply));
+                }
+                None
+            }
+        }
     }
     fn visible(&self, focus: Focus) -> bool {
         focus.in_dialog() == self.dialog.is_some()
@@ -908,6 +958,9 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             describe_effect(text, e.partial_effect);
             let _ = writeln!(text, "Cause: {:?}", e.cause);
         }
+        Err(shell::Error::ServiceIdentity(Code::Busy)) => {
+            let _ = writeln!(text, "DATA busy. A copy is running.");
+        }
         Err(shell::Error::Parse(shell::parser::ParseError::Query(e))) => {
             let _ = writeln!(text, "Query stage {}: {:?} {:?}", e.stage, e.code, e.token);
         }
@@ -950,6 +1003,7 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
             );
         }
         Ok(shell::Output::Help) => table::help(text),
+        Ok(shell::Output::CopyQueued) => (),
         Ok(shell::Output::Table(result)) => table::query(text, result),
         Ok(shell::Output::Directory(path)) => {
             let _ = writeln!(text, "{}", path.as_str());

@@ -127,7 +127,8 @@ pub fn run(
     facts: Option<&Facts>,
     mut files: Option<&mut crate::file_runtime::Service<'_>>,
 ) -> ! {
-    if let Some(files) = files.as_deref() {
+    if let Some(files) = files.as_deref_mut() {
+        files.enable_cooperative_copy();
         let _ = writeln!(
             serial,
             "RR:T08:AVAILABLE generation={} state={:?}",
@@ -312,6 +313,38 @@ pub fn run(
             } else {
                 false
             };
+        if let Some(files) = files.as_deref_mut()
+            && let Some(reply) = files.run_queued_copy(|files, _| {
+                if let Some(g) = &mut graphics {
+                    g.turn(serial, Some(files)).unwrap_or_else(|code| {
+                        interrupts::fatal(format_args!(
+                            "RR:T07:FAIL code={code} stage=copy-input\n"
+                        ))
+                    });
+                }
+                if let Some(console) = &mut console {
+                    console.turn(serial, files, now()).unwrap_or_else(|code| {
+                        interrupts::fatal(format_args!(
+                            "RR:T09:FAIL code={code} stage=copy-input\n"
+                        ))
+                    });
+                }
+            })
+        {
+            let result = if let Some(console) =
+                console.as_mut().filter(|c| c.owns_copy(reply.operation_id))
+            {
+                console.complete_copy(serial, reply)
+            } else if let Some(graphics) = &mut graphics {
+                graphics.complete_copy(serial, reply)
+            } else {
+                Err("COPY_OWNER")
+            };
+            if let Err(code) = result {
+                interrupts::fatal(format_args!("RR:T23:FAIL code={code} stage=copy-result\n"));
+            }
+            continue;
+        }
         if let (Some(power), Some(files)) = (&mut power, files.as_deref_mut()) {
             power.turn(serial, files, current);
         }

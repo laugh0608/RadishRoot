@@ -3,6 +3,7 @@ pub(super) mod at06;
 pub(super) mod at07;
 pub(super) mod at08;
 mod cases;
+pub(super) mod copy_progress;
 mod demo;
 pub(super) mod device_timeout;
 pub(super) mod history;
@@ -237,6 +238,14 @@ impl Session {
         self.console_input_batched(input, 1)
     }
     fn console_input_batched(&self, input: Vec<u8>, batch: usize) -> Result<()> {
+        self.console_input_batched_after(input, batch, 0)
+    }
+    fn console_input_batched_after(
+        &self,
+        input: Vec<u8>,
+        batch: usize,
+        first_seq: usize,
+    ) -> Result<()> {
         let socket = self
             .console_socket
             .as_ref()
@@ -246,7 +255,7 @@ impl Session {
             &self.serial,
             &self.directory,
             input,
-            0,
+            first_seq,
             batch,
         )?;
         while !console.poll()? {
@@ -382,6 +391,9 @@ impl Session {
         if device_timeout::is_case(&self.mode) {
             return self.device_timeout_poll();
         }
+        if self.mode == copy_progress::MODE {
+            return self.copy_progress_poll();
+        }
         if transfers::is_transfer_case(&self.mode) {
             return self.transfer_poll(state);
         }
@@ -486,6 +498,7 @@ pub fn verify(
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
         || session.mode == queries::MODE
+        || session.mode == copy_progress::MODE
         || session.mode == system_status::READ_ONLY
         || transfers::normal_shutdown(&session.mode)
     {
@@ -515,6 +528,7 @@ pub fn verify(
             InputEvidence::Keyboard
         }
         _ if session.mode == device_timeout::UNCONFIRMED => InputEvidence::Keyboard,
+        _ if session.mode == copy_progress::MODE => InputEvidence::Keyboard,
         _ if full
             || session.gui
             || session.recovery.is_some()
@@ -564,6 +578,8 @@ pub fn verify(
         write_failures::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if device_timeout::is_case(&session.mode) {
         device_timeout::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if session.mode == copy_progress::MODE {
+        copy_progress::validate(output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
     } else if session.mode == measurement::MODE {

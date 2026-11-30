@@ -198,7 +198,11 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                     w.write_char('}')?;
                 }
                 Error::ServiceIdentity(e) => {
-                    write!(w, "{{\"kind\":\"identity\",\"code\":\"{e:?}\"}}")?
+                    if *e == crate::services::Code::Busy {
+                        w.write_str("{\"kind\":\"Busy\"}")?
+                    } else {
+                        write!(w, "{{\"kind\":\"identity\",\"code\":\"{e:?}\"}}")?
+                    }
                 }
                 Error::ResourceLimit { evicted_results } => write!(
                     w,
@@ -357,6 +361,9 @@ pub fn reply(w: &mut impl Write, r: &Reply) -> fmt::Result {
                     w.write_str(",\"reference\":")?;
                     reference(w, target)?;
                     w.write_char('}')?;
+                }
+                Output::CopyQueued => {
+                    w.write_str("{\"kind\":\"copy-queued\",\"complete\":false}")?
                 }
                 Output::Overwritten(r) => {
                     w.write_str("{\"kind\":\"overwritten\",\"reference\":")?;

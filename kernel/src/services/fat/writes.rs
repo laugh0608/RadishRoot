@@ -9,6 +9,14 @@ pub(super) enum Payload<'a> {
     File(&'a Path),
 }
 
+pub(super) struct WriteSteps<'a> {
+    pub state: &'a State,
+    pub progress: &'a mut Progress,
+    pub checkpoint: &'a mut dyn FnMut(&mut Progress),
+    #[cfg(any(test, feature = "boot-test"))]
+    pub failure: Option<Stage>,
+}
+
 fn write_bytes(
     file: &mut impl Write<Error = fatfs::Error<stream::Error>>,
     mut bytes: &[u8],
@@ -30,10 +38,15 @@ pub(super) fn write_payload<IO: fatfs::ReadWriteSeek<Error = stream::Error>>(
     path: &Path,
     payload: Payload<'_>,
     overwrite: bool,
-    state: &State,
-    progress: &mut Progress,
-    #[cfg(any(test, feature = "boot-test"))] failure: Option<Stage>,
+    steps: WriteSteps<'_>,
 ) -> Result<Data, Cause> {
+    let WriteSteps {
+        state,
+        progress,
+        checkpoint,
+        #[cfg(any(test, feature = "boot-test"))]
+        failure,
+    } = steps;
     let mut source = None;
     let mut target = None;
     let result = (|| {
@@ -70,6 +83,10 @@ pub(super) fn write_payload<IO: fatfs::ReadWriteSeek<Error = stream::Error>>(
             }
             Payload::File(_) => {
                 enter(progress, state, Stage::Copy, Phase::Read, false);
+                let effect = &mut progress.record.partial_effect;
+                effect.may_have_changed = state.writes() != 0;
+                effect.target_state = Some(TargetState::Unknown);
+                checkpoint(progress);
                 let input = source.as_mut().expect("opened copy source");
                 let mut remaining = progress.record.total_bytes.expect("copy source length");
                 let mut buffer = [0; COPY_CHUNK];
@@ -86,12 +103,16 @@ pub(super) fn write_payload<IO: fatfs::ReadWriteSeek<Error = stream::Error>>(
                     }
                     write_bytes(file, &buffer[..length], &mut progress.record.partial_effect)?;
                     remaining -= length as u64;
+                    checkpoint(progress);
                 }
                 Data::Copied
             }
         };
         progress.completed();
         enter(progress, state, Stage::FileSync, Phase::FileSync, true);
+        if matches!(payload, Payload::File(_)) {
+            checkpoint(progress);
+        }
         #[cfg(any(test, feature = "boot-test"))]
         if failure == Some(Stage::FileSync) {
             state.inject_write_failure();

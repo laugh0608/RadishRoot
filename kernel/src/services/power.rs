@@ -112,7 +112,13 @@ impl<D: crate::storage::block::Quiesce> FileService<fat::FatBackend<'_, D>> {
         if self.prepared_power().is_none() {
             return Err(Cause::Contract(Code::InvalidArgument));
         }
-        match self.backend.device.stop() {
+        match self
+            .backend
+            .as_mut()
+            .expect("prepared power owns backend")
+            .device
+            .stop()
+        {
             Ok(()) => {
                 let State::Prepared(a, id) = self.power else {
                     unreachable!()

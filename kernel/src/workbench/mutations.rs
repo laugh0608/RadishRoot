@@ -96,7 +96,17 @@ impl View {
     }
 
     pub(super) fn mutate<B: Backend>(&mut self, files: &mut FileService<B>, request: Request<'_>) {
-        self.finish_mutation(files.execute(&self.directory, request));
+        let reply = files.execute(&self.directory, request);
+        if let Ok(Reply {
+            operation_id,
+            result: Ok(Output::CopyQueued),
+        }) = reply
+        {
+            self.close_dialog();
+            self.copy_origin = Some((operation_id, CopyOrigin::Files { conflict: None }));
+        } else {
+            self.finish_mutation(reply);
+        }
     }
 
     pub(super) fn copy_file<B: Backend>(
@@ -114,6 +124,29 @@ impl View {
                 overwrite: Overwrite::Deny,
             },
         );
+        if let Ok(Reply {
+            operation_id,
+            result: Ok(Output::CopyQueued),
+        }) = reply
+        {
+            self.close_dialog();
+            self.copy_origin = Some((
+                operation_id,
+                CopyOrigin::Files {
+                    conflict: Some((source, destination)),
+                },
+            ));
+        } else {
+            self.finish_copy_to_path(reply, source, destination);
+        }
+    }
+
+    pub(super) fn finish_copy_to_path(
+        &mut self,
+        reply: Result<Reply, Code>,
+        source: FileRef,
+        destination: String,
+    ) {
         if let Ok(reply) = &reply
             && let Err(error) = &reply.result
             && error.code == Code::AlreadyExists
@@ -129,7 +162,11 @@ impl View {
                 destination,
             });
         } else {
-            self.finish_mutation(reply);
+            if self.dialog.is_some() {
+                self.finish_mutation(reply);
+            } else {
+                self.record_mutation(reply);
+            }
         }
     }
 
@@ -153,6 +190,17 @@ impl View {
 
     fn finish_mutation(&mut self, reply: Result<Reply, Code>) {
         self.close_dialog();
+        self.record_mutation(reply);
+    }
+
+    pub(super) fn mutation_busy(&mut self) {
+        if self.dialog.is_some() {
+            self.close_dialog();
+        }
+        self.record_mutation(Err(Code::Busy));
+    }
+
+    pub(super) fn record_mutation(&mut self, reply: Result<Reply, Code>) {
         self.file_message = Some(match reply {
             Ok(reply) => {
                 let message = match reply.result {

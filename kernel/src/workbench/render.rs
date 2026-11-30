@@ -457,7 +457,9 @@ impl View {
             format!(
                 "/data  {:?}  {}  Power: {}",
                 v.mount_state,
-                if !matches!(self.power, services::power::State::Running) {
+                if self.copy_progress.is_some()
+                    || !matches!(self.power, services::power::State::Running)
+                {
                     "WRITES BLOCKED"
                 } else if v.read_only {
                     "READ ONLY"
@@ -488,11 +490,22 @@ impl View {
                 e.code, e.stage
             )
         });
+        let copy = self.copy_progress.map(|copy| match copy.total_bytes {
+            Some(total) => format!(
+                "Copy #{}  {:?}   {} / {total} bytes",
+                copy.id.sequence, copy.stage, copy.written_bytes
+            ),
+            None => format!("Copy #{}  {:?}", copy.id.sequence, copy.stage),
+        });
+        let ordinary_notice = matches!(self.notice, Notice::Ready | Notice::Executing);
         label(
             s,
             rect(12, l.row * 2 + 12, w - 24, l.row),
-            power_error.as_deref().unwrap_or(status),
-            if power_error.is_none() && matches!(self.notice, Notice::Ready | Notice::Executing) {
+            power_error
+                .as_deref()
+                .or(copy.as_deref().filter(|_| ordinary_notice))
+                .unwrap_or(status),
+            if power_error.is_none() && ordinary_notice {
                 style::MUTED
             } else {
                 style::ERROR

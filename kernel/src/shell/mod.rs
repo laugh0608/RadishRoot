@@ -55,6 +55,7 @@ pub enum Output<'a> {
         bytes: usize,
         overwritten: bool,
     },
+    CopyQueued,
     Overwritten(FileRef),
     Operations {
         records: Vec<OperationRecord>,
@@ -114,6 +115,30 @@ impl Shell {
     }
     pub(crate) fn directory(&self) -> &Path {
         &self.cwd
+    }
+    pub fn complete_copy(command_id: u64, reply: services::Reply) -> Reply<'static> {
+        let result = reply
+            .result
+            .map_err(Error::Service)
+            .map(|output| match output {
+                services::Output::Copied {
+                    source,
+                    target,
+                    bytes,
+                    overwritten,
+                } => Output::Copied {
+                    source,
+                    target,
+                    bytes,
+                    overwritten,
+                },
+                _ => unreachable!("completed copy result"),
+            });
+        Reply {
+            command_id,
+            operation_id: Some(reply.operation_id),
+            result,
+        }
     }
     pub fn execute<B: Backend>(
         &mut self,
@@ -271,7 +296,9 @@ impl Shell {
                     });
                 }
                 Command::List(ref path) => {
-                    self.next_page = None;
+                    if files.active_copy().is_none() {
+                        self.next_page = None;
+                    }
                     Request::List { path, cursor: None }
                 }
                 Command::ChangeDirectory(ref path) => Request::List { path, cursor: None },
@@ -367,6 +394,7 @@ impl Shell {
                     bytes,
                     overwritten,
                 },
+                services::Output::CopyQueued => Output::CopyQueued,
                 services::Output::Overwritten(reference) => Output::Overwritten(reference),
                 services::Output::File(_) => unreachable!("lookup is a file pane request"),
                 services::Output::LocatePage { .. } => {

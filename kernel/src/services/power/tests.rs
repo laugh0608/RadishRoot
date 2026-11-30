@@ -72,12 +72,12 @@ fn sync_is_real_flush_without_directory_change_and_leaves_service_writable() {
         .unwrap();
     let generation = files.generation();
     let changes = files.changes.iter().count();
-    let before = files.backend.device.log.len();
+    let before = files.backend.as_ref().unwrap().device.log.len();
     assert!(matches!(
         shell.execute("sync", &mut files).unwrap().result,
         Ok(shell::Output::Synced)
     ));
-    assert!(files.backend.device.log[before..].contains(&"flush"));
+    assert!(files.backend.as_ref().unwrap().device.log[before..].contains(&"flush"));
     assert_eq!(
         (files.generation(), files.changes.iter().count()),
         (generation, changes)
@@ -141,7 +141,7 @@ fn power_prepare_stop_and_request_preserve_identity_and_never_claim_completed_po
     assert!(files.operations.iter().any(|r| r.id == id));
     assert_eq!(files.operations.iter().len(), 256);
     assert_eq!(files.operations.evicted, 5);
-    let before = files.backend.device.log.len();
+    let before = files.backend.as_ref().unwrap().device.log.len();
     let rejected = shell.execute("write late.txt x", &mut files).unwrap();
     assert!(matches!(
         rejected.result,
@@ -150,10 +150,10 @@ fn power_prepare_stop_and_request_preserve_identity_and_never_claim_completed_po
             ..
         }))
     ));
-    assert_eq!(files.backend.device.log.len(), before);
+    assert_eq!(files.backend.as_ref().unwrap().device.log.len(), before);
     files.quiesce_for_power().unwrap();
     assert_eq!(files.power(), State::Stopped(Action::Shutdown, id));
-    assert!(files.backend.device.stopped);
+    assert!(files.backend.as_ref().unwrap().device.stopped);
     files.power_requested();
     assert_eq!(files.power(), State::Requested(Action::Shutdown, id));
     let record = files.operations.iter().find(|r| r.id == id).unwrap();
@@ -193,8 +193,8 @@ fn sync_failures_keep_stage_stop_writes_and_do_not_prepare_power() {
         );
         assert_eq!(files.power(), State::Failed(Action::Reboot, id));
         assert!(files.prepared_power().is_none());
-        assert!(!files.backend.device.log.contains(&"stop"));
-        let before = files.backend.device.log.len();
+        assert!(!files.backend.as_ref().unwrap().device.log.contains(&"stop"));
+        let before = files.backend.as_ref().unwrap().device.log.len();
         assert!(
             shell
                 .execute("write late.txt x", &mut files)
@@ -202,7 +202,7 @@ fn sync_failures_keep_stage_stop_writes_and_do_not_prepare_power() {
                 .result
                 .is_err()
         );
-        assert_eq!(files.backend.device.log.len(), before);
+        assert_eq!(files.backend.as_ref().unwrap().device.log.len(), before);
         assert_eq!(files.volume().mount_state, MountState::Offline);
     }
 }
@@ -219,7 +219,7 @@ fn readonly_sync_still_flushes_device_without_writing_and_stop_failure_blocks_pl
         shell.execute("sync", &mut files).unwrap().result,
         Ok(shell::Output::Synced)
     ));
-    assert_eq!(files.backend.device.log, vec!["flush"]);
+    assert_eq!(files.backend.as_ref().unwrap().device.log, vec!["flush"]);
     shell
         .execute("shutdown", &mut files)
         .unwrap()
