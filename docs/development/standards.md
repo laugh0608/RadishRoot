@@ -355,7 +355,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
 
-成功的类型化查询输出 `kind="table"`，有序 `schema` 和 `records` 共用列序。`RowLimit` 和 `ByteLimit` 带 `limit` 和 `observed`，`WorkspaceLimit` 给出申请失败的阶段。工作台结果队列按实际容器与数据容量计量，超额沿用 `ResourceLimit` 和 `evicted_results`。AT09、AT11 的实际进度见 [T19 任务状态](../mvp-plan.md#t19-查询-schema-与-where--select--sort)。
+成功的类型化查询输出 `kind="table"`，有序 `schema` 和 `records` 共用列序。`RowLimit` 和 `ByteLimit` 带 `limit` 和 `observed`，`WorkspaceLimit` 给出申请失败的阶段。工作台结果队列按实际容器与数据容量计量，超额沿用 `ResourceLimit` 和 `evicted_results`。[T19 任务](../mvp-plan.md#t19-查询-schema-与-where--select--sort)记录 AT09 和 AT11 查询子项的验收。[AT11 矩阵](../mvp-plan.md#17-故障验收材料与证据)还包含输入、历史、操作记录及目录分页。
 
 ```sh
 env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-queries --timeout-secs 60
