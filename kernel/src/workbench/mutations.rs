@@ -35,6 +35,7 @@ impl View {
             Focus::DialogCancel
         };
         self.dialog = Some(dialog);
+        self.file_drag = None;
         self.pressed = None;
         let _ = self.path_editor.apply(Edit::Cancel);
         self.path_rejected = false;

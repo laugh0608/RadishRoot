@@ -317,6 +317,8 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `ls --next` 和文件区 `Next` 使用服务返回的 200 项分页游标。`xtask test --host` 在合成 FAT 上核对 200 / 201 项、过期拒绝、两个显示占位相同的 UTF-8 文件、64 KiB 边界、非法编码、二进制、缺字显示与草稿保留。真实 QEMU 入口如下。
 
+同一分页入口还会在首页把滚动条拖至中段、末行和顶部，在轨道外松键，再在新建目录对话框外重复拖动。逐帧核对首个可见行、选中行、焦点、草稿字节数和滑块像素；最后通过 Tab 和 Enter 激活 Next 并打开第 201 项。宿主测试另覆盖输入重置、目录刷新中止拖动，以及恰好装下一屏时的行点击。
+
 ```sh
 env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-previews --timeout-secs 60
 ```

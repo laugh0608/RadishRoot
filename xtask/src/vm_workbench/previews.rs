@@ -107,6 +107,7 @@ impl Session {
         }
         self.wait_for_file_count(200)?;
         self.type_text("pwd")?;
+        self.drag_file_list()?;
         for (row, frame) in FRAMES.iter().enumerate() {
             self.click(36, 162 + row as u64 * 24)?;
             if row == 0 {
@@ -132,7 +133,10 @@ impl Session {
         self.click(35, 642)?; // 首页底部可见行，继续用真实方向键滚动。
         self.scroll_to_last_file()?;
         self.snapshot("first-page-end")?;
-        self.click(140, 116)?;
+        self.tap("tab")?;
+        self.tap("tab")?;
+        self.wait_for_focus("NextPage")?;
+        self.tap("ret")?;
         self.wait_for_file_count(1)?;
         self.snapshot("last-page")?;
         self.click(35, 162)?;
@@ -154,6 +158,34 @@ impl Session {
         self.command("shutdown", results + 1)?;
         self.power_done = true;
         Ok(false)
+    }
+
+    fn drag_file_list(&mut self) -> Result<()> {
+        self.move_pointer(396, 162)?;
+        self.left_button(true)?;
+        self.move_pointer(396, 398)?;
+        self.snapshot("scrollbar-middle")?;
+        self.move_pointer(450, 742)?;
+        self.left_button(false)?;
+        self.move_pointer(36, 162)?;
+        self.snapshot("scrollbar-bottom")?;
+        // 松键后移动到第一条可见记录，点击应选中 p178.txt。
+        self.click(36, 162)?;
+        self.move_pointer(396, 642)?;
+        self.left_button(true)?;
+        self.move_pointer(396, 110)?;
+        self.left_button(false)?;
+        self.snapshot("scrollbar-top")?;
+        self.click(36, 162)?;
+        self.click(52, 141)?;
+        self.wait_for_focus("DialogInput")?;
+        self.move_pointer(396, 162)?;
+        self.left_button(true)?;
+        self.move_pointer(396, 642)?;
+        self.left_button(false)?;
+        self.snapshot("scrollbar-modal")?;
+        self.tap("esc")?;
+        self.wait_for_focus("Files")
     }
 
     fn scroll_to_last_file(&mut self) -> Result<()> {
@@ -326,6 +358,32 @@ fn validate_frames(snapshots: &[Snapshot]) -> Result<()> {
         }
         Ok(image)
     };
+    // 1024×768 时首页能显示 22 行，200 项的最后窗口从索引 178 开始。
+    // 对照滑块与轨道的实色像素，取样点避开指针及模态窗口。
+    for (name, scroll, row, focus, down, thumb_y) in [
+        ("scrollbar-middle", 89, 0, "Files", 1, 415),
+        ("scrollbar-bottom", 178, 0, "Files", 0, 670),
+        ("scrollbar-top", 0, 178, "Files", 0, 165),
+        ("scrollbar-modal", 0, 0, "DialogInput", 0, 165),
+    ] {
+        let snap = snapshots
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| bad(format!("missing frame {name}")))?;
+        let frame = fields(&snap.frame)?;
+        let img = image(name)?;
+        if number(&frame, "file_scroll")? != scroll
+            || number(&frame, "file_row")? != row
+            || number(&frame, "left")? != down
+            || frame.get("focus") != Some(&focus)
+            || number(&frame, "input_bytes")? != 3
+            || number(&frame, "pending")? != 0
+            || img.pixel(389, thumb_y)? != [36, 99, 80]
+            || img.pixel(389, if scroll == 0 { 660 } else { 160 })? != [176, 190, 181]
+        {
+            return Err(bad(format!("file list drag state or pixels: {name}")));
+        }
+    }
     let top = image("truncated")?;
     let end = image("sample-end")?;
     let home = image("sample-home")?;

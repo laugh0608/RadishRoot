@@ -6,6 +6,7 @@ mod navigation;
 mod render;
 pub mod replay;
 mod results;
+mod scrollbar;
 mod table;
 mod text;
 use crate::{
@@ -23,6 +24,7 @@ use core::fmt::Write;
 use embedded_graphics::prelude::Point;
 use mutations::{FileDialog, FileMessage};
 pub use render::Layout;
+use scrollbar::{FileDrag, FileScrollbar};
 use services::path::Path;
 pub use text::Text;
 
@@ -183,6 +185,7 @@ pub struct View {
     pub left: bool,
     pub modifiers: Modifiers,
     pressed: Option<(Focus, Option<usize>)>,
+    file_drag: Option<FileDrag>,
     pending: Option<Intent>,
     submitted: Option<String>,
     input_rejected: bool,
@@ -243,6 +246,7 @@ impl View {
             left: false,
             modifiers: Modifiers::default(),
             pressed: None,
+            file_drag: None,
             pending: Some(Intent::List(false)),
             submitted: None,
             input_rejected: false,
@@ -577,7 +581,7 @@ impl View {
                 self.detail_scroll = next.min(last);
             }
             Focus::CloseDetails => {
-                self.details = None;
+                self.dismiss_details();
                 let was_preview = self.preview_path.take().is_some();
                 self.focus = match (self.single, self.terminal, was_preview) {
                     (true, false, _) | (false, _, true) => Focus::Files,
@@ -602,6 +606,7 @@ impl View {
                 } else {
                     Focus::Files
                 };
+                self.clamp_file_scroll();
             }
         }
     }
@@ -634,6 +639,17 @@ impl View {
             self.file_scroll = self.file_row + 1 - rows;
         }
     }
+    fn clamp_file_scroll(&mut self) {
+        let layout = Layout::new(self);
+        if layout.files.is_some() {
+            self.file_scroll = layout.file_offset(self);
+        }
+    }
+    fn dismiss_details(&mut self) {
+        self.details = None;
+        self.file_drag = None;
+        self.clamp_file_scroll();
+    }
     pub fn event(&mut self, event: Event) {
         self.events = self.events.saturating_add(1);
         self.dirty = true;
@@ -658,6 +674,7 @@ impl View {
                 }
                 self.left = false;
                 self.pressed = None;
+                self.file_drag = None;
                 self.modifiers = Modifiers::default();
                 self.notice = Notice::InputReset;
                 self.resets = self.resets.saturating_add(1);
@@ -667,9 +684,40 @@ impl View {
                     (self.pointer.x + i32::from(dx)).clamp(0, self.geometry.width() as i32 - 1);
                 self.pointer.y =
                     (self.pointer.y + i32::from(dy)).clamp(0, self.geometry.height() as i32 - 1);
+                if let Some(drag) = self.file_drag {
+                    if Layout::new(self).file_scrollbar == Some(drag.bar) {
+                        self.file_scroll = drag.scroll_at(self.pointer.y);
+                    } else {
+                        self.file_drag = None;
+                    }
+                }
             }
             Event::PointerButton { down } => {
                 let layout = Layout::new(self);
+                if down
+                    && !self.left
+                    && self.dialog.is_none()
+                    && let Some(bar) = layout.file_scrollbar
+                    && bar.track.contains(self.pointer)
+                {
+                    let scroll = layout.file_offset(self);
+                    let thumb = bar.thumb(scroll);
+                    self.focus_control(Focus::Files);
+                    self.pressed = None;
+                    self.left = true;
+                    if thumb.contains(self.pointer) {
+                        self.file_drag = Some(FileDrag {
+                            bar,
+                            start_y: self.pointer.y,
+                            start_scroll: scroll,
+                        });
+                    } else if self.pointer.y < thumb.top_left.y {
+                        self.file_scroll = scroll.saturating_sub(layout.file_rows());
+                    } else {
+                        self.file_scroll = (scroll + layout.file_rows()).min(bar.max_scroll);
+                    }
+                    return;
+                }
                 let hit = layout
                     .hit(self.pointer)
                     .map(|focus| {
@@ -698,6 +746,7 @@ impl View {
                     }
                 }
                 if !down && self.left {
+                    self.file_drag = None;
                     self.button_releases = self.button_releases.saturating_add(1);
                     if hit == self.pressed
                         && let Some((focus, row)) = hit
@@ -749,6 +798,7 @@ impl View {
                     self.releases = self.releases.saturating_add(1);
                     return;
                 }
+                self.file_drag = None;
                 match code {
                     KeyCode::Tab => self.tab(modifiers.shift),
                     KeyCode::Escape if self.dialog.is_some() => self.close_dialog(),
@@ -765,7 +815,7 @@ impl View {
                         }
                         self.input_rejected = false;
                         let _ = self.editor.apply(Edit::Cancel);
-                        self.details = None;
+                        self.dismiss_details();
                         self.focus = if self.single && !self.terminal {
                             Focus::Files
                         } else {

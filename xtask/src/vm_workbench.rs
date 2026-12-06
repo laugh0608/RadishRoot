@@ -296,6 +296,11 @@ impl Session {
         Ok(())
     }
     fn click(&mut self, x: u64, y: u64) -> Result<()> {
+        self.move_pointer(x, y)?;
+        self.left_button(true)?;
+        self.left_button(false)
+    }
+    fn move_pointer(&mut self, x: u64, y: u64) -> Result<()> {
         loop {
             let s = self.state()?;
             let f = fields(&s)?;
@@ -312,10 +317,11 @@ impl Session {
                     && number(&f, "y")? == (sy as i64 + dy) as u64)
             })?;
         }
-        self.send(json!([{"type":"btn","data":{"button":"left","down":true}}]))?;
-        self.wait(|s| Ok(number(&fields(s)?, "left")? == 1))?;
-        self.send(json!([{"type":"btn","data":{"button":"left","down":false}}]))?;
-        self.wait(|s| Ok(number(&fields(s)?, "left")? == 0))?;
+        Ok(())
+    }
+    fn left_button(&mut self, down: bool) -> Result<()> {
+        self.send(json!([{"type":"btn","data":{"button":"left","down":down}}]))?;
+        self.wait(|s| Ok(number(&fields(s)?, "left")? == u64::from(down)))?;
         Ok(())
     }
     fn snapshot(&mut self, name: &str) -> Result<()> {

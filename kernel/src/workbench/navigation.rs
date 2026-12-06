@@ -35,6 +35,7 @@ impl View {
         self.list_generation = generation;
         self.file_row = 0;
         self.file_scroll = 0;
+        self.file_drag = None;
         // 按下后若快照更新，释放时不能激活替换后的对象。
         if self.pressed.is_some_and(|(focus, _)| {
             matches!(

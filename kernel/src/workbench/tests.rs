@@ -1,4 +1,5 @@
 mod locate;
+mod scrollbar;
 mod session_commands;
 mod tables;
 mod terminal;

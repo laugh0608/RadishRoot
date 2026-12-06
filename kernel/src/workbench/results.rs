@@ -49,7 +49,7 @@ impl View {
             self.selected = 0;
             self.output_scroll = 0;
             if self.details_from == DetailsFrom::Terminal {
-                self.details = None;
+                self.dismiss_details();
                 self.detail_scroll = 0;
             }
             self.focus = Focus::Input;

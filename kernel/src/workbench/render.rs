@@ -14,6 +14,7 @@ use embedded_graphics::{
 
 pub struct Layout {
     pub files: Option<Rectangle>,
+    pub(super) file_scrollbar: Option<FileScrollbar>,
     pub terminal: Option<Rectangle>,
     pub output: Rectangle,
     pub input: Rectangle,
@@ -43,11 +44,19 @@ impl Layout {
             rect(x, top, w - x - 8, height)
         });
         let mut controls = Vec::new();
+        let mut file_scrollbar = None;
         controls.push((Focus::Panels, rect(w - cw * 10 - 8, 6, cw * 10, row)));
         if let Some(f) = files {
             let (x, y, fw, fh) = parts(f);
             let mutation_y = y + row * 2 + 4;
             let mutation_height = row - 4;
+            let mut body = rect(x + 6, y + row * 3, fw - 12, fh.saturating_sub(row * 5));
+            if let Ok(page) = &view.page {
+                file_scrollbar = FileScrollbar::new(body, row, page.entries.len());
+                if let Some(bar) = file_scrollbar {
+                    body.size.width -= bar.track.size.width;
+                }
+            }
             controls.extend([
                 (Focus::FilePath, rect(x + 8, y + 4, fw - 16, row)),
                 (Focus::Refresh, rect(x + 6, y + row + 4, cw * 9, row)),
@@ -55,10 +64,7 @@ impl Layout {
                     Focus::NextPage,
                     rect(x + cw * 10 + 8, y + row + 4, cw * 6, row),
                 ),
-                (
-                    Focus::Files,
-                    rect(x + 6, y + row * 3, fw - 12, fh.saturating_sub(row * 5)),
-                ),
+                (Focus::Files, body),
                 (Focus::FilesUp, rect(x + 6, y + fh - row - 4, cw * 7, row)),
                 (
                     Focus::FilesDown,
@@ -193,6 +199,7 @@ impl Layout {
         });
         Self {
             files,
+            file_scrollbar,
             terminal,
             output,
             input,
@@ -216,13 +223,17 @@ impl Layout {
             .find(|(f, _)| *f == Focus::Files)
             .map_or(1, |(_, r)| (r.size.height / self.row).max(1) as usize)
     }
+    pub(super) fn file_offset(&self, view: &View) -> usize {
+        self.file_scrollbar
+            .map_or(0, |bar| view.file_scroll.min(bar.max_scroll))
+    }
     pub(super) fn file_row_at(&self, view: &View, point: Point) -> Option<usize> {
         let (_, body) = self.controls.iter().find(|(f, _)| *f == Focus::Files)?;
         if !body.contains(point) {
             return None;
         }
         let visible_row = (point.y - body.top_left.y) as usize / self.row as usize;
-        let row = view.file_scroll + visible_row;
+        let row = self.file_offset(view) + visible_row;
         (visible_row < self.file_rows() && row < view.page.as_ref().ok()?.entries.len())
             .then_some(row)
     }
@@ -602,16 +613,20 @@ impl View {
                     label(s, body, "Empty directory", style::MUTED, l.cw)
                 }
                 Ok(p) => {
+                    let offset = l.file_offset(self);
+                    if let Some(bar) = l.file_scrollbar {
+                        fill(s, bar.track, style::BORDER);
+                        fill(s, bar.thumb(offset), style::FOCUS);
+                    }
                     for (i, e) in p
                         .entries
                         .iter()
                         .enumerate()
-                        .skip(self.file_scroll)
+                        .skip(offset)
                         .take(l.file_rows())
                     {
                         let r = Rectangle::new(
-                            body.top_left
-                                + Point::new(0, ((i - self.file_scroll) as u32 * l.row) as i32),
+                            body.top_left + Point::new(0, ((i - offset) as u32 * l.row) as i32),
                             Size::new(body.size.width, l.row),
                         );
                         if i == self.file_row {
