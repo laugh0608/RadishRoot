@@ -419,6 +419,16 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 入口使用普通 release 内核与只读引导盘，对三张任务专用 DATA 副本分别改动 GPT 主表 CRC、主备表 CRC 及 FAT 主备 BPB 扇区大小。GPT 两例按只读导出，避免固件启动时写回 GPT。可写宿主块设备另验证 GPT 降级的写入门禁。FAT 例按可写导出，核对服务的离线门禁。工作台与 COM1 必须兑现相同只读或离线策略，保留原挂载错误并继续响应诊断。有效备份例正常关机后独立校验 FAT 路径和字节，离线两例由宿主回收。三盘均比较运行前后的整盘 SHA-256，GPT 两例另以原盘和精确补丁验证故障制作范围。[T23 故障查询契约](../mvp-plan.md#t23-gpt--fat-故障后查询契约)
 
+### T25 AT18 空闲与复制期输入测量
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-input-latency --timeout-secs 60
+```
+
+两次无窗口启动共用 boot-test 内核、可写 DATA 和 6 MiB + 17 字节的 `source.bin`。第二次由 COM1 执行 `cp source.bin clone.bin`。两组均通过 QMP 交替注入 100 次 a / b 按下与释放，用来宾 HPET 将每次按下配对至显示该字符的帧。复制组从首次观察到已接受字节后开始，每个样本必须属于同一未完成操作，且目录仍为原代次，采样区间内进度必须增长。第 99、100 次输入的截图独立核对输入行、源文件名及复制组的进度标签。
+
+每组在当次 `target/xtask-*` 下输出 `at18-idle.json` 或 `at18-copy.json`，保留全部样本和主机负载。各自按最近秩取第 95 个值，阈值为 150 ms。两次关机均核对 QMP 的来宾退出原因；空闲轮对照整盘摘要，复制轮独立核对 FAT、两个文件的全部内容和 DATA 分区外字节。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

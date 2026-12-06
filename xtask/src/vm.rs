@@ -61,6 +61,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
                 Action::TestWorkbenchVm
                     | Action::TestWorkbenchEquivalence
                     | Action::TestWorkbenchLayout
+                    | Action::TestInputLatency
                     | Action::TestM1Measurement
                     | Action::TestLinkVm
                     | Action::TestPowerVm
@@ -75,7 +76,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         crate::vm_workbench::at06::MODE
     } else if *action == Action::TestWorkbenchLayout {
         crate::vm_workbench::at07::MODE
-    } else if *action == Action::TestM1Measurement {
+    } else if matches!(action, Action::TestM1Measurement | Action::TestInputLatency) {
         crate::vm_workbench::measurement::MODE
     } else {
         selected.map_or("", |cases| cases[0])
@@ -171,6 +172,9 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         return crate::vm_workbench::transfers::execute(
             context, runner, &manifest, &machine, &disk,
         );
+    }
+    if *action == Action::TestInputLatency {
+        return crate::vm_workbench::at18::execute(context, runner, &manifest, &machine, &disk);
     }
     if *action == Action::TestM1Measurement {
         return crate::vm_workbench::measurement::execute(runner, &manifest, &machine, &disk);

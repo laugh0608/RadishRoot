@@ -1,5 +1,5 @@
-//! M1 空闲工作台的 guest 输入到 present 配对和内存采样。
-use super::{Ppm, Session, Snapshot, bad, cases, fields, number};
+//! M1 与 AT18 共用的 guest 输入到 present 配对和内存采样。
+use super::{Ppm, Session, Snapshot, at18, bad, cases, fields, number};
 use crate::{
     boot_image::Manifest,
     error::Result,
@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
 pub(crate) const MODE: &str = "t10-m1-measure";
-const COUNT: usize = 100;
-const P95_LIMIT_NS: u64 = 150_000_000;
+pub(super) const COUNT: usize = 100;
+pub(super) const P95_LIMIT_NS: u64 = 150_000_000;
 const BEFORE_LAST: &str = "m1-input-99";
 const LAST: &str = "m1-input-100";
 
@@ -40,7 +40,7 @@ pub(crate) fn execute(
     if vm_fat::sha(disk, runner)? != before {
         return Err(bad("M1 measurement disk changed"));
     }
-    let mut report = analyze(&output)?;
+    let mut report = analyze(&output, None)?;
     report["host"] = json!({
         "system": host.trim(),
         "load_before": load_before.trim(),
@@ -144,8 +144,8 @@ fn p95(samples: &mut [u64; COUNT]) -> u64 {
     samples[(95 * COUNT).div_ceil(100) - 1]
 }
 
-fn analyze(output: &str) -> Result<Value> {
-    cases::live_device(output, true)?;
+pub(super) fn analyze(output: &str, phase: Option<at18::Phase>) -> Result<Value> {
+    cases::live_device(output, phase.is_none())?;
     let text: Vec<_> = output
         .lines()
         .filter_map(|line| line.strip_prefix("RR:T10:STEP text "))
@@ -186,6 +186,7 @@ fn analyze(output: &str) -> Result<Value> {
     let mut samples = Vec::with_capacity(COUNT);
     let mut previous = (0, 0);
     let mut queue_max = 0;
+    let mut copy_bytes = 0;
     for line in output
         .lines()
         .filter(|line| line.starts_with("RR:M1:INPUT "))
@@ -223,15 +224,25 @@ fn analyze(output: &str) -> Result<Value> {
         }
         queue_max = queue_max.max(queue);
         durations[index] = presented - received;
-        samples.push(json!({
+        let mut sample = json!({
             "seq": seq, "frame": generation, "byte": byte, "received_ns": received,
             "presented_ns": presented, "latency_ns": durations[index],
             "heap_bytes": number(frame, "heap")?, "dma_queue_pages": queue,
-        }));
+        });
+        if let Some(phase) = phase {
+            copy_bytes = phase.sample(frame, copy_bytes)?;
+            sample["copy_operation"] = json!(number(frame, "copy_operation")?);
+            sample["copy_bytes"] = json!(copy_bytes);
+            sample["list_generation"] = json!(number(frame, "list_generation")?);
+        }
+        samples.push(sample);
         previous = (presented, generation);
     }
     if samples.len() != COUNT {
         return Err(bad("M1 incomplete input samples"));
+    }
+    if phase == Some(at18::Phase::Copy) && samples[0]["copy_bytes"] == copy_bytes {
+        return Err(bad("AT18 copy made no progress between measured frames"));
     }
     let p95_ns = p95(&mut durations);
     let kernel = fields(one(output, "RR:T02:KERNEL ")?)?;
@@ -254,7 +265,7 @@ fn analyze(output: &str) -> Result<Value> {
         return Err(bad("M1 memory accounting bounds"));
     }
     Ok(json!({
-        "workload": "idle_workbench_readonly_alternating_a_b",
+        "workload": phase.map_or("idle_workbench_readonly_alternating_a_b", at18::Phase::mode),
         "latency": {
             "clock": "guest_hpet", "start": "i8042_make_received",
             "end": "framebuffer_present_complete", "percentile": "nearest_rank",

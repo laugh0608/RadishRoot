@@ -2,6 +2,7 @@
 pub(super) mod at06;
 pub(super) mod at07;
 pub(super) mod at08;
+pub(super) mod at18;
 mod cases;
 pub(super) mod copy_progress;
 mod demo;
@@ -395,6 +396,9 @@ impl Session {
         if device_timeout::is_case(&self.mode) {
             return self.device_timeout_poll();
         }
+        if let Some(phase) = at18::Phase::from_mode(&self.mode) {
+            return self.latency_poll(phase);
+        }
         if self.mode == copy_progress::MODE {
             return self.copy_progress_poll();
         }
@@ -502,6 +506,7 @@ pub fn verify(
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
         || session.mode == queries::MODE
+        || at18::Phase::from_mode(&session.mode).is_some()
         || session.mode == copy_progress::MODE
         || session.mode == system_status::READ_ONLY
         || session.mode == storage_faults::PRIMARY
@@ -554,7 +559,11 @@ pub fn verify(
         }
         _ if session.mode == history::RECOVERY => InputEvidence::Keyboard,
         _ if transfers::is_transfer_case(&session.mode) => InputEvidence::KeyboardAndPointer,
-        _ if session.mode == measurement::MODE => InputEvidence::Keyboard,
+        _ if session.mode == measurement::MODE
+            || at18::Phase::from_mode(&session.mode).is_some() =>
+        {
+            InputEvidence::Keyboard
+        }
         _ => InputEvidence::None,
     };
     validate(output, full, input)?;
@@ -593,6 +602,8 @@ pub fn verify(
         copy_progress::validate(output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if let Some(phase) = at18::Phase::from_mode(&session.mode) {
+        at18::validate(output, boot, &session.snapshots, phase)?;
     } else if session.mode == measurement::MODE {
         measurement::verify_frames(&session.snapshots)?;
     } else if !session.mode.is_empty() {

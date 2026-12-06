@@ -17,8 +17,8 @@ pub(super) const MODE: &str = "t23-copy-progress";
 const LENGTH: usize = 2 * 1024 * 1024 + 17;
 const COM1_COPY: &[u8] = b"cp --overwrite source.bin clone.bin\r";
 
-fn fixture(after: bool) -> Vec<Expected> {
-    let bytes: Vec<u8> = (0..LENGTH)
+pub(super) fn fixture(length: usize, after: bool) -> Vec<Expected> {
+    let bytes: Vec<u8> = (0..length)
         .map(|at| ((at * 17 + at / 251 + 31) % 256) as u8)
         .collect();
     let mut files = vec![Expected {
@@ -52,7 +52,7 @@ pub(crate) fn execute(
             &data,
             FatCheck {
                 mode,
-                files: fixture(after),
+                files: fixture(LENGTH, after),
                 directories: vec![],
             },
         )
