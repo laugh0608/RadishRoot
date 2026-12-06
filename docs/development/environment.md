@@ -1146,6 +1146,37 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 宿主在图形用例达到终态后回收 QEMU。随后用 mtools 只读提取文件，`fat-tools-94870-1796533021263794000-7/output/paths.txt` 仅列出 `::/at06 note.txt`。`note.bin` 恰为 4074 个 `x`，SHA-256 为 `f75d21c80a8f2c451da685e1fd3660a92e297adb9d8d5decb1d8999b38da90a9`。`fsck.fat -n` 返回 0，DATA 外字节与源盘一致。QEMU PID 96057 在 60 秒时限内运行并回收，耗时 39.584 秒。2 个任务容器和 2 个私有套接字目录已回收。本轮保留 2 张稀疏 raw、3 份 FAT、截图及日志，运行目录实占约 251 MiB。
 
+### 2.50 T24 双会话行编辑与历史重放
+
+2026-12-06，在干净的 `dev` 提交 `e77141c` 上运行。该提交相对候选 `6bdae96` 只增加验收文档。重新构建的普通 release ELF 与第 2.48 节 AT05 的 SHA-256 相同（`bd094bfd55f5fe884e8e03bcfaeb47ec2adc146ad75bc7d8670e3e840e978294`）。使用同一锁定工具链、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU、512 MiB，画面为 1440 × 900。本次引导盘 SHA-256 为 `2cbb4ee8535c14983620e16d893351def6e8cc0057e11652d4d4e731c580c6fa`。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-history --timeout-secs 60
+```
+
+命令返回 0，运行目录为 `target/xtask-98321-1796541292917133000-0/`。两次启动使用同一张只读 DATA 盘。按日志中的历史原文、命令编号、QMP 关机事件及退出后提取的文件复核了以下结果。
+
+| 核对项 | 本轮观察 |
+| --- | --- |
+| 长行与会话隔离 | 图形终端和 COM1 各提交 4095 字节的行，再各自回看、编辑并提交 100 条不同的 4096 字节原文。COM1 回看 4095 字节原文并追加两字节的 `é` 后，整行被拒，随后仍可回看和提交。两个端点的历史快照各保留 100 条，最旧两条已淘汰。图形预览占用命令号 102，未进入输入历史；图形和串口执行的 `history` 分别以命令号 103 和 102 出现在各自快照末尾。 |
+| 草稿、滚动与显示 | 首启在终端草稿 `pd` 的两个字符之间放置光标。滚动、点击和切换面板后插入 `w`，提交 `pwd` 返回 `/data`。实际画面分别显示 512 行和 64 KiB 的截断提示；回看的旧快照在相同视口的像素一致。 |
+| 清屏与分页 | 次启两端各自列出首批 200 项，连续两次 `clear` 均得到确认，随后 `ls --next` 只返回一字节的 `p200.txt`。两端分别用自己的完整操作 ID 查回成功的原始 List，图形和串口操作序号分别为 3、5。 |
+| 关机与磁盘 | 两次 QMP 均收到 `guest=true`、`reason=guest-shutdown`，QEMU 自然退出 0。首启前和两次关机后的 DATA 整盘 SHA-256 均为 `241ebbc9aef68a5facbc9b262c81de40f1c7b5c4bba12fbbe9cc14160505194c`。mtools 逐文件提取 `a.bin` 的 65536 个零字节及 `p001.txt` 至 `p200.txt` 各一个 `x`。`fsck.fat -n` 返回 0，DATA 外字节与源盘一致。 |
+
+固定键盘在图形来宾输入 ASCII。宿主另以共享工作台文本事件和串口解码器核对多字节边界、行中插删、两端各自淘汰最旧历史及回看后的草稿与光标恢复。以下 4 个定向测试均通过，原始输出保存在本轮目录的 `host-editing-tests.log`。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 test \
+  --locked --offline -p radishroot-kernel --lib --target aarch64-apple-darwin \
+  --target-dir target/xtask-98321-1796541292917133000-0/checks -- \
+  both_sessions_retain_100_full_lines multibyte_limits_discard_the_whole_command \
+  editor_uses_unicode_boundaries_and_restores_draft growing_recalled_input_and_its_draft
+```
+
+首启 `boot-98321-1796541311897378000-5/` 与次启 `boot-98321-1796541354555527000-9/` 分别保留 6 帧和 1 帧，以及各自的串口、QMP 日志。首启 `t17-memory.json` 记录每个会话使用 101 个历史页；200 项目录页、64 KiB 预览与 400 KiB 历史快照并存时，堆峰值为 674216 / 1048576 字节。独立读盘位于 `fat-tools-98321-1796541373909936000-14/output/`。两次 QEMU（PID 99277、99752）含回收分别为 40.406、17.247 秒，3 个任务容器和 4 个私有套接字目录均已回收。本轮目录含 2 张稀疏 raw、3 份 FAT 及宿主测试材料，实占约 275 MiB。
+
+结合[主路径重放与单字节反例](#248-t24-首批主路径重放与单字节反例)和[AT06 图形重放](#249-t24-at06-图形终端重放)，T24 的版本重放、结构化回复、时限、失败码、画面及独立磁盘证据已齐，本地验收通过。AT23 本轮覆盖开发候选的重放和反例；安装交付验证归 M5。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
