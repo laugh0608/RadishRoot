@@ -1101,6 +1101,51 @@ AT15 三轮共 7 次无窗口启动，QEMU PID 为 1422、5272、6225、7092、9
 
 同一 release ELF 通过 7 个 T04 块层场景和 2 个 AT24 状态查询场景，分别记录于 `target/xtask-10463-1796045621880657000-0/` 与 `target/xtask-12711-1796045729461156000-0/`。T04 覆盖写入、flush、同盘重开、三类 GPT 边界、超时和缺少 flush。AT24 复验实际设备与内存数值、同一原操作详情、正常关机及 FAT 离线。两轮 VM 含回收累计 50.064 秒。共核对本批 16 个 QEMU 退出记录、19 个已回收的任务容器和 18 个已回收的私有套接字目录。
 
+### 2.48 T24 首批主路径重放与单字节反例
+
+2026-12-06 在干净的本地 `dev` 提交 `6bdae9692b7999fbf17e47ce1e91c32c49bdb70f` 上运行。使用 nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU、512 MiB，以及[仓库引导清单](../../tools/boot/manifest.tsv)锁定的固件和工具镜像。三条命令均以 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13` 为前缀。每条命令的参数和子进程退出状态保存在对应目录的 `steps.txt`。
+
+| 命令 | 本次输出目录（相对仓库根） | 时限与实际退出码 |
+| --- | --- | --- |
+| `xtask demo` | `target/xtask-80692-1796532641215458000-0/` | 每次 VM 最多 60 秒，其他子进程 120 秒。命令返回 0。 |
+| `xtask test --host --shell-equivalence` | `target/xtask-80107-1796532632471143000-0/` | 每个子进程 120 秒。命令返回 0。 |
+| `xtask test --vm --shell-equivalence --timeout-secs 60` | `target/xtask-89147-1796532715896471000-0/` | 每个子进程 60 秒。命令返回 0。 |
+
+| 同候选产物 | 内核 ELF SHA-256 | 引导盘 `image-*/output/disk.raw` SHA-256 |
+| --- | --- | --- |
+| AT05 普通 release | `bd094bfd55f5fe884e8e03bcfaeb47ec2adc146ad75bc7d8670e3e840e978294` | `c7ea0a26a670eaf727a4b268067b8943bbb24b7a43a11da3991a6e9081f8a346` |
+| AT06 串口 boot-test | `46ba1b28feb4030885d7bfd3a2df6776066941c5f2df5ef8a4a609493327480d` | `a1a4c46c0f7c60e98060733348a435d70f86b702a8a43870716bf8c83f9275d3` |
+
+**AT05 文件、界面与关机。** 首启目录 `boot-80692-1796532660758919000-6/` 的 `serial.log` 中，创建回复（`RR:T10:REPLY`）与详情（`RR:T10:DETAIL`）都指向 `7028c59db21223e15beb1dbbb820f736:3`。同名写入返回 `AlreadyExists`。对应画面为 `demo-automatic-file.ppm`、`demo-original-write-details.ppm` 和 `demo-conflict-details.ppm`，同名 `.steps` 保存键鼠操作。首启 QMP 收到 `guest-shutdown` 并自然退出 0 后，`fat-tools-80692-1796532680147358000-9/output/` 记录 203 个文件和两个目录，逐文件内容及 FAT 结构通过，DATA 外字节与源盘相同。`hello.bin` 是从 `hello.txt` 读出的 16 字节 `hello RadishRoot`。
+
+同盘只读次启目录为 `boot-80692-1796532685608057000-10/`。命令 2 读到相同的 16 字节，命令 3 查询首启操作返回 `ForeignBoot`。对应 `demo-reopened-bytes.ppm` 和 `demo-foreign-operation.ppm`。两次启动各自的 `qmp.jsonl` 均记录 `guest=true`、`reason=guest-shutdown`，QEMU 自然退出 0。只读重开前后 DATA 整盘 SHA-256 均为 `5e1af933b4420931690ba27833c617e4d966876b2235759ab18eef3f82857976`。
+
+**AT06 宿主与串口。** 两个 AT06 目录的 `at06-input.bin` 逐字节一致，均为 8295 字节，SHA-256 为 `90695c3aebf797f60456e8200bfa3d4ecde58ed56a2996555f034aee0d04b4eb`。VM 目录的 `at06-host.log` 和 `at06-guest.log` 各有 8 条 `RR:CONSOLE:REPLY` 和 2 条 `RR:CONSOLE:INPUT_ERROR`。逐项比较通过，包括带空格路径、缺参数、未知命令、4096 字节输入、4097 字节整行拒绝及后续读取。末帧 `RR:T09:RESULT` 报告 8 条命令、5 条操作、1 次变更。宿主在 `RR:T09:STOP` 确认设备复位、bus master 关闭且 DMA 计数为零后回收测试进程。随后 `fat-tools-89147-1796532759341210000-6/output/` 仅列出 `at06 note.txt`，正文恰为 4074 个 `x`，`fsck.fat -n` 返回 0，DATA 外字节一致。
+
+**单字节反例。** 正向 FAT 校验是 AT05 的 `steps.txt` 第 239 号命令，返回 0。两次来宾退出后复制这次校验的 `inputs/`，只将 `hello.bin` 的首字节从 `0x68`（h）改为 `0x48`（H）。重放该命令时使用新容器名、复制的输入和新的空输出目录，沿用原脚本、工具镜像、只读整盘及分区参数。60 秒时限内脚本返回 1，报告 `/inputs/hello.bin hello.bin differ: byte 1, line 1`。两份输入目录逐文件核对只有这一个字节不同，反例再次从 FAT 提取的正文仍为原始 16 字节。完整命令、输出、退出码和两侧字节保存在 demo 目录的 `t24-negative/`。重放反例时另取空输出目录，避免已有提取文件触发脚本的防覆盖检查。
+
+本批 3 个无窗口 QEMU 进程（PID 84890、88639、90212）分别运行 19.013、10.947、19.030 秒，均已回收。7 个任务容器和 5 个私有套接字目录均已核对回收。三个运行目录保留 4 张稀疏 raw、7 份 FAT、22 张工作台 PPM 及日志，合计实占约 545 MiB。图形端的同候选结果见下节。
+
+### 2.49 T24 AT06 图形终端重放
+
+2026-12-06，以同一 `dev` 候选 `6bdae96` 重放，运行前工作区差异仅为首批验收文档。沿用上节工具链与 QEMU 配置，以下命令返回 0，运行目录为 `target/xtask-94870-1796532959395962000-0/`。boot-test ELF 的 SHA-256 与上节串口候选一致（`46ba1b28feb4030885d7bfd3a2df6776066941c5f2df5ef8a4a609493327480d`），本轮图形引导盘 SHA-256 为 `7903ba77700476c0342aa10a7e79374f466b9cdd8ddc6a51ec3214c3cb6631fb`。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-equivalence --timeout-secs 60
+```
+
+从来宾 `serial.log` 的 `RR:T10:STEP` 重建了 QMP 驱动的 PS/2 键盘输入。8295 个字节与本轮宿主及首批串口的输入文件逐字节一致。4096 字节的命令成功创建 `at06 note.txt`。逐项核对工作台额外的 3 次只读查询后，8 条用户命令的结构化回复与宿主匹配。
+
+| 图形端操作 | 实际画面与终端状态 | 截图 |
+| --- | --- | --- |
+| 输入 4097 字节，尝试写入 `overflow.txt` | 草稿停在 4096 字节，结果数为 5。顶部出现红字 `Input rejected: line limit. Enter / Esc clears this line.`。 | `at06-line-limit.ppm` |
+| 按 Enter | 输入清至 0 字节，焦点仍在输入框。提示恢复为 `Ready`，结果数仍为 5。 | `at06-line-cleared.ppm` |
+| 输入 `cat "at06 note.txt"` | 第 6 条结果显示 4074 字节、偏移 0、已到文件末尾。回复正文与从 FAT 提取的原始字节相同。 | `at06-recovered.ppm` |
+
+原始帧、同名 `.steps` 键盘轨迹及 `workbench-screen-report.json` 均在 `boot-94870-1796532981373604000-4/`。初始及表中三帧通过像素检查和损坏像素负对照。表中三帧另以 `sips -s format png` 从原始 PPM 转出同名 PNG，便于查看。
+
+宿主在图形用例达到终态后回收 QEMU。随后用 mtools 只读提取文件，`fat-tools-94870-1796533021263794000-7/output/paths.txt` 仅列出 `::/at06 note.txt`。`note.bin` 恰为 4074 个 `x`，SHA-256 为 `f75d21c80a8f2c451da685e1fd3660a92e297adb9d8d5decb1d8999b38da90a9`。`fsck.fat -n` 返回 0，DATA 外字节与源盘一致。QEMU PID 96057 在 60 秒时限内运行并回收，耗时 39.584 秒。2 个任务容器和 2 个私有套接字目录已回收。本轮保留 2 张稀疏 raw、3 份 FAT、截图及日志，运行目录实占约 251 MiB。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
