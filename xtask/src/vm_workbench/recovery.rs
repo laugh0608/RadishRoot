@@ -1,5 +1,5 @@
 //! T22 在真实工作台消费遗漏的变更，核对操作保留边界和同盘重启身份。
-use super::{Session, Snapshot, bad, cases, fields, json_lines, number};
+use super::{Session, Snapshot, bad, boot_id, cases, fields, json_lines, number};
 use crate::{
     boot_image::{self, Manifest},
     build,
@@ -26,22 +26,6 @@ pub(crate) enum Boot {
 
 fn id(boot: [u8; 16], sequence: usize) -> String {
     format!("{:032x}:{sequence}", u128::from_be_bytes(boot))
-}
-
-fn boot_id(output: &str) -> Result<[u8; 16]> {
-    let startup = output
-        .lines()
-        .find(|line| line.starts_with("RR:CONSOLE:READY "))
-        .ok_or_else(|| bad("T22 missing console startup"))?;
-    let facts = fields(startup)?;
-    u128::from_str_radix(
-        facts
-            .get("boot_id")
-            .ok_or_else(|| bad("T22 missing boot identity"))?,
-        16,
-    )
-    .map(u128::to_be_bytes)
-    .map_err(|_| bad("T22 invalid boot identity"))
 }
 
 fn fixture(after: bool) -> Vec<Expected> {

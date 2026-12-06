@@ -4,6 +4,7 @@ pub(super) mod at07;
 pub(super) mod at08;
 pub(super) mod at17;
 pub(super) mod at18;
+pub(super) mod at21;
 mod cases;
 pub(super) mod copy_progress;
 mod demo;
@@ -51,6 +52,22 @@ fn json_lines(output: &str, prefix: &str) -> Result<Vec<Value>> {
         .map(|line| serde_json::from_str(line).map_err(|e| bad(e.to_string())))
         .collect()
 }
+fn boot_id(output: &str) -> Result<[u8; 16]> {
+    let startup = output
+        .lines()
+        .find(|line| line.starts_with("RR:CONSOLE:READY "))
+        .ok_or_else(|| bad("missing console startup"))?;
+    let facts = fields(startup)?;
+    u128::from_str_radix(
+        facts
+            .get("boot_id")
+            .ok_or_else(|| bad("missing boot identity"))?,
+        16,
+    )
+    .map(u128::to_be_bytes)
+    .map_err(|_| bad("invalid boot identity"))
+}
+
 fn last_frame(serial: &str) -> Option<&str> {
     serial
         .split_inclusive('\n')
@@ -397,6 +414,9 @@ impl Session {
         if device_timeout::is_case(&self.mode) {
             return self.device_timeout_poll();
         }
+        if at21::is_case(&self.mode) {
+            return self.power_cycle_poll(&serial);
+        }
         if self.mode == at17::MODE {
             return self.resource_cycles_poll();
         }
@@ -511,6 +531,7 @@ pub fn verify(
         || session.mode == previews::MODE
         || session.mode == queries::MODE
         || at18::Phase::from_mode(&session.mode).is_some()
+        || session.mode == at21::NORMAL
         || session.mode == at17::MODE
         || session.mode == copy_progress::MODE
         || session.mode == system_status::READ_ONLY
@@ -609,6 +630,8 @@ pub fn verify(
         copy_progress::validate(output, boot, &session.snapshots)?;
     } else if transfers::is_transfer_case(&session.mode) {
         transfers::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if at21::is_case(&session.mode) {
+        at21::validate(output, boot, &session.mode)?;
     } else if session.mode == at17::MODE {
         at17::validate(directory, output, boot)?;
     } else if let Some(phase) = at18::Phase::from_mode(&session.mode) {

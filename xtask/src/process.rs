@@ -88,6 +88,13 @@ fn read_output(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+#[derive(PartialEq, Eq)]
+enum VmExit {
+    Observed,
+    Power,
+    Interrupted,
+}
+
 pub struct Runner {
     pub dir: PathBuf,
     pub timeout: Duration,
@@ -111,10 +118,10 @@ impl Runner {
         Ok(())
     }
     pub fn run(&mut self, command: &mut Command) -> Result<String> {
-        self.run_inner(command, None, None, false)
+        self.run_inner(command, None, None, VmExit::Observed)
     }
     pub fn boot(&mut self, command: &mut Command, serial: &Path, runtime: bool) -> Result<String> {
-        self.run_inner(command, Some((serial, runtime)), None, false)
+        self.run_inner(command, Some((serial, runtime)), None, VmExit::Observed)
     }
     pub fn interactive(
         &mut self,
@@ -122,7 +129,12 @@ impl Runner {
         serial: &Path,
         monitor: &mut dyn FnMut() -> Result<bool>,
     ) -> Result<String> {
-        self.run_inner(command, Some((serial, false)), Some(monitor), false)
+        self.run_inner(
+            command,
+            Some((serial, false)),
+            Some(monitor),
+            VmExit::Observed,
+        )
     }
     /// 仅供显式电源验收：允许自然退出，QMP guest 原因由调用方独立验证。
     pub fn power_vm(
@@ -131,14 +143,27 @@ impl Runner {
         serial: &Path,
         monitor: &mut dyn FnMut() -> Result<bool>,
     ) -> Result<String> {
-        self.run_inner(command, Some((serial, false)), Some(monitor), true)
+        self.run_inner(command, Some((serial, false)), Some(monitor), VmExit::Power)
+    }
+    pub fn interrupt_vm(
+        &mut self,
+        command: &mut Command,
+        serial: &Path,
+        monitor: &mut dyn FnMut() -> Result<bool>,
+    ) -> Result<String> {
+        self.run_inner(
+            command,
+            Some((serial, false)),
+            Some(monitor),
+            VmExit::Interrupted,
+        )
     }
     fn run_inner(
         &mut self,
         command: &mut Command,
         serial: Option<(&Path, bool)>,
         mut monitor: Option<&mut dyn FnMut() -> Result<bool>>,
-        natural_exit: bool,
+        exit: VmExit,
     ) -> Result<String> {
         self.sequence += 1;
         let prefix = format!("{:03}", self.sequence);
@@ -245,7 +270,17 @@ impl Runner {
             });
         }
         if let Some((path, _)) = serial {
-            if !observed && (!natural_exit || !status.success()) {
+            if exit == VmExit::Interrupted {
+                if !observed || status.signal() != Some(9) {
+                    return Err(Error::new(
+                        "vm-interruption",
+                        "expected SIGKILL during observed operation",
+                    ));
+                }
+                // 强制结束可能切断最后一条串口记录，原始文件完整保留。
+                return crate::vm_graphics::read_serial(path);
+            }
+            if !observed && (exit != VmExit::Power || !status.success()) {
                 return Err(Error::new(
                     "vm-exited",
                     "guest exited before terminal observation; not a successful shutdown",
@@ -405,6 +440,28 @@ mod tests {
             .exit,
             124
         );
+        fs::remove_dir_all(&r.dir).unwrap();
+    }
+    #[test]
+    fn interruption_requires_observed_kill_and_preserves_partial_record() {
+        let mut r = runner();
+        r.timeout = Duration::from_secs(2);
+        let serial = r.dir.join("serial.log");
+        let raw = b"progress=4096\nframe=\xe7";
+        fs::write(&serial, raw).unwrap();
+        let output = r
+            .interrupt_vm(Command::new("/bin/sleep").arg("5"), &serial, &mut || {
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(output, "progress=4096\n");
+        assert_eq!(fs::read(&serial).unwrap(), raw);
+        let error = r
+            .interrupt_vm(&mut Command::new("/usr/bin/true"), &serial, &mut || {
+                Ok(false)
+            })
+            .unwrap_err();
+        assert_eq!(error.kind, "vm-interruption");
         fs::remove_dir_all(&r.dir).unwrap();
     }
     #[test]

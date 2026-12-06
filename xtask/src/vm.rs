@@ -173,6 +173,9 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         );
     }
+    if *action == Action::TestPowerCycles {
+        return crate::vm_workbench::at21::execute(context, runner, &manifest, &machine, &disk);
+    }
     if *action == Action::TestResourceCycles {
         return crate::vm_workbench::at17::execute(
             context, runner, &manifest, &machine, &kernel, &disk,
@@ -706,7 +709,11 @@ fn boot_configured(
         let session = workbench_session
             .as_mut()
             .ok_or_else(|| Error::new("power-session", "missing workbench"))?;
-        runner.power_vm(&mut command, &serial, &mut || session.poll())
+        if workbench_mode == crate::vm_workbench::at21::INTERRUPT {
+            runner.interrupt_vm(&mut command, &serial, &mut || session.poll())
+        } else {
+            runner.power_vm(&mut command, &serial, &mut || session.poll())
+        }
     } else if let Some(session) = &mut shell_session {
         runner.interactive(&mut command, &serial, &mut || session.poll())
     } else if let Some(session) = &mut session {

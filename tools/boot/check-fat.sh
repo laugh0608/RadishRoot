@@ -36,8 +36,14 @@ case "$mode" in
       dd if="$disk" of=/disk/disk.raw bs=512 seek="$((offset / 512))" conv=notrunc status=none
     fi
     ;;
-  verify|observe|observe-file|observe-copy)
-    mdir -b -s -i "$disk" ::/ > paths.txt
+  verify|observe|observe-file|observe-copy|observe-interruption)
+    if [ "$mode" = observe-interruption ]; then
+      result=0
+      mdir -b -s -i "$disk" ::/ > paths.txt 2> paths-error.txt || result=$?
+      printf '%s\n' "$result" > paths-exit.txt
+    else
+      mdir -b -s -i "$disk" ::/ > paths.txt
+    fi
     while IFS="$(printf '\t')" read -r id name; do
         test ! -e "$id.bin"
         mcopy -i "$disk" "::/$name" "$id.bin"
@@ -47,7 +53,7 @@ case "$mode" in
       mcopy -i "$disk" ::/failed.txt failed.bin
       test ! -s failed.bin
     fi
-    if [ "$mode" = observe-copy ]; then
+    if [ "$mode" = observe-copy ] || [ "$mode" = observe-interruption ]; then
       result=0
       mcopy -i "$disk" ::/replace.bin observed-copy.bin > observe-copy.txt 2>&1 || result=$?
       printf '%s\n' "$result" > observe-copy-exit.txt

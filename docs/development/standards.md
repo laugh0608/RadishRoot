@@ -441,6 +441,16 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 每组在当次 `target/xtask-*` 下输出 `at18-idle.json` 或 `at18-copy.json`，保留全部样本和主机负载。各自按最近秩取第 95 个值，阈值为 150 ms。两次关机均核对 QMP 的来宾退出原因；空闲轮对照整盘摘要，复制轮独立核对 FAT、两个文件的全部内容和 DATA 分区外字节。
 
+### T25 AT21 同盘关机与隔离中断
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --power-cycles --timeout-secs 60
+```
+
+普通 release 内核在同一张专用 DATA 上启动 20 次。每轮通过 COM1 读出上次关机前的 32 字节标识，覆盖为本次启动身份，再执行 `shutdown`。来宾确认同步、停用设备并释放 DMA 后请求关机。QMP 须观察到 `guest-shutdown`。进程退出后，用 mtools 独立核对精确路径、标识和 2 MiB + 17 字节的固定源文件，用 `fsck.fat -n` 检查结构，再比较 DATA 外区域。每轮的标识、整盘 SHA-256 和读盘输出路径记入运行目录的 `steps.txt`。
+
+第 21 次在末轮 DATA 的独立副本上执行 `cp source.bin replace.bin`。观察到正在复制且已有部分字节被接受时，仅强制结束该 QEMU 进程组并回收，核对 SIGKILL、最后完整帧及尚未返回的命令。离线保留目录、目标读回、FAT 检查各自的输出及退出码，并复核正常盘摘要。中断时的已接受字节和断后可读内容分别记录。安装后的循环验收归属 M5。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。
