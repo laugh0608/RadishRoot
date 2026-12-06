@@ -173,6 +173,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         );
     }
+    if *action == Action::TestResourceCycles {
+        return crate::vm_workbench::at17::execute(
+            context, runner, &manifest, &machine, &kernel, &disk,
+        );
+    }
     if *action == Action::TestInputLatency {
         return crate::vm_workbench::at18::execute(context, runner, &manifest, &machine, &disk);
     }
@@ -314,7 +319,15 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             crate::vm_shell::execute(context, runner, &manifest, &machine, &kernel, &disk)?;
         }
         if matches!(action, Action::TestVm | Action::TestRuntimeVm) {
-            crate::vm_runtime::execute(context, runner, &manifest, &machine, &kernel, &disk)?;
+            crate::vm_runtime::execute(
+                context,
+                runner,
+                &manifest,
+                &machine,
+                &kernel,
+                &disk,
+                crate::vm_runtime::CASES,
+            )?;
         }
         if matches!(action, Action::TestVm | Action::TestGraphicsVm) {
             crate::vm_graphics::execute(context, runner, &manifest, &machine, &kernel)?;

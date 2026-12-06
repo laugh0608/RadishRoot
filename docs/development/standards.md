@@ -419,6 +419,18 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 入口使用普通 release 内核与只读引导盘，对三张任务专用 DATA 副本分别改动 GPT 主表 CRC、主备表 CRC 及 FAT 主备 BPB 扇区大小。GPT 两例按只读导出，避免固件启动时写回 GPT。可写宿主块设备另验证 GPT 降级的写入门禁。FAT 例按可写导出，核对服务的离线门禁。工作台与 COM1 必须兑现相同只读或离线策略，保留原挂载错误并继续响应诊断。有效备份例正常关机后独立校验 FAT 路径和字节，离线两例由宿主回收。三盘均比较运行前后的整盘 SHA-256，GPT 两例另以原盘和精确补丁验证故障制作范围。[T23 故障查询契约](../mvp-plan.md#t23-gpt--fat-故障后查询契约)
 
+### T25 AT17 资源循环与压力验证
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-resource-cycles --timeout-secs 60
+```
+
+正常循环使用普通 release 内核和一张专用可写 DATA。串口连续 100 轮执行 `cp source.bin clone.bin`、`cat clone.bin`、`rm clone.bin`。513 字节的合成源跨过扇区边界。每轮在复制和删除后分别等待工作台完成目录刷新，验证命令结果、副本的全部十六进制字节、两次目录代次和对应的操作编号。每轮恰有五笔服务操作，两次额外的 List 均来自目录刷新。256 条历史均为循环操作后，从第 53 轮起，同位置比较删除后堆用量；整段对照已分配物理帧字节。末轮再核对操作记录的保留范围、淘汰数和终态。
+
+三个 QMP 采样点分别位于初始挂载后、末次删除后，以及其后两次空闲报告之后。验证可写 DATA 的累计读、写和 flush 次数在循环中均有增长、在空闲窗口内相同。正常关机后独立比对唯一源文件、完整 FAT 和分区外字节。逐轮证据与块设备计数位于本次循环启动目录的 `at17-cycles.json`、`at17-block-io.json`。
+
+同一入口另用两个只读 boot-test 场景复核分配失败和事件队列溢出，再用普通内核运行两次[大目录、长输出与双会话历史压力](#t17-双会话历史表格与堆峰值入口)。五次启动各自保留串口、输入和退出证据，首个失败使入口返回非零。
+
 ### T25 AT18 空闲与复制期输入测量
 
 ```sh

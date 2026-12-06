@@ -6,6 +6,17 @@ use crate::{
     vm::{self, BootSpec, Machine, fields, number},
 };
 use std::path::Path;
+pub(super) const CASES: &[&str] = &[
+    "t06-page-fault",
+    "t06-double-fault",
+    "t06-alloc-failure",
+    "t06-overflow",
+    "t06-clock-stalled",
+    "t06-invalid-input",
+    "t06-timeout",
+    "t06-no-hpet",
+];
+
 pub(super) fn execute(
     context: &Context,
     runner: &mut Runner,
@@ -13,17 +24,9 @@ pub(super) fn execute(
     machine: &Machine,
     kernel: &Path,
     normal: &Path,
+    cases: &[&str],
 ) -> Result<()> {
-    for mode in [
-        "t06-page-fault",
-        "t06-double-fault",
-        "t06-alloc-failure",
-        "t06-overflow",
-        "t06-clock-stalled",
-        "t06-invalid-input",
-        "t06-timeout",
-        "t06-no-hpet",
-    ] {
+    for &mode in cases {
         let boot = boot_image::create(&context.root, runner, manifest, kernel, mode)?;
         let data = if mode == "t06-timeout" {
             Some(crate::vm_storage::clone_sparse(normal, runner)?)
