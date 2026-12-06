@@ -1,5 +1,5 @@
 //! T23 在真实复制尚未写回时通过工作台和 COM1 提交诊断。
-use super::{Session, Snapshot, bad, cases, fields, json_lines, key_event, number};
+use super::{Ppm, Session, Snapshot, bad, cases, fields, json_lines, key_event, number};
 use crate::{
     boot_image::Manifest,
     config::Context,
@@ -231,7 +231,93 @@ pub(super) fn validate(output: &str, boot: [u8; 16], frames: &[Snapshot]) -> Res
     {
         return Err(bad("T23 COM1 copy directory state"));
     }
+    let first = live_bar(output, progress, query, 3)?;
+    let second = live_bar(output, query, committed, 3)?;
+    if second <= first {
+        return Err(bad("copy bar did not advance during the workbench query"));
+    }
+    live_bar(output, serial_query, serial_committed, 5)?;
+    for snapshot in [committed, serial_committed] {
+        let image = Ppm::read(&snapshot.path)?;
+        for x in 12..1012 {
+            if image.pixel(x, 57)? != [239, 242, 239] {
+                return Err(bad("active copy bar remained after commit"));
+            }
+        }
+    }
     Ok(())
+}
+
+// 1024×768 工作台中，逐像素检查整条轨道，验证填充连续且剩余区域为底色。
+pub(super) fn bar_width(image: &Ppm, ink: [u8; 3]) -> Result<usize> {
+    let mut filled = 0;
+    for x in 12..1012 {
+        let pixel = image.pixel(x, 57)?;
+        if pixel == ink && x == 12 + filled {
+            filled += 1;
+        } else if pixel != [176, 190, 181] {
+            return Err(bad(format!("unexpected copy bar pixel at x={x}")));
+        }
+        if image.pixel(x, 56)? != pixel || image.pixel(x, 58)? != pixel {
+            return Err(bad("inconsistent copy bar height"));
+        }
+    }
+    Ok(filled)
+}
+
+fn live_bar(output: &str, snap: &Snapshot, next: &Snapshot, id: u64) -> Result<usize> {
+    let image = Ppm::read(&snap.path)?;
+    let width = bar_width(&image, [64, 115, 93])?;
+    // 从同一张截图的字形读取分子，避免用截屏前后的另一个字节数验证填充。
+    let ink = [91, 108, 99];
+    let mut x = 12 + format!("Copy #{id}  Copy   ").len() * 10;
+    let mut accepted = 0u64;
+    // 对应 10x20.bdf 中从 0 至 9 的十个字形。
+    let digits = [
+        0x8b8cb39ea2f082bd,
+        0x7a456e808ad7384e,
+        0x76bd8e67b4ddc298,
+        0x245a4e700b420cce,
+        0x7f8c647606c5c13d,
+        0x0fba14f8a229f6e1,
+        0xb12ab610ec11ae16,
+        0x2c06746cecdddc6d,
+        0x683863be974330c1,
+        0x64a835537d1ef0c8,
+    ];
+    for _ in 0..LENGTH.to_string().len() {
+        let mask = image.glyph_mask(x, 60, "0", ink)?;
+        let Some(digit) = digits.iter().position(|&digit| digit == mask) else {
+            break;
+        };
+        accepted = accepted * 10 + digit as u64;
+        x += 10;
+    }
+    if image.glyph_mask(x, 60, " / 2097169 bytes", ink)? != 0xa3b70b58796a6da3
+        || !(1..1000).contains(&width)
+        || width as u64 != accepted * 1000 / LENGTH as u64
+    {
+        return Err(bad(format!(
+            "{}: width {width} disagrees with displayed bytes {accepted}",
+            snap.name
+        )));
+    }
+    let start = number(&fields(&snap.frame)?, "generation")?;
+    let end = number(&fields(&next.frame)?, "generation")?;
+    // QMP 截屏时来宾仍在复制。只接受本次截屏至下一采样间实际呈现的同一操作字节数。
+    for line in output.lines().filter(|s| s.starts_with("RR:T10:FRAME ")) {
+        let frame = fields(line)?;
+        if (start..end).contains(&number(&frame, "generation")?)
+            && number(&frame, "copy_operation")? == id
+            && number(&frame, "copy_bytes")? == accepted
+        {
+            return Ok(width);
+        }
+    }
+    Err(bad(format!(
+        "{}: bar width {width} has no matching live byte count",
+        snap.name
+    )))
 }
 
 fn prove_running_record(record: &Value, id: &str) -> Result<()> {

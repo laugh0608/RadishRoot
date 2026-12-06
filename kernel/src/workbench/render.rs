@@ -1,3 +1,4 @@
+mod status;
 use super::*;
 use crate::{input_view::style, surface::Surface};
 use alloc::vec::Vec;
@@ -475,7 +476,8 @@ impl View {
             format!(
                 "/data  {:?}  {}{gpt}  Power: {}",
                 v.mount_state,
-                if self.copy_progress.is_some()
+                if v.mount_state == MountState::Offline
+                    || self.copy_progress.is_some()
                     || !matches!(self.power, services::power::State::Running)
                 {
                     "WRITES BLOCKED"
@@ -498,42 +500,7 @@ impl View {
             style::MUTED,
             l.cw,
         );
-        let status = match self.notice {
-            Notice::Ready => "Ready. Click / Tab: focus; Enter: activate; Esc: cancel.",
-            Notice::Executing => "Executing bounded service request...",
-            Notice::InputReset => "Input lost: draft cancelled. Release keys before continuing.",
-            Notice::InputFull => "Input rejected: line limit. Enter / Esc clears this line.",
-            Notice::InputUnavailable => "Input unavailable. See serial diagnostics.",
-            Notice::IdentityExhausted => "FAILED: identity exhausted. No further command executed.",
-        };
-        let power_error = self.power_error.as_ref().map(|e| {
-            format!(
-                "Power FAILED {:?} at {:?}; writes blocked. Open original operation details.",
-                e.code, e.stage
-            )
-        });
-        let copy = self.copy_progress.map(|copy| match copy.total_bytes {
-            Some(total) => format!(
-                "Copy #{}  {:?}   {} / {total} bytes",
-                copy.id.sequence, copy.stage, copy.written_bytes
-            ),
-            None => format!("Copy #{}  {:?}", copy.id.sequence, copy.stage),
-        });
-        let ordinary_notice = matches!(self.notice, Notice::Ready | Notice::Executing);
-        label(
-            s,
-            rect(12, l.row * 2 + 12, w - 24, l.row),
-            power_error
-                .as_deref()
-                .or(copy.as_deref().filter(|_| ordinary_notice))
-                .unwrap_or(status),
-            if power_error.is_none() && ordinary_notice {
-                style::MUTED
-            } else {
-                style::ERROR
-            },
-            l.cw,
-        );
+        status::draw(s, self, &l);
         if let Some(f) = l.files {
             frame(
                 s,

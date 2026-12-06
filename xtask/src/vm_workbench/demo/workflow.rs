@@ -99,7 +99,7 @@ impl Session {
         // 每条结构化记录可能折成多行，按实际显示的文件名选择第二条。
         let mut match_y = None;
         for y in (152..632).step_by(24) {
-            if glyph_mask(&image, 421, y, "p001.txt", TEXT_INK)? == SECOND_NAME_MASK
+            if image.glyph_mask(421, y, "p001.txt", TEXT_INK)? == SECOND_NAME_MASK
                 && match_y.replace(y).is_some()
             {
                 return Err(bad("ambiguous p001.txt in visible terminal records"));
@@ -356,18 +356,8 @@ pub(in crate::vm_workbench) fn ink(
     expected: u64,
 ) -> Result<()> {
     let image = Ppm::read(&s.path)?;
-    if glyph_mask(&image, x, y, label, color)? != expected {
+    if image.glyph_mask(x, y, label, color)? != expected {
         return Err(bad(format!("{} missing displayed {label:?}", s.name)));
     }
     Ok(())
-}
-
-fn glyph_mask(image: &Ppm, x: usize, y: usize, label: &str, color: [u8; 3]) -> Result<u64> {
-    let mut hash = 0xcbf29ce484222325u64;
-    for py in y..y + 20 {
-        for px in x..x + label.len() * 10 {
-            hash = (hash ^ u64::from(image.pixel(px, py)? == color)).wrapping_mul(0x100000001b3);
-        }
-    }
-    Ok(hash)
 }

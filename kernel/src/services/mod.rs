@@ -202,12 +202,7 @@ impl<B: Backend> FileService<B> {
     }
     pub fn active_copy(&self) -> Option<CopyProgress> {
         let record = self.operation(self.copying?).expect("retained active copy");
-        Some(CopyProgress {
-            id: record.id,
-            stage: record.stage,
-            written_bytes: record.partial_effect.written_bytes,
-            total_bytes: record.total_bytes,
-        })
+        Some(record.copy_progress().expect("active operation is a copy"))
     }
     pub fn volume_failure(&self) -> Option<OperationId> {
         self.volume_failure

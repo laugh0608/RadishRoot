@@ -403,6 +403,17 @@ fn validate_rw<'a>(
         {
             return Err(bad(format!("T15 original transfer detail: {name}")));
         }
+        if kind == "Copy" {
+            let x = 12 + format!("Copy #{operation}  ").len() * 10;
+            super::demo::ink(
+                snapshot,
+                x,
+                60,
+                "Complete   9001 / 9001 bytes",
+                [91, 108, 99],
+                0x567f7ab5e848c33f,
+            )?;
+        }
     }
     for (name, focus, draft_bytes) in [
         (CANCEL, "DialogCancel", DRAFT.len()),
@@ -488,6 +499,27 @@ fn validate_failure(output: &str, replies: &[Value], details: &[Value]) -> Resul
 }
 
 pub(super) fn pixels(image: &Ppm, name: &str) -> Result<()> {
+    match name {
+        "t15-copy-details" | "t15-overwrite-details" => {
+            if super::copy_progress::bar_width(image, [38, 111, 66])? != 1000 {
+                return Err(bad("completed copy bar"));
+            }
+        }
+        "t15-copy-failed-details" => {
+            // 注入发生在第一个 4096 字节块之后，9001 字节源对应 455 个红色像素。
+            if super::copy_progress::bar_width(image, [161, 44, 42])? != 455
+                || image.glyph_mask(102, 60, "FAILED at Copy   4096 / 9001 bytes", [161, 44, 42])?
+                    != 0x49d84ba8777f19c2
+                || image.glyph_mask(12, 36, "/data  Offline  WRITES BLOCKED", [91, 108, 99])?
+                    != 0xf1721695edb91bc6
+            {
+                return Err(bad(
+                    "partial failed copy bar, stage or offline volume label",
+                ));
+            }
+        }
+        _ => (),
+    }
     let (selected, other) = match name {
         CANCEL => (615, 735),
         CONFIRM => (735, 615),

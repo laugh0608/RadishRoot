@@ -282,6 +282,12 @@ impl View {
     }
 }
 
-fn copy_checkpoint(copy: CopyProgress) -> (OperationId, Stage, usize) {
-    (copy.id, copy.stage, copy.written_bytes / COPY_PRESENT_BYTES)
+fn copy_checkpoint(copy: CopyProgress) -> (OperationId, Status, Stage, Option<u64>, usize) {
+    (
+        copy.id,
+        copy.status,
+        copy.stage,
+        copy.total_bytes,
+        copy.written_bytes / COPY_PRESENT_BYTES,
+    )
 }

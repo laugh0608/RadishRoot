@@ -276,6 +276,16 @@ pub struct OperationRecord {
     pub error: Option<SystemError>,
 }
 impl OperationRecord {
+    pub(crate) fn copy_progress(&self) -> Option<CopyProgress> {
+        (self.request_kind == RequestKind::Copy).then_some(CopyProgress {
+            id: self.id,
+            status: self.status,
+            stage: self.stage,
+            written_bytes: self.partial_effect.written_bytes,
+            total_bytes: self.total_bytes,
+        })
+    }
+
     pub(crate) fn path_bytes(&self) -> usize {
         self.target.as_ref().map_or(0, Path::capacity)
             + self.source.as_ref().map_or(0, Path::capacity)
@@ -372,6 +382,7 @@ pub struct Reply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyProgress {
     pub id: OperationId,
+    pub status: Status,
     pub stage: Stage,
     pub written_bytes: usize,
     pub total_bytes: Option<u64>,

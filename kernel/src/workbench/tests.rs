@@ -1,3 +1,4 @@
+mod copy_progress;
 mod locate;
 mod scrollbar;
 mod session_commands;

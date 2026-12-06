@@ -69,6 +69,22 @@ impl Ppm {
             pixels: bytes[position..].to_vec(),
         })
     }
+    /// 对照锁定的 10x20 BDF，从上到下、从左至右计算实际前景字形的 FNV-1a。
+    pub(crate) fn glyph_mask(
+        &self,
+        x: usize,
+        y: usize,
+        label: &str,
+        color: [u8; 3],
+    ) -> Result<u64> {
+        let mut hash = 0xcbf29ce484222325u64;
+        for py in y..y + 20 {
+            for px in x..x + label.len() * 10 {
+                hash = (hash ^ u64::from(self.pixel(px, py)? == color)).wrapping_mul(0x100000001b3);
+            }
+        }
+        Ok(hash)
+    }
     pub(super) fn pixel(&self, x: usize, y: usize) -> Result<[u8; 3]> {
         if x >= self.width || y >= self.height {
             return Err(bad("pixel outside image"));
