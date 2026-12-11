@@ -1387,6 +1387,21 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 **证据与资源。** 运行目录为 `target/xtask-71999-1796993093956619000-0/`，含两组原始串口、QMP、样本 JSON 和独立 FAT 取证。两次启动含回收累计 18.489 秒，2 个 QEMU 进程、3 个工具容器和 4 个私有套接字目录均已核对回收。运行目录实占约 172 MiB，保留 2 张稀疏 raw、3 份 FAT 和 6 张来宾帧。独立复算与资源核对分别见 `target/at18-20261211.z87Y40/timing-audit.json`、`run-audit.json`。AT18 通过本地复验，T26 继续推进 AT22。
 
+### 2.63 T26 AT22 目录联动与旧引用复验
+
+2026-12-11（Asia/Shanghai），在干净的 `dev` 提交 `d8eb699` 上复验 AT22 的 FR09、FR10，代码基线为 `8dd2431`。沿用 macOS 27.0.1 arm64、nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB、1024 × 768 和固定固件。两次自动演示共用 SHA-256 为 `26cb7abe193cef48fecb691dda4c1fd268024b0b3bd3290cdbdd9aefc3589cd2` 的普通 release ELF，与 [AT11 的 T22 次启](#258-t26-at11-容量边界复验)一致。宿主测试和 [`xtask demo --timeout-secs 60`](standards.md#t18-自动演示与独立读盘) 均返回 0。宿主通过 185 项，AT06 专用夹具沿用专项入口。
+
+| 验收范围 | 本轮结果 |
+| --- | --- |
+| 目录显式联动 | 从改名回复执行 `Locate`，文件区切到 `archive` 末页并选中第 201 项 `kept.txt`。原终端草稿 `pwd` 提交后仍返回 `/data`，点击 `To terminal` 后才返回 `/data/archive`。随后相对路径 `rm temp.txt` 删除 `/data/archive/temp.txt`。 |
+| 旧快照与目标复核 | 旧复制快照保留 `/data/archive/temp.txt` 的原引用。原路径消失时来宾帧显示 `Locate: original path is gone.`，以相同字节重建原路径后，回到旧快照仍显示 `Stale reference. List again and reselect.`。文件区预览与重开后的预览均读回 16 字节 `hello RadishRoot`，文件区与终端详情指向同一原改名记录。 |
+| 同盘读回与启动身份 | 两次均由 QMP 确认 `guest-shutdown`，QEMU 自然退出 0。独立 FAT 工具核对两个目录和全部 203 个文件，`temp.txt` 已消失，DATA 外字节一致。次启只读打开同一盘，根目录仍可读，初次启动的写入 ID 返回 `ForeignBoot`，已删目标返回 `NotFound`。终端原游标可正常续页，整盘 SHA-256 前后同为 `7bafc5af9eee85bc44867134ca191ae8b7599366f7d59e57d1f7a7683e9cfa8a`。 |
+| 事件缺口与同序号隔离 | 复用 AT11 同代码基线的 `--workbench-recovery` 原始记录。在 33 代变更积压后，工作台用新查询 37 从第一页恢复 31 项，更新来源为 0。旧快照仍为代次 0，详情查回原操作，原草稿仍可提交。重启后旧启动的 `:3` 返回 `ForeignBoot`，当前启动的 `:3` 可查回当前读取记录。独立 FAT 读回 31 个文件，只读重开前后整盘摘要一致。 |
+
+**证据与资源。** 本轮自动演示位于 `target/xtask-80917-1796993463826116000-0/`，宿主测试位于 `target/xtask-80282-1796993451664051000-0/`。两次 VM 含回收累计 27.709 秒，2 个 QEMU 进程、4 个工具容器和 4 个私有套接字目录均已核对回收。演示目录实占约 164 MiB，保留 2 张稀疏 raw、4 份 FAT 和 22 张来宾帧。复用的 AT11 T22 运行目录为 `target/xtask-31443-1796991356434046000-0/`。
+
+本轮汇总在 `target/at22-20261211.toXFB8/`。从两批原始串口和三张 PPM 对照固定字体核对的提示、操作 ID、目录清单和盘面摘要见 `at22-audit.json`。本轮启动与资源核对见 `run-audit.json`。AT22 通过本地复验，T26 继续推进 AT24。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
