@@ -1312,6 +1312,35 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 汇总在 `target/at11-20261211.iM2LsY/`。`candidate.txt` 保留候选、工具和输入摘要，`run-audit.json` 关联每次启动、终态、资源核对和 FAT 夹具摘要，`history-captions.json` 记录按锁定字体从四张 PPM 读取的淘汰提示及帧摘要。AT11 通过本地复验，T26 的后续故障用例继续按[当前状态](../status/current.md#接下来的事项)推进。
 
+### 2.59 T26 存储拒绝与故障复验
+
+2026-12-11（Asia/Shanghai），在干净的 `dev` 提交 `341098b` 上复验 AT12。代码基线为 `8dd2431`，普通 release 与 boot-test 的 ELF SHA-256 均与 [AT11](#258-t26-at11-容量边界复验)一致。沿用 macOS 27.0.1 arm64、nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB 与锁定的 Debian ARM64 FAT 工具镜像。每次 VM 启动限时 60 秒。三组 VM 的命令、串口、图形帧和独立读盘路径均可从各自的 `steps.txt` 追溯。
+
+| AT12 用例 | 来宾与独立盘面结果 |
+| --- | --- |
+| 同名、源不存在与非法路径 | 可写盘的同名复制返回 `AlreadyExists / Create`，对象为 `/data/keep.bin`。缺失源 `/data/missing.bin` 返回 `NotFound / Read`，记录保留目标 `/data/never.bin`。越卷路径返回 `InvalidPath / Validate`、`Path(OutsideVolume)`，无有效目标对象。同一批次的大小写别名对照返回 `SameFile / CheckTarget`。四条拒绝均记录 0 字节及无已知修改。默认冲突和取消覆盖后，独立 FAT 工具读回 `keep.bin` 的原始 33 字节，目录中没有 `never.bin` 或 `outside.bin`，DATA 外字节一致。 |
+| 只读与未挂载 | 同一 DATA 只读重开时，新建副本、覆盖复制和覆盖文本均在 `Validate` 返回 `ReadOnly`，三个对象与请求一致。正常关机前后整盘摘要一致。主备 GPT 均无效或 FAT BPB 无效时，串口和工作台对 `/data` 的列表请求及 `/data/denied.txt` 的写入请求均返回 `Offline / Validate`，同时可查回最初的 `Corrupt / Mount`。两张隔离盘启动前后整盘摘要各自一致。 |
+| 显式覆盖失败 | 标为 `Io / Copy` 的原操作保留 `InjectedWrite`、最后完成的 `Truncate`、已接受 4096 字节、目标状态未知和未确认持久化。工作台详情关联同一操作 ID。传输故障盘的 mtools 与 `fsck.fat -n` 均返回 1，目录项声明 20 字节、簇链长 0。写入故障专项的另一张盘可读回 20 字节，内容为新负载的前缀，FAT 仍报错。两例的 DATA 外字节均与原盘一致。 |
+
+同一批运行也覆盖了 AT13–AT15。以下结论来自同候选的写入故障及坏盘回归。
+
+| 验收 | 证据 |
+| --- | --- |
+| AT13 满卷与部分修改 | 满卷夹具只余一簇。新文件复制返回 `ResourceLimit / Copy`、`Budget`，最后完成 `Create`，已接受 512 字节。独立检查确认该簇已耗尽，簇内 512 字节匹配夹具。显式覆盖保留 `Truncate` 后的首错和 4096 字节进度。两端详情保留目标与持久化状态，目录刷新报告失败。 |
+| AT14 写回与电源 | 文件同步注入返回 `Io / FileSync`，最后完成 `Write`，已接受 7 字节，目标和持久化均未知。最终设备 flush 注入返回 `Io / DeviceFlush`，最后完成 `Unmount`，目标为 `present`，持久化仍未知。独立 FAT 工具读回后者的 7 字节 `revised`。两例的正常关机和重启均被 `Offline` 门禁拒绝，串口和工作台可查回同一首错，离线卷仍可查询。 |
+| AT15 GPT 与 FAT | 主 GPT CRC 损坏时使用有效备表，保留 `header-crc` 并仅允许读取，正常关机后独立读回种子文件。双表 CRC 损坏保留两个 `HeaderCrc`，非法 FAT 保留 `Fat(Corrupt)`。两张离线盘仍可查询系统状态。三张故障盘的启动前后摘要各自一致。 |
+
+| 入口 | 运行目录 |
+| --- | --- |
+| `xtask test --host` | `target/xtask-43592-1796991757473663000-0/` |
+| `--workbench-transfers` | `target/xtask-44222-1796991771196954000-0/` |
+| `--workbench-write-failures` | `target/xtask-46532-1796991841287988000-0/` |
+| `--workbench-storage-faults` | `target/xtask-49447-1796991943000072000-0/` |
+
+**证据与资源。** 四个入口均返回 0。宿主通过 185 项，1 项 AT06 专用夹具按既有规则由专项入口运行。10 次无窗口启动中，3 次 QMP 确认正常关机，7 次在预期故障终态后由宿主回收。VM 含回收累计 91.624 秒。已核对 10 个 QEMU 进程、26 个工具容器和 20 个私有套接字目录回收。三个 VM 目录实占约 767 MiB，保留 17 张稀疏 raw、27 份 FAT、37 张来宾帧及日志。
+
+汇总在 `target/at12-20261211.umr4iJ/`。`refusals-and-effects.json` 逐项列出从原始日志核对的对象、阶段和副作用，并关联 FAT 提取结果。`run-audit.json` 记录候选 ELF、启动终态、资源核对与 FAT 夹具摘要。AT12–AT15 通过本地复验，T26 继续推进 AT16。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
