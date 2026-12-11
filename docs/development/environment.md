@@ -1439,7 +1439,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 | 验收项 | 候选证据 |
 | --- | --- |
-| AT01 | 同一只读引导盘与每轮独立 UEFI 变量的实测见下方候选记录。早期的协议、必要响应、framebuffer 和 panic 注入沿用 [M0 独立故障复验](#216-m0-干净候选补验与本地收口)。已核对两代之间的相应校验分支。 |
+| AT01 | 本节的 20 轮正常关机记录使用同一只读引导盘和每轮独立的 UEFI 变量。早期的协议、必要响应、framebuffer 和 panic 注入沿用 [M0 独立故障复验](#216-m0-干净候选补验与本地收口)。已核对两代之间的相应校验分支。 |
 | AT02、AT03 | `--fat-only` 和 `--storage-only` 各通过 7 个用例，涵盖跨扇区、UTF-8、只读、GPT、超时和 flush。正常关机的同盘持久化另由本轮循环证实，DMA 复位与缓冲区所有权见 [AT16 独立复验](#260-t26-at16-块请求超时与-dma-隔离复验)。 |
 | AT04 | [T26 运行时故障](#254-t26-at04-运行时故障与非法输入复验)包含实际页错误和独立 ELF 定位。此后在同代码基线重放了 [非法输入](#258-t26-at11-容量边界复验)及 [分配失败与队列溢出](#261-t26-at17-资源循环与压力复验)。 |
 | AT05、AT06 | 本轮 `demo` 重放扩展主路径，核对帧、操作 ID 和独立 FAT。命令等价、超限恢复及两端完整行历史沿用 [同代码基线的 AT11 实测](#258-t26-at11-容量边界复验)。 |
@@ -1479,7 +1479,7 @@ Limine 二进制与 Rust crate 已按第 2.11 节单独授权配对；T03 内存
 | --- | --- | --- |
 | 安装前身份核对 | Rust 日期 manifest 与组件可用；正常 Homebrew 重新预演匹配第 2.2 节版本 / revision / rebuild / bottle 哈希和 23 / 4 / 3 动作，明确共享默认 OpenSSL / CA 影响；Debian 平台 digest、快照签名经实际 apt / sqv 策略验证，包身份及求解匹配 | 缺包、哈希不符、版本漂移或额外安装 / 重装项则停在该项；不自动换源或选 latest，先列出差异 |
 | Rust 工具可运行 | 显式 `cargo +nightly-2026-10-13 -V` / `rustc +nightly-2026-10-13 -Vv`，核对已装 target / 组件及 rust-lld | 避免 `RUSTUP_TOOLCHAIN=1.96.0` 干扰；不改用户全局默认；版本输出仅证明工具可执行 |
-| QEMU 功能枚举 | `qemu-system-x86_64 --version`、`-machine help`、`-accel help`、`-display help` 与 `qemu-img --version`；记录实际支持的精确 pc-q35-* 名称、TCG 和显示后端 | 已实测支持 pc-q35-11.1 / TCG，显示交互未验证；若缺所需后端，不降低为另一架构 / 加速器冒充通过 |
+| QEMU 功能枚举 | `qemu-system-x86_64 --version`、`-machine help`、`-accel help`、`-display help` 与 `qemu-img --version`；记录实际支持的精确 pc-q35-* 名称、TCG 和显示后端 | 功能枚举核对 pc-q35-11.1 / TCG，实际显示交互依据 [Cocoa 实测](#235-m1-候选-cocoa-预填复验)及 [T27 无窗口重放](#265-t27-开发镜像候选与覆盖审查)。缺少要求的后端时报错。 |
 | 宿主链接与共享影响 | 安装授权后核对 QEMU / libssh 的 `otool -L`、递归库 / LC_RPATH / 脚本来源，核对 libssh 使用 OpenSSL 4、既有 OpenSSL 3 路径仍有效；共享收据 / 链接变化与计划一致，按风险补共享工具及 CA 影响检查 | 元数据 ABI 标记不能替代运行证据；不能全局屏蔽反向依赖检查来宣称安全；失败时保留共享差异并按第 2.4 节处理；先确认归属，不盲目回写或批量卸载 |
 | 固件核对 | 读安装包 descriptor、许可证、两个文件尺寸与 SHA-256；代码只读，VARS 每次从模板复制 | 描述文件与实体路径不一致、架构不符则失败；不能用“有 .fd”证明可启动 |
 | Linux 工具可运行 | 在项目专用 ARM64 容器读取 dpkg 精确包版本、sgdisk / mkfs.fat / mtools 版本；记录基础与最终镜像 digest、完整包清单 | 不进入其他项目容器；没有目标包不得报告环境就绪；不使用 privileged 或透传宿主设备 |

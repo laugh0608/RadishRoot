@@ -386,7 +386,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。发行打包 `package` 归 T28，安装验证 `verify-install` 归 T29。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 在既有制盘实现上增加发行打包 `package`，安装验证 `verify-install` 归 T29。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
@@ -1277,7 +1277,7 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 预计 2 人日 · 前置：T27 · 验收关联：AT19、AT23
 
-**交付：**标准 1 GiB GPT / ESP / DATA 镜像、实际 image / package 入口；开发盘与产物隔离。
+**交付：**复用现有 `image` 的制盘实现，由实际 `package` 入口生成标准 1 GiB GPT / ESP / DATA 镜像与校验清单。打包产物目录与开发数据盘隔离。
 
 **通过条件：**干净 NVRAM 可启动；主备 GPT 与分区边界有效；校验清单完整；重新打包不覆盖开发数据盘。
 
@@ -1427,7 +1427,7 @@ MVP 完成要求全部 FR / AT 覆盖且没有未解决 P0 / P1；P2 必须不�
 | 安装误写 | 依赖盘序或源盘排除不足 | T29 白名单式目标识别、空白 / 容量 / 源目标校验、读回；AT20 |
 | 中文期望扩大 | 缺字被认为数据损坏 | 文案英文、存储 UTF-8 保真、显示限制明确；AT10；中文输入后置 |
 | 治理或多项目切换占据实施 | 大量文档更新却无新的真实 demo | 每批回到 Golden Path；current 简短、日志归档；按每周投入和实测重估 |
-| 发布许可不明 | 原创策略未定、固件 / Live / 字体不可按预期分发 | 依赖冻结时记录来源，T28–T32 按实际产物复核；不自行套兄弟许可 |
+| 发布许可不明 | 对外再分发尚需书面授权，固件 / Live / 字体的义务取决于实际组成 | 沿用[许可与来源策略](governance/licensing-and-sources.md)，依赖冻结时记录来源，T28–T32 核对实际产物与第三方义务 |
 
 ### 必须冻结的决定
 
