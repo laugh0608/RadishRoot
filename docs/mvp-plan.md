@@ -1247,7 +1247,7 @@ AT21 在同一张可写 DATA 上运行 20 次。每次先读上轮标识，再�
 
 ### T26 关键故障回归与交互复核
 
-- [ ] 状态：进行中。候选 `ebaff37` 已通过 [AT04 运行时故障与非法输入回归](development/environment.md#254-t26-at04-运行时故障与非法输入复验)。AT07 已复验[布局、焦点、跨页与覆盖确认](development/environment.md#255-t26-at07-工作台交互与控件缺口)、[列表拖动](development/environment.md#256-t26-at07-文件列表滚动条)及[复制的图形进度与终态](development/environment.md#257-t26-at07-复制图形进度条)。代码基线 `8dd2431` 已通过 [AT11 容量边界复验](development/environment.md#258-t26-at11-容量边界复验)、[AT12–AT15 存储拒绝与故障复验](development/environment.md#259-t26-存储拒绝与故障复验)、[AT16 块请求超时与 DMA 隔离复验](development/environment.md#260-t26-at16-块请求超时与-dma-隔离复验)、[AT17 资源循环与压力复验](development/environment.md#261-t26-at17-资源循环与压力复验)、[AT18 空闲与复制期输入响应复验](development/environment.md#262-t26-at18-空闲与复制期输入响应复验)和 [AT22 目录联动与旧引用复验](development/environment.md#263-t26-at22-目录联动与旧引用复验)。
+- [x] 状态：本地验收通过。AT04、AT07、AT11–AT18、AT22 和 AT24 的已实现范围已复验，未发现未解决的 P0／P1。最后一项 AT24 在代码基线 `8dd2431` 上核对了串口与工作台状态、健康只读卷和离线卷的原操作详情。[AT24 与 T26 收口矩阵](development/environment.md#264-t26-at24-系统状态与操作详情复验)记录各验收项的实际候选和证据。
 
 预计 3 人日 · 前置：T24、T25 · 验收关联：AT04、AT07、AT11、AT12、AT13、AT14、AT15、AT16、AT17、AT18、AT22、AT24
 
@@ -1257,7 +1257,7 @@ AT21 在同一张可写 DATA 上运行 20 次。每次先读上轮标识，再�
 
 ### T27 开发镜像候选与范围收口
 
-- [ ] 状态：未开始
+- [x] 状态：本地验收通过。冻结 `29beea6` 的可运行开发镜像，完成干净构建、独立读回、单字节反例和需求覆盖审查。安装与最终交付留给 M5。[候选和本地收口](development/environment.md#265-t27-开发镜像候选与覆盖审查)
 
 预计 2 人日 · 前置：T26 · 验收关联：AT23
 
