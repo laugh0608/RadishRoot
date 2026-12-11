@@ -1341,6 +1341,21 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 汇总在 `target/at12-20261211.umr4iJ/`。`refusals-and-effects.json` 逐项列出从原始日志核对的对象、阶段和副作用，并关联 FAT 提取结果。`run-audit.json` 记录候选 ELF、启动终态、资源核对与 FAT 夹具摘要。AT12–AT15 通过本地复验，T26 继续推进 AT16。
 
+### 2.60 T26 AT16 块请求超时与 DMA 隔离复验
+
+2026-12-11（Asia/Shanghai），从干净的 `dev` 提交 `27d97ff` 构建，代码基线为 `8dd2431`。按 [AT16 契约](../mvp-plan.md#17-故障验收材料与证据)复验 FR03、FR08、FR09。宿主为 macOS 27.0.1 arm64，使用 nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB、1024 × 768 和固定固件。两次均用 SHA-256 为 `10d0eecfb1e852a5d8cbab3c99f5e24b9e0433b8847fd37532bc42750456caaf` 的 boot-test 内核、同一专用只读 DATA 和不同引导盘。执行 [`--workbench-device-timeout --timeout-secs 60`](standards.md#t23-块请求超时与-dma-隔离) 返回 0。
+
+| 核对对象 | 本轮证据 |
+| --- | --- |
+| 请求与隔离 | 两次 `sync` 均提交真实 VirtIO flush，测试适配器隐藏 used 完成观察。HPET 均在 2000000000 ns 报请求超时。隔离时各保留两个共享记录和两个队列分配，提前释放和重新分配均被拒。 |
+| 确认复位后释放 | 设备复位确认、关闭 PCI bus master 后，共享和队列分配均归零，无数据回拷。请求等待期间 QMP 投递一个 `s`，退出等待后保留该草稿并续输 `ystem`，来宾返回系统表。工作台与 COM1 读到同一笔 `Io / DeviceFlush`，最后完成 `Unmount`，持久化未确认。卷查询返回 `offline` 和原操作 ID，来宾帧的卷标题为 `/data  Offline  WRITES BLOCKED`。后续 `ls` 返回 `Offline`，关机和重启返回 `ShuttingDown`。 |
+| 未获得复位确认 | 第二例另隐藏设备复位确认。复位等待在 92414000 ns 耗尽轮询预算，保留原请求的 `BLOCK_TIMEOUT` 及复位的 `BLOCK_POLL_BUDGET`。两个共享记录及两个队列分配仍保留，来宾受控停止。 |
+| 独立读盘 | 启动前及两次回收后，DATA 的整盘 SHA-256 均为 `0882e0440e0c3fe208378cfa1447afcd3b0ac072621eb6ae29831c8dfcbc2259`。mtools 独立读回唯一的 `seed.txt`，全部 20 字节匹配夹具，`fsck.fat -n` 返回 0，DATA 外字节一致。 |
+
+**证据与资源。** 运行目录为 `target/xtask-54318-1796992298943925000-0/`。两次启动的 QEMU PID 为 55703 和 56108，分别在预期诊断或受控停止终态后由宿主回收，累计 14.855 秒。2 个 QEMU 进程、5 个工具容器和 4 个私有套接字目录均已核对回收。运行目录实占约 220 MiB，保留 4 张稀疏 raw、7 份 FAT、7 张来宾帧和原始轨迹。
+
+汇总在 `target/at16-20261211.ywMwEi/`。`timeout-trace.json` 从实际串口、QMP 和 PPM 复核两次隔离、首错及卷标题，并记录三次磁盘摘要。只在内存中分别把确认复位后的 bus master 改为 1、未确认终态的队列分配改为 0，两条改写轨迹均被拒。`run-audit.json` 记录候选 ELF、退出原因和资源回收结果。AT16 通过本地复验，T26 继续推进 AT17。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
