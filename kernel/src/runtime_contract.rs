@@ -174,6 +174,14 @@ pub enum MemoryScope {
     UsableFrames,
     Heap,
 }
+impl MemoryScope {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::UsableFrames => "usable-frames",
+            Self::Heap => "heap",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryStats {
     pub total_bytes: u64,

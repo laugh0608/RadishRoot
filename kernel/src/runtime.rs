@@ -20,7 +20,11 @@ pub fn initialize(serial: &mut Serial, facts: &Facts) -> Result<(), &'static str
                 || facts.mode.starts_with("t08-")
                 || facts.mode.starts_with("t09-")
                 || facts.mode.starts_with("t10-")
-                || (facts.mode.starts_with("t11-") || facts.mode.starts_with("t12-")))
+                || (facts.mode.starts_with("t11-") || facts.mode.starts_with("t12-"))
+                || facts.mode == "t15-copy-fail"
+                || facts.mode == crate::file_runtime::WRITE_FLUSH_FAILURE
+                || facts.mode == crate::file_runtime::CHANGE_GAP
+                || crate::file_runtime::timeout_case(facts.mode))
         {
             "normal"
         } else {
@@ -123,23 +127,34 @@ pub fn run(
     facts: Option<&Facts>,
     mut files: Option<&mut crate::file_runtime::Service<'_>>,
 ) -> ! {
-    if let Some(files) = files.as_deref() {
+    if let Some(files) = files.as_deref_mut() {
+        files.enable_cooperative_copy();
         let _ = writeln!(
             serial,
-            "RR:T08:AVAILABLE generation={} state={:?}",
+            "RR:T08:AVAILABLE generation={} state={}",
             files.generation(),
-            files.volume().mount_state
+            match files.volume().map(|v| v.mount_state) {
+                Some(radishroot_kernel::services::MountState::Ready) => "Ready",
+                Some(radishroot_kernel::services::MountState::Offline) => "Offline",
+                Some(radishroot_kernel::services::MountState::Unchecked) => "Unchecked",
+                None => "Unavailable",
+            }
         );
     }
-    let mut console = crate::console::Console::new();
+
     let mut power = facts
         .filter(|_| files.is_some())
         .map(crate::platform_power::Controller::new);
-    if let Some(files) = files.as_deref() {
-        console.announce(serial, files).unwrap_or_else(|code| {
-            interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console-init\n"))
-        });
-    }
+    let mut console = files.as_deref().map(|files| {
+        crate::console::Console::new(serial)
+            .and_then(|console| {
+                console.announce(serial, files)?;
+                Ok(console)
+            })
+            .unwrap_or_else(|code| {
+                interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console-init\n"))
+            })
+    });
     let mut graphics = None;
     let mut events = Queue::new();
     if mode == "t06-overflow" {
@@ -253,13 +268,11 @@ pub fn run(
                 u8::from(saturated),
                 u8::from(ordered)
             );
-            for (scope, stats) in [
-                ("usable-frames", platform_memory::stats()),
-                ("heap", heap::stats()),
-            ] {
+            for stats in platform_memory::query_stats() {
                 let _ = writeln!(
                     serial,
-                    "RR:T06:MEMORY scope={scope} total_bytes={} tracked_bytes={} allocated_bytes={} tracked_free={} untracked={} whole_machine=unknown",
+                    "RR:T06:MEMORY scope={} total_bytes={} tracked_bytes={} allocated_bytes={} tracked_free={} untracked={} whole_machine=unknown",
+                    stats.scope.name(),
                     stats.total_bytes,
                     stats.tracked_bytes,
                     stats.allocated_bytes,
@@ -297,13 +310,46 @@ pub fn run(
                 interrupts::fatal(format_args!("RR:T07:FAIL code={code} stage=loop\n"))
             })
         });
-        let console_pending = if let Some(files) = files.as_deref_mut() {
-            console.turn(serial, files, now()).unwrap_or_else(|code| {
-                interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console\n"))
+        let console_pending =
+            if let (Some(console), Some(files)) = (&mut console, files.as_deref_mut()) {
+                console.turn(serial, files, now()).unwrap_or_else(|code| {
+                    interrupts::fatal(format_args!("RR:T09:FAIL code={code} stage=console\n"))
+                })
+            } else {
+                false
+            };
+        if let Some(files) = files.as_deref_mut()
+            && let Some(reply) = files.run_queued_copy(|files, _| {
+                if let Some(g) = &mut graphics {
+                    g.turn(serial, Some(files)).unwrap_or_else(|code| {
+                        interrupts::fatal(format_args!(
+                            "RR:T07:FAIL code={code} stage=copy-input\n"
+                        ))
+                    });
+                }
+                if let Some(console) = &mut console {
+                    console.turn(serial, files, now()).unwrap_or_else(|code| {
+                        interrupts::fatal(format_args!(
+                            "RR:T09:FAIL code={code} stage=copy-input\n"
+                        ))
+                    });
+                }
             })
-        } else {
-            false
-        };
+        {
+            let result = if let Some(console) =
+                console.as_mut().filter(|c| c.owns_copy(reply.operation_id))
+            {
+                console.complete_copy(serial, reply)
+            } else if let Some(graphics) = &mut graphics {
+                graphics.complete_copy(serial, reply)
+            } else {
+                Err("COPY_OWNER")
+            };
+            if let Err(code) = result {
+                interrupts::fatal(format_args!("RR:T23:FAIL code={code} stage=copy-result\n"));
+            }
+            continue;
+        }
         if let (Some(power), Some(files)) = (&mut power, files.as_deref_mut()) {
             power.turn(serial, files, current);
         }

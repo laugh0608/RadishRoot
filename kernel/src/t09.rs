@@ -33,10 +33,19 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
                 .map_err(|_| "SERIAL")?;
             }
             let mut files = FileService::new(backend, id).map_err(|_| "SERVICE")?;
-            let mut console = Console::new();
+            let mut console = Console::new(serial)?;
             console.announce(serial, &files)?;
+            if mode == "t09-at06" {
+                writeln!(
+                    serial,
+                    "RR:AT06:VOLUME {:032x}",
+                    u128::from_be_bytes(files.volume().ok_or("VOLUME")?.id.0)
+                )
+                .map_err(|_| "SERIAL")?;
+            }
             let expected = match mode {
                 "t09-write" => 20,
+                "t09-at06" => 8,
                 "t09-reopen" => 6,
                 _ => 4,
             };
@@ -52,7 +61,7 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
                 files.operations.iter().count(),
                 files.generation(),
                 files.changes.iter().count(),
-                files.volume().mount_state
+                files.volume().ok_or("VOLUME")?.mount_state
             )
             .map_err(|_| "SERIAL")?;
             Ok(())

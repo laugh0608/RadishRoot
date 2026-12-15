@@ -41,6 +41,9 @@ pub(super) struct BootSpec<'a> {
 }
 
 pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Result<()> {
+    if matches!(action, Action::Demo { gui: true }) && !cfg!(target_os = "macos") {
+        return Err(Error::new("demo-platform", "Cocoa demo requires macOS"));
+    }
     let manifest = Manifest::load(&context.root)?;
     let selected = if let Action::TestGraphicsCases(cases) = action {
         Some(cases)
@@ -56,13 +59,33 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             || matches!(
                 action,
                 Action::TestWorkbenchVm
+                    | Action::TestWorkbenchEquivalence
+                    | Action::TestWorkbenchLayout
+                    | Action::TestInputLatency
+                    | Action::TestM1Measurement
                     | Action::TestLinkVm
                     | Action::TestPowerVm
                     | Action::TestPowerCases(_)
+                    | Action::TestShellEquivalence { vm: true }
             ),
     )?;
-    let first_mode = selected.map_or("", |cases| cases[0]);
-    let disk = boot_image::create(&context.root, runner, &manifest, &kernel, first_mode)?;
+    let shell_equivalence = matches!(action, Action::TestShellEquivalence { vm: true });
+    let first_mode = if shell_equivalence {
+        crate::vm_shell::at06::MODE
+    } else if *action == Action::TestWorkbenchEquivalence {
+        crate::vm_workbench::at06::MODE
+    } else if *action == Action::TestWorkbenchLayout {
+        crate::vm_workbench::at07::MODE
+    } else if matches!(action, Action::TestM1Measurement | Action::TestInputLatency) {
+        crate::vm_workbench::measurement::MODE
+    } else {
+        selected.map_or("", |cases| cases[0])
+    };
+    let disk = if *action == Action::TestWorkbenchHistory {
+        boot_image::create_display(&context.root, runner, &manifest, &kernel, "", "1440x900x32")?
+    } else {
+        boot_image::create(&context.root, runner, &manifest, &kernel, first_mode)?
+    };
     if *action == Action::Image {
         return Ok(());
     }
@@ -81,10 +104,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     let vars = share.join(manifest.get("firmware_vars")?);
     manifest.hash(runner, &code, "firmware_code_sha256")?;
     manifest.hash(runner, &vars, "firmware_vars_sha256")?;
-    let host_view = if matches!(
-        action,
-        Action::TestStorageVm | Action::TestFatVm | Action::TestServiceVm | Action::TestShellVm
-    ) {
+    let host_view = if shell_equivalence
+        || matches!(
+            action,
+            Action::TestStorageVm | Action::TestFatVm | Action::TestServiceVm | Action::TestShellVm
+        ) {
         None
     } else {
         Some(crate::ui::build(context, runner, false)?)
@@ -95,6 +119,79 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         vars,
         host_view,
     };
+    if shell_equivalence {
+        return crate::vm_shell::at06::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchEquivalence {
+        return crate::vm_workbench::at06::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchLayout {
+        return crate::vm_workbench::at07::execute(runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchDirectories {
+        return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchHistory {
+        return crate::vm_workbench::history::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchPreviews {
+        return crate::vm_workbench::previews::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchQueries {
+        return crate::vm_workbench::queries::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchStatus {
+        return crate::vm_workbench::system_status::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchWriteFailures {
+        return crate::vm_workbench::write_failures::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchRecovery {
+        return crate::vm_workbench::recovery::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestWorkbenchDeviceTimeout {
+        return crate::vm_workbench::device_timeout::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchCopyProgress {
+        return crate::vm_workbench::copy_progress::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchStorageFaults {
+        return crate::vm_workbench::storage_faults::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestWorkbenchTransfers {
+        return crate::vm_workbench::transfers::execute(
+            context, runner, &manifest, &machine, &disk,
+        );
+    }
+    if *action == Action::TestPowerCycles {
+        return crate::vm_workbench::at21::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestResourceCycles {
+        return crate::vm_workbench::at17::execute(
+            context, runner, &manifest, &machine, &kernel, &disk,
+        );
+    }
+    if *action == Action::TestInputLatency {
+        return crate::vm_workbench::at18::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestM1Measurement {
+        return crate::vm_workbench::measurement::execute(runner, &manifest, &machine, &disk);
+    }
+    if let Action::Demo { gui } = action {
+        return crate::vm_workbench::execute_demo(
+            context, runner, &manifest, &machine, &disk, *gui,
+        );
+    }
     if *action == Action::TestWorkbenchVm {
         return crate::vm_workbench::execute(context, runner, &manifest, &machine, &kernel, &disk);
     }
@@ -162,6 +259,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             },
             number == 1 && matches!(action, Action::TestVm | Action::TestGraphicsVm),
             *action == Action::RunGui,
+            None,
         )?;
         println!("normal boot {number}/{repetitions}: verified");
     }
@@ -224,7 +322,15 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             crate::vm_shell::execute(context, runner, &manifest, &machine, &kernel, &disk)?;
         }
         if matches!(action, Action::TestVm | Action::TestRuntimeVm) {
-            crate::vm_runtime::execute(context, runner, &manifest, &machine, &kernel, &disk)?;
+            crate::vm_runtime::execute(
+                context,
+                runner,
+                &manifest,
+                &machine,
+                &kernel,
+                &disk,
+                crate::vm_runtime::CASES,
+            )?;
         }
         if matches!(action, Action::TestVm | Action::TestGraphicsVm) {
             crate::vm_graphics::execute(context, runner, &manifest, &machine, &kernel)?;
@@ -269,8 +375,113 @@ pub(super) fn boot(
     machine: &Machine,
     spec: BootSpec<'_>,
 ) -> Result<String> {
-    boot_configured(runner, manifest, machine, spec, false, false)
+    boot_configured(runner, manifest, machine, spec, false, false, None)
 }
+pub(super) fn boot_demo(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    source: &Path,
+    data: &Path,
+    demo: crate::vm_workbench::DemoBoot,
+    gui: bool,
+) -> Result<String> {
+    let spec = BootSpec {
+        boot_disk: source,
+        data_disk: Some(data),
+        readonly: matches!(demo, crate::vm_workbench::DemoBoot::Reopen { .. }),
+        mode: "",
+    };
+    boot_configured(
+        runner,
+        manifest,
+        machine,
+        spec,
+        false,
+        gui,
+        Some(WorkbenchBoot::Demo(demo)),
+    )
+}
+
+pub(super) fn boot_directories(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    source: &Path,
+    data: &Path,
+    readonly: bool,
+) -> Result<String> {
+    boot_workbench(
+        runner,
+        manifest,
+        machine,
+        source,
+        data,
+        readonly,
+        crate::vm_workbench::at08::mode(readonly),
+    )
+}
+
+pub(super) fn boot_workbench(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    source: &Path,
+    data: &Path,
+    readonly: bool,
+    scenario: &'static str,
+) -> Result<String> {
+    let spec = BootSpec {
+        boot_disk: source,
+        data_disk: Some(data),
+        readonly,
+        mode: "",
+    };
+    boot_workbench_scenario(runner, manifest, machine, spec, scenario)
+}
+
+pub(super) fn boot_workbench_scenario(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    spec: BootSpec<'_>,
+    scenario: &'static str,
+) -> Result<String> {
+    boot_configured(
+        runner,
+        manifest,
+        machine,
+        spec,
+        false,
+        false,
+        Some(WorkbenchBoot::Scenario(scenario)),
+    )
+}
+
+enum WorkbenchBoot {
+    Demo(crate::vm_workbench::DemoBoot),
+    Scenario(&'static str),
+    Recovery(crate::vm_workbench::recovery::Boot),
+}
+
+pub(super) fn boot_recovery(
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    spec: BootSpec<'_>,
+    recovery: crate::vm_workbench::recovery::Boot,
+) -> Result<String> {
+    boot_configured(
+        runner,
+        manifest,
+        machine,
+        spec,
+        false,
+        false,
+        Some(WorkbenchBoot::Recovery(recovery)),
+    )
+}
+
 fn boot_configured(
     runner: &mut Runner,
     manifest: &Manifest,
@@ -278,8 +489,22 @@ fn boot_configured(
     spec: BootSpec<'_>,
     full: bool,
     gui: bool,
+    workbench: Option<WorkbenchBoot>,
 ) -> Result<String> {
     let fault = spec.mode;
+    let is_demo = matches!(workbench, Some(WorkbenchBoot::Demo(_)));
+    let scripted_shutdown = workbench.is_some();
+    let workbench_mode = match workbench {
+        Some(WorkbenchBoot::Scenario(mode)) => mode,
+        _ => fault,
+    };
+    let workbench_fault = fault.starts_with("t10-")
+        || fault.starts_with("t11-")
+        || fault.starts_with("t12-")
+        || fault == crate::vm_workbench::transfers::FAILURE
+        || fault == crate::vm_workbench::write_failures::WRITE_FLUSH
+        || fault == crate::vm_workbench::recovery::CHANGE_GAP
+        || crate::vm_workbench::device_timeout::is_case(fault);
     let disk = spec.data_disk.unwrap_or(spec.boot_disk);
     let qemu = &machine.qemu;
     let code = &machine.code;
@@ -301,8 +526,7 @@ fn boot_configured(
     let console_dir = if fault.is_empty()
         || fault.starts_with("t07-")
         || fault.starts_with("t09-")
-        || fault.starts_with("t10-")
-        || (fault.starts_with("t11-") || fault.starts_with("t12-"))
+        || workbench_fault
     {
         let path = process::unique_directory(Path::new("/private/tmp"), "rr-console")?;
         use std::os::unix::fs::PermissionsExt;
@@ -402,10 +626,7 @@ fn boot_configured(
         disk.display(),
         spec.readonly
     ))?;
-    let graphics = fault.is_empty()
-        || fault.starts_with("t07-")
-        || fault.starts_with("t10-")
-        || (fault.starts_with("t11-") || fault.starts_with("t12-"));
+    let graphics = fault.is_empty() || fault.starts_with("t07-") || workbench_fault;
     let socket_dir = if graphics {
         Some(process::unique_directory(
             Path::new("/private/tmp"),
@@ -438,7 +659,9 @@ fn boot_configured(
     ));
     runner.record(&format!("boot_id={:032x}", u128::from_be_bytes(boot_id)))?;
     let previous = runner.timeout;
-    runner.timeout = if gui {
+    runner.timeout = if gui && is_demo {
+        previous.min(Duration::from_secs(600))
+    } else if gui {
         Duration::from_secs(600)
     } else {
         previous.min(Duration::from_secs(
@@ -453,21 +676,23 @@ fn boot_configured(
         });
     let mut workbench_session = socket
         .as_ref()
-        .filter(|_| {
-            fault.is_empty()
-                || fault.starts_with("t10-")
-                || (fault.starts_with("t11-") || fault.starts_with("t12-"))
-        })
+        .filter(|_| fault.is_empty() || workbench_fault)
         .map(|socket| {
-            crate::vm_workbench::Session::new(
+            let mut session = crate::vm_workbench::Session::new(
                 &serial,
                 socket,
                 &directory,
                 full,
                 gui,
-                fault,
+                workbench_mode,
                 console_socket.as_deref(),
-            )
+            );
+            match workbench {
+                Some(WorkbenchBoot::Demo(demo)) => session.demo = Some(demo),
+                Some(WorkbenchBoot::Recovery(recovery)) => session.recovery = Some(recovery),
+                _ => (),
+            }
+            session
         });
     let mut shell_session = if fault.starts_with("t09-") {
         Some(crate::vm_shell::Session::new(
@@ -480,11 +705,15 @@ fn boot_configured(
     } else {
         None
     };
-    let output = if fault.starts_with("t12-") {
+    let output = if scripted_shutdown || fault.starts_with("t12-") {
         let session = workbench_session
             .as_mut()
             .ok_or_else(|| Error::new("power-session", "missing workbench"))?;
-        runner.power_vm(&mut command, &serial, &mut || session.poll())
+        if workbench_mode == crate::vm_workbench::at21::INTERRUPT {
+            runner.interrupt_vm(&mut command, &serial, &mut || session.poll())
+        } else {
+            runner.power_vm(&mut command, &serial, &mut || session.poll())
+        }
     } else if let Some(session) = &mut shell_session {
         runner.interactive(&mut command, &serial, &mut || session.poll())
     } else if let Some(session) = &mut session {
@@ -529,14 +758,15 @@ fn boot_configured(
             || fault.starts_with("t07-")
             || fault.starts_with("t08-")
             || fault.starts_with("t09-")
-            || fault.starts_with("t10-")
-            || (fault.starts_with("t11-") || fault.starts_with("t12-"))
+            || workbench_fault
         {
             ""
         } else {
             fault
         },
-        if fault == "t07-resolution" {
+        if crate::vm_workbench::history::is_case(workbench_mode) {
+            (1440, 900)
+        } else if fault == "t07-resolution" {
             (800, 600)
         } else {
             (1024, 768)
@@ -550,8 +780,7 @@ fn boot_configured(
         || fault.starts_with("t07-")
         || fault.starts_with("t08-")
         || fault.starts_with("t09-")
-        || fault.starts_with("t10-")
-        || (fault.starts_with("t11-") || fault.starts_with("t12-"))
+        || workbench_fault
     {
         crate::vm_platform::validate(
             &output,
@@ -561,8 +790,7 @@ fn boot_configured(
                 || fault.starts_with("t07-")
                 || fault.starts_with("t08-")
                 || fault.starts_with("t09-")
-                || fault.starts_with("t10-")
-                || (fault.starts_with("t11-") || fault.starts_with("t12-"))
+                || workbench_fault
             {
                 ""
             } else {
@@ -570,7 +798,9 @@ fn boot_configured(
             },
         )?;
     }
-    if fault.is_empty() || fault.starts_with("t04-") || fault.starts_with("t07-") {
+    if !scripted_shutdown
+        && (fault.is_empty() || fault.starts_with("t04-") || fault.starts_with("t07-"))
+    {
         crate::vm_storage::validate(&output, if fault.starts_with("t07-") { "" } else { fault })?;
     }
     if fault.starts_with("t09-") {
@@ -582,25 +812,18 @@ fn boot_configured(
     if fault.starts_with("t05-") {
         crate::vm_fat::validate(&output, fault)?;
     }
-    if fault.is_empty()
-        || fault.starts_with("t06-")
-        || fault.starts_with("t07-")
-        || fault.starts_with("t10-")
-        || (fault.starts_with("t11-") || fault.starts_with("t12-"))
+    if fault.is_empty() || fault.starts_with("t06-") || fault.starts_with("t07-") || workbench_fault
     {
         crate::vm_runtime::validate(
             &output,
-            if fault.starts_with("t07-")
-                || fault.starts_with("t10-")
-                || (fault.starts_with("t11-") || fault.starts_with("t12-"))
-            {
+            if fault.starts_with("t07-") || workbench_fault {
                 ""
             } else {
                 fault
             },
         )?;
     }
-    if fault.is_empty() || fault.starts_with("t07-") {
+    if !scripted_shutdown && (fault.is_empty() || fault.starts_with("t07-")) {
         crate::vm_service::validate_default(&output, boot_id)?;
         crate::vm_shell::validate_default(&output, boot_id)?;
     }

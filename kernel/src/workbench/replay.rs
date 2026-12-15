@@ -12,6 +12,8 @@ const KEYS: &[(&str, KeyCode)] = &[
     ("right", KeyCode::ArrowRight),
     ("up", KeyCode::ArrowUp),
     ("down", KeyCode::ArrowDown),
+    ("page-up", KeyCode::PageUp),
+    ("page-down", KeyCode::PageDown),
     ("home", KeyCode::Home),
     ("end", KeyCode::End),
     ("c", KeyCode::C),

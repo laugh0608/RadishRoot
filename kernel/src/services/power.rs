@@ -76,6 +76,11 @@ impl<B: Backend> FileService<B> {
             State::Prepared(a, id) | State::Stopped(a, id) | State::Requested(a, id) => (a, id),
             _ => return,
         };
+        let last_completed = self
+            .operations
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.last_completed);
         self.power = State::Failed(a, id);
         self.power_transition(
             stage,
@@ -83,7 +88,9 @@ impl<B: Backend> FileService<B> {
             Some(SystemError {
                 code: cause.code(),
                 stage,
+                last_completed,
                 object: Some(Path::root()),
+                source: None,
                 cause,
                 partial_effect: PartialEffect {
                     persistence_confirmed: true,
@@ -105,19 +112,25 @@ impl<D: crate::storage::block::Quiesce> FileService<fat::FatBackend<'_, D>> {
         if self.prepared_power().is_none() {
             return Err(Cause::Contract(Code::InvalidArgument));
         }
-        match self.backend.device.stop() {
+        match self
+            .backend
+            .as_mut()
+            .expect("prepared power owns backend")
+            .device
+            .stop()
+        {
             Ok(()) => {
                 let State::Prepared(a, id) = self.power else {
                     unreachable!()
                 };
                 self.power = State::Stopped(a, id);
-                self.volume.mount_state = MountState::Offline;
+                self.take_volume_offline(None);
                 self.power_transition(Stage::DeviceStop, Status::Running, None);
                 Ok(())
             }
             Err(e) => {
                 let cause = Cause::Block(e);
-                self.volume.mount_state = MountState::Offline;
+                self.take_volume_offline(self.prepared_power().map(|(_, id)| id));
                 self.fail_power(Stage::DeviceStop, cause);
                 Err(cause)
             }

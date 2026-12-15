@@ -93,6 +93,28 @@ pub fn create(
     kernel: &Path,
     fault: &str,
 ) -> Result<PathBuf> {
+    create_display(
+        root,
+        runner,
+        manifest,
+        kernel,
+        fault,
+        if fault == "t07-resolution" {
+            "800x600x32"
+        } else {
+            "1024x768x32"
+        },
+    )
+}
+
+pub(super) fn create_display(
+    root: &Path,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    kernel: &Path,
+    fault: &str,
+    resolution: &str,
+) -> Result<PathBuf> {
     if ![
         "",
         "unsupported-protocol",
@@ -141,6 +163,7 @@ pub fn create(
         "t08-device-flush",
         "t08-bad-fat",
         "t09-write",
+        "t09-at06",
         "t09-reopen",
         "t09-readonly",
         "t09-file-sync",
@@ -148,6 +171,9 @@ pub fn create(
         "t09-device-flush",
         "t09-bad-fat",
         "t10-write",
+        "t10-at06",
+        "t10-at07",
+        "t10-m1-measure",
         "t10-file-sync",
         "t10-pages",
         "t11-link",
@@ -162,6 +188,11 @@ pub fn create(
         "t12-flush-fail",
         "t12-platform-fail",
         "t12-readonly",
+        "t15-copy-fail",
+        crate::vm_workbench::write_failures::WRITE_FLUSH,
+        crate::vm_workbench::recovery::CHANGE_GAP,
+        crate::vm_workbench::device_timeout::TIMEOUT,
+        crate::vm_workbench::device_timeout::UNCONFIRMED,
     ]
     .contains(&fault)
     {
@@ -209,11 +240,7 @@ pub fn create(
         inputs.join("limine.conf"),
         format!(
             "timeout: 0\nserial: yes\n\n/RadishRoot\n    protocol: limine\n    path: boot():/kernel.elf\n    resolution: {}\n    cmdline: {fault}\n",
-            if fault == "t07-resolution" {
-                "800x600x32"
-            } else {
-                "1024x768x32"
-            }
+            resolution
         ),
     )?;
     let name = format!(

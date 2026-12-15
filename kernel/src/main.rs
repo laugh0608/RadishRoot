@@ -1,6 +1,6 @@
 #![no_std]
 #![no_main]
-#![feature(abi_x86_interrupt, alloc_error_handler)]
+#![feature(abi_x86_interrupt, alloc_error_handler, allocator_ext)]
 extern crate alloc;
 
 mod block_driver;
@@ -63,9 +63,15 @@ pub extern "C" fn _start() -> ! {
                     || facts.mode.starts_with("t07-")
                     || facts.mode.starts_with("t10-")
                     || (facts.mode.starts_with("t11-") || facts.mode.starts_with("t12-"))
+                    || facts.mode == "t15-copy-fail"
+                    || facts.mode == file_runtime::WRITE_FLUSH_FAILURE
+                    || facts.mode == file_runtime::CHANGE_GAP
+                    || file_runtime::timeout_case(facts.mode)
                 {
                     match t04::probe(&mut serial, device) {
-                        Ok(disk) => file_runtime::run(&mut serial, disk, &facts),
+                        Ok(probe) => {
+                            file_runtime::run(&mut serial, probe.disk, probe.layout, &facts)
+                        }
                         Err(error) => {
                             let _ = writeln!(serial, "RR:T04:DETAIL error={error:?}");
                             let _ =

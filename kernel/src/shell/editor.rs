@@ -1,5 +1,6 @@
-use super::LINE_BYTES;
-use alloc::{collections::VecDeque, string::String};
+use super::{LINE_BYTES, history::History};
+use crate::services::path::PATH_BYTES;
+use alloc::string::String;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Insert(char),
@@ -9,10 +10,13 @@ pub enum Edit {
     Right,
     Home,
     End,
-    Previous,
-    Next,
     Submit,
     Cancel,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recall {
+    Previous,
+    Next,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -22,10 +26,10 @@ pub enum Error {
 pub struct Editor {
     text: String,
     cursor: usize,
-    history: VecDeque<String>,
+    limit: usize,
     selected: Option<usize>,
     draft: String,
-    pub evicted: u64,
+    draft_cursor: usize,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -34,13 +38,19 @@ impl Default for Editor {
 }
 impl Editor {
     pub fn new() -> Self {
+        Self::with_limit(LINE_BYTES)
+    }
+    pub(crate) fn path() -> Self {
+        Self::with_limit(PATH_BYTES)
+    }
+    fn with_limit(limit: usize) -> Self {
         Self {
             text: String::new(),
             cursor: 0,
-            history: VecDeque::new(),
+            limit,
             selected: None,
             draft: String::new(),
-            evicted: 0,
+            draft_cursor: 0,
         }
     }
     pub fn text(&self) -> &str {
@@ -49,8 +59,30 @@ impl Editor {
     pub fn cursor(&self) -> usize {
         self.cursor
     }
-    pub fn history_len(&self) -> usize {
-        self.history.len()
+    pub fn recall(&mut self, direction: Recall, history: &History) {
+        let index = match (direction, self.selected) {
+            (Recall::Previous, None) if !history.is_empty() => {
+                core::mem::swap(&mut self.draft, &mut self.text);
+                self.draft_cursor = self.cursor;
+                history.len() - 1
+            }
+            (Recall::Previous, Some(index)) => index.saturating_sub(1),
+            (Recall::Next, Some(index)) if index + 1 < history.len() => index + 1,
+            (Recall::Next, Some(_)) => {
+                core::mem::swap(&mut self.text, &mut self.draft);
+                self.draft.clear();
+                self.cursor = self.draft_cursor;
+                self.selected = None;
+                return;
+            }
+            _ => return,
+        };
+        self.selected = Some(index);
+        let (_, line) = history.get(index).expect("retained history index");
+        self.text.clear();
+        self.text.reserve_exact(line.len());
+        self.text.push_str(line);
+        self.cursor = line.len();
     }
     fn previous_boundary(&self) -> usize {
         self.text[..self.cursor]
@@ -71,8 +103,14 @@ impl Editor {
                 if c.is_control() {
                     return Err(Error::Control);
                 }
-                if self.text.len() + c.len_utf8() > LINE_BYTES {
+                let needed = self.text.len() + c.len_utf8();
+                if needed > self.limit {
                     return Err(Error::Capacity);
+                }
+                // 回看的行可能按非二次幂长度分配，限制下一次增长的实际容量。
+                if needed > self.text.capacity() {
+                    let capacity = (2 * self.text.capacity()).clamp(8, self.limit).max(needed);
+                    self.text.reserve_exact(capacity - self.text.len());
                 }
                 self.text.insert(self.cursor, c);
                 self.cursor += c.len_utf8();
@@ -89,31 +127,6 @@ impl Editor {
             Edit::Right => self.cursor = self.next_boundary(),
             Edit::Home => self.cursor = 0,
             Edit::End => self.cursor = self.text.len(),
-            Edit::Previous => {
-                if !self.history.is_empty() {
-                    let at = if let Some(at) = self.selected {
-                        at.saturating_sub(1)
-                    } else {
-                        self.draft = self.text.clone();
-                        self.history.len() - 1
-                    };
-                    self.selected = Some(at);
-                    self.text = self.history[at].clone();
-                    self.cursor = self.text.len();
-                }
-            }
-            Edit::Next => {
-                if let Some(at) = self.selected {
-                    if at + 1 < self.history.len() {
-                        self.selected = Some(at + 1);
-                        self.text = self.history[at + 1].clone()
-                    } else {
-                        self.selected = None;
-                        self.text = core::mem::take(&mut self.draft)
-                    }
-                    self.cursor = self.text.len();
-                }
-            }
             Edit::Cancel => {
                 self.text.clear();
                 self.cursor = 0;
@@ -125,14 +138,7 @@ impl Editor {
                 self.cursor = 0;
                 self.selected = None;
                 self.draft.clear();
-                if !text.trim().is_empty() {
-                    if self.history.len() == 16 {
-                        self.history.pop_front();
-                        self.evicted = self.evicted.saturating_add(1)
-                    }
-                    self.history.push_back(text.clone());
-                }
-                return Ok(Some(text));
+                return Ok((!text.trim().is_empty()).then_some(text));
             }
             _ => (),
         }

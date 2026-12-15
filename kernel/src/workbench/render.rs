@@ -1,3 +1,4 @@
+mod status;
 use super::*;
 use crate::{input_view::style, surface::Surface};
 use alloc::vec::Vec;
@@ -14,10 +15,12 @@ use embedded_graphics::{
 
 pub struct Layout {
     pub files: Option<Rectangle>,
+    pub(super) file_scrollbar: Option<FileScrollbar>,
     pub terminal: Option<Rectangle>,
     pub output: Rectangle,
     pub input: Rectangle,
     pub detail: Option<Rectangle>,
+    dialog: Option<Rectangle>,
     pub controls: Vec<(Focus, Rectangle)>,
     pub cw: u32,
     pub row: u32,
@@ -42,25 +45,84 @@ impl Layout {
             rect(x, top, w - x - 8, height)
         });
         let mut controls = Vec::new();
+        let mut file_scrollbar = None;
         controls.push((Focus::Panels, rect(w - cw * 10 - 8, 6, cw * 10, row)));
         if let Some(f) = files {
             let (x, y, fw, fh) = parts(f);
+            let mutation_y = y + row * 2 + 4;
+            let mutation_height = row - 4;
+            let mut body = rect(x + 6, y + row * 3, fw - 12, fh.saturating_sub(row * 5));
+            if let Ok(page) = &view.page {
+                file_scrollbar = FileScrollbar::new(body, row, page.entries.len());
+                if let Some(bar) = file_scrollbar {
+                    body.size.width -= bar.track.size.width;
+                }
+            }
             controls.extend([
+                (Focus::FilePath, rect(x + 8, y + 4, fw - 16, row)),
                 (Focus::Refresh, rect(x + 6, y + row + 4, cw * 9, row)),
                 (
                     Focus::NextPage,
                     rect(x + cw * 10 + 8, y + row + 4, cw * 6, row),
                 ),
-                (
-                    Focus::Files,
-                    rect(x + 6, y + row * 3, fw - 12, fh.saturating_sub(row * 5)),
-                ),
+                (Focus::Files, body),
                 (Focus::FilesUp, rect(x + 6, y + fh - row - 4, cw * 7, row)),
                 (
                     Focus::FilesDown,
                     rect(x + cw * 8 + 8, y + fh - row - 4, cw * 7, row),
                 ),
+                (
+                    Focus::OpenTerminal,
+                    rect(x + fw - cw * 12 - 6, y + fh - row - 4, cw * 12, row),
+                ),
+                (
+                    Focus::NewDirectory,
+                    rect(x + 6, mutation_y, cw * 11, mutation_height),
+                ),
             ]);
+            if view.selected_entry().is_some() {
+                controls.push((
+                    Focus::DeleteEntry,
+                    rect(x + cw * 12 + 8, mutation_y, cw * 6, mutation_height),
+                ));
+            }
+            if view.selected_file().is_some() {
+                controls.push((
+                    Focus::PreviewFile,
+                    rect(
+                        x + cw * 25 + 8,
+                        y + row + 4,
+                        (fw - cw * 25 - 14).min(cw * 8),
+                        row,
+                    ),
+                ));
+                controls.push((
+                    Focus::RenameEntry,
+                    rect(x + cw * 19 + 6, mutation_y, cw * 6, mutation_height),
+                ));
+                controls.push((
+                    Focus::CopyEntry,
+                    rect(x + cw * 26 + 4, mutation_y, cw * 4, mutation_height),
+                ));
+            }
+            if !view.directory.is_root() {
+                controls.push((
+                    Focus::ParentDirectory,
+                    rect(x + cw * 17 + 8, y + row + 4, cw * 7, row),
+                ));
+            }
+            if view.selected_directory().is_some() {
+                controls.push((
+                    Focus::OpenDirectory,
+                    rect(x + cw * 25 + 8, y + row + 4, cw * 4, row),
+                ));
+            }
+            if view.file_detail_operation().is_some() {
+                controls.push((
+                    Focus::FileDetails,
+                    rect(x + 8, y + fh - row * 2 - 4, fw - 16, row),
+                ));
+            }
         }
         let mut output = rect(0, 0, 1, 1);
         let mut input = rect(0, 0, 1, 1);
@@ -88,6 +150,11 @@ impl Layout {
                 ),
                 (Focus::Input, input),
             ]);
+            if view.locate_target().is_some() {
+                let y = y + row * 2 + 4;
+                controls.push((Focus::Record, rect(x + 8, y, tw - cw * 8 - 20, row - 4)));
+                controls.push((Focus::Locate, rect(x + tw - cw * 8 - 8, y, cw * 8, row - 4)));
+            }
         }
         let detail = (detail_height > 0)
             .then(|| rect(8, h - row - detail_height - 8, w - 16, detail_height));
@@ -108,12 +175,37 @@ impl Layout {
                 ),
             ]);
         }
+        let dialog = view.dialog.as_ref().map(|dialog| {
+            let width = (w - 24).min(cw * 48);
+            let height = row * 6 + 8;
+            let x = (w - width) / 2;
+            let y = (h - height) / 2;
+            if dialog.accepts_path() {
+                controls.push((
+                    Focus::DialogInput,
+                    rect(x + 8, y + row * 3, width - 16, row),
+                ));
+            }
+            controls.extend([
+                (
+                    Focus::DialogCancel,
+                    rect(x + width - cw * 20 - 12, y + height - row - 8, cw * 8, row),
+                ),
+                (
+                    Focus::DialogConfirm,
+                    rect(x + width - cw * 11 - 8, y + height - row - 8, cw * 11, row),
+                ),
+            ]);
+            rect(x, y, width, height)
+        });
         Self {
             files,
+            file_scrollbar,
             terminal,
             output,
             input,
             detail,
+            dialog,
             controls,
             cw,
             row,
@@ -123,7 +215,7 @@ impl Layout {
         self.controls
             .iter()
             .rev()
-            .find(|(_, r)| r.contains(point))
+            .find(|(focus, r)| focus.in_dialog() == self.dialog.is_some() && r.contains(point))
             .map(|(f, _)| *f)
     }
     pub fn file_rows(&self) -> usize {
@@ -132,12 +224,51 @@ impl Layout {
             .find(|(f, _)| *f == Focus::Files)
             .map_or(1, |(_, r)| (r.size.height / self.row).max(1) as usize)
     }
+    pub(super) fn file_offset(&self, view: &View) -> usize {
+        self.file_scrollbar
+            .map_or(0, |bar| view.file_scroll.min(bar.max_scroll))
+    }
+    pub(super) fn file_row_at(&self, view: &View, point: Point) -> Option<usize> {
+        let (_, body) = self.controls.iter().find(|(f, _)| *f == Focus::Files)?;
+        if !body.contains(point) {
+            return None;
+        }
+        let visible_row = (point.y - body.top_left.y) as usize / self.row as usize;
+        let row = self.file_offset(view) + visible_row;
+        (visible_row < self.file_rows() && row < view.page.as_ref().ok()?.entries.len())
+            .then_some(row)
+    }
+    pub(super) fn output_rows(&self) -> usize {
+        (self.output.size.height / self.row).max(1) as usize
+    }
+    pub(super) fn output_record_at(&self, view: &View, point: Point) -> Option<usize> {
+        if self.dialog.is_some()
+            || self.terminal.is_none()
+            || !self.output.contains(point)
+            || !matches!(
+                view.results.get(view.selected)?.reply.result,
+                Ok(shell::Output::Files(_))
+            )
+        {
+            return None;
+        }
+        let row = (point.y - self.output.top_left.y) as usize / self.row as usize;
+        if row >= self.output_rows() {
+            return None;
+        }
+        view.output_window(self, view.output_scroll)
+            .file_at(view.output_scroll + row)
+    }
     pub fn output_columns(&self) -> usize {
         (self.output.size.width / self.cw).max(1) as usize
     }
     pub fn detail_columns(&self) -> usize {
         self.detail
             .map_or(1, |r| ((r.size.width - 16) / self.cw).max(1)) as usize
+    }
+    pub(super) fn detail_rows(&self) -> usize {
+        self.detail
+            .map_or(1, |r| ((r.size.height - self.row - 12) / self.row).max(1)) as usize
     }
 }
 fn rect(x: u32, y: u32, w: u32, h: u32) -> Rectangle {
@@ -198,6 +329,129 @@ fn lines(s: &mut Surface<'_>, r: Rectangle, text: &Text, scroll: usize, l: &Layo
         );
     }
 }
+fn editor_line(s: &mut Surface<'_>, r: Rectangle, editor: &Editor, focused: bool, l: &Layout) {
+    let cursor = editor.text()[..editor.cursor()].chars().count();
+    let width = (r.size.width / l.cw).saturating_sub(3) as usize;
+    let start = cursor.saturating_sub(width.saturating_sub(1));
+    let display = editor
+        .text()
+        .chars()
+        .skip(start)
+        .take(width)
+        .collect::<String>();
+    fill(s, r, style::BACKGROUND);
+    label(s, r, &format!("> {display}"), style::TEXT, l.cw);
+    if focused {
+        fill(
+            s,
+            rect(
+                r.top_left.x as u32 + (2 + cursor - start) as u32 * l.cw,
+                r.top_left.y as u32 + l.row - 3,
+                l.cw,
+                2,
+            ),
+            style::FOCUS,
+        );
+    }
+}
+
+fn button(s: &mut Surface<'_>, r: Rectangle, name: &str, focused: bool, l: &Layout) {
+    fill(
+        s,
+        r,
+        if focused {
+            style::FOCUS
+        } else {
+            style::BACKGROUND
+        },
+    );
+    label(
+        s,
+        r,
+        name,
+        if focused { style::SURFACE } else { style::TEXT },
+        l.cw,
+    );
+}
+
+fn display_path(path: &str, columns: usize) -> String {
+    let chars = path.chars().count();
+    if chars > columns {
+        format!(
+            "~{}",
+            path.chars()
+                .skip(chars - columns.saturating_sub(1))
+                .collect::<String>()
+        )
+    } else {
+        String::from(path)
+    }
+}
+
+fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &View, l: &Layout) {
+    frame(s, r, true);
+    let (x, y, w, _) = parts(r);
+    let title = match dialog {
+        FileDialog::NewDirectory => "New folder",
+        FileDialog::Delete(_) => "Delete permanently?",
+        FileDialog::Rename(_) => "Rename file",
+        FileDialog::Copy(_) => "Copy file",
+        FileDialog::OverwriteCopy { .. } => "Replace existing file?",
+    };
+    label(
+        s,
+        rect(x + 8, y + 6, w - 16, l.row),
+        title,
+        style::TEXT,
+        l.cw,
+    );
+    let columns = ((w - 16) / l.cw) as usize;
+    let mut text = Text::new(columns);
+    match dialog {
+        FileDialog::NewDirectory => {
+            let _ = write!(text, "Enter an absolute or relative path.");
+        }
+        FileDialog::Delete(reference)
+        | FileDialog::Rename(reference)
+        | FileDialog::Copy(reference) => {
+            let max = columns * if dialog.accepts_path() { 2 } else { 3 };
+            let _ = text.write_str(&display_path(reference.path.as_str(), max));
+        }
+        FileDialog::OverwriteCopy { source, target } => {
+            let source = display_path(source.path.as_str(), columns.saturating_sub(5));
+            let target = display_path(target.path.as_str(), (columns * 2).saturating_sub(3));
+            let _ = write!(text, "From {source}\nTo {target}");
+        }
+    }
+    lines(
+        s,
+        rect(x + 8, y + l.row + 4, w - 16, l.row * 3),
+        &text,
+        0,
+        l,
+    );
+    for &(focus, area) in &l.controls {
+        let focused = view.focus == focus;
+        match focus {
+            Focus::DialogInput => editor_line(s, area, &view.path_editor, focused, l),
+            Focus::DialogCancel => button(s, area, "Cancel", focused, l),
+            Focus::DialogConfirm => button(
+                s,
+                area,
+                match dialog {
+                    FileDialog::NewDirectory => "Create",
+                    FileDialog::Delete(_) => "Delete",
+                    FileDialog::Rename(_) => "Rename",
+                    FileDialog::Copy(_) => "Copy",
+                    FileDialog::OverwriteCopy { .. } => "Replace",
+                },
+                focused,
+                l,
+            ),
+            _ => (),
+        }
+    }
+}
 impl View {
     pub fn render(&mut self, s: &mut Surface<'_>) {
         let l = Layout::new(self);
@@ -211,11 +465,21 @@ impl View {
             style::TEXT,
             l.cw,
         );
-        let volume = self.volume.map_or(String::from("Volume: loading"), |v| {
+        let volume = if let Some(v) = self.volume {
+            let gpt = if let Some(issue) = v.gpt_primary_issue {
+                format!("  GPT degraded: primary {}", issue.name())
+            } else if let Some(issue) = v.gpt_backup_issue {
+                format!("  GPT degraded: backup {}", issue.name())
+            } else {
+                String::new()
+            };
             format!(
-                "/data  {:?}  {}  Power: {}",
+                "/data  {:?}  {}{gpt}  Power: {}",
                 v.mount_state,
-                if !matches!(self.power, services::power::State::Running) {
+                if v.mount_state == MountState::Offline
+                    || self.copy_progress.is_some()
+                    || !matches!(self.power, services::power::State::Running)
+                {
                     "WRITES BLOCKED"
                 } else if v.read_only {
                     "READ ONLY"
@@ -224,7 +488,11 @@ impl View {
                 },
                 self.power.label()
             )
-        });
+        } else if self.missing_volume_operation.is_some() {
+            String::from("/data  UNAVAILABLE  GPT layout unverified")
+        } else {
+            String::from("Volume: loading")
+        };
         label(
             s,
             rect(12, l.row + 12, w - 24, l.row),
@@ -232,31 +500,7 @@ impl View {
             style::MUTED,
             l.cw,
         );
-        let status = match self.notice {
-            Notice::Ready => "Ready. Click / Tab: focus; Enter: activate; Esc: cancel.",
-            Notice::Executing => "Executing bounded service request...",
-            Notice::InputReset => "Input lost: draft cancelled. Release keys before continuing.",
-            Notice::InputFull => "Input rejected: line limit. Enter / Esc clears this line.",
-            Notice::InputUnavailable => "Input unavailable. See serial diagnostics.",
-            Notice::IdentityExhausted => "FAILED: identity exhausted. No further command executed.",
-        };
-        let power_error = self.power_error.as_ref().map(|e| {
-            format!(
-                "Power FAILED {:?} at {:?}; writes blocked. Open original operation details.",
-                e.code, e.stage
-            )
-        });
-        label(
-            s,
-            rect(12, l.row * 2 + 12, w - 24, l.row),
-            power_error.as_deref().unwrap_or(status),
-            if power_error.is_none() && matches!(self.notice, Notice::Ready | Notice::Executing) {
-                style::MUTED
-            } else {
-                style::ERROR
-            },
-            l.cw,
-        );
+        status::draw(s, self, &l);
         if let Some(f) = l.files {
             frame(
                 s,
@@ -268,23 +512,42 @@ impl View {
                         | Focus::NextPage
                         | Focus::FilesUp
                         | Focus::FilesDown
+                        | Focus::FilePath
+                        | Focus::ParentDirectory
+                        | Focus::OpenDirectory
+                        | Focus::PreviewFile
+                        | Focus::OpenTerminal
+                        | Focus::FileDetails
+                        | Focus::NewDirectory
+                        | Focus::DeleteEntry
+                        | Focus::RenameEntry
+                        | Focus::CopyEntry
                 ),
             );
             let (x, y, fw, fh) = parts(f);
-            label(
-                s,
-                rect(x + 8, y + 4, fw - 16, l.row),
-                &format!("Files /data [{}]", self.update.label()),
-                if matches!(
-                    self.update,
-                    UpdateState::Failed(_) | UpdateState::Unstable | UpdateState::ScanLimit
-                ) {
-                    style::ERROR
-                } else {
-                    style::TEXT
-                },
-                l.cw,
-            );
+            let path_bar = rect(x + 8, y + 4, fw - 16, l.row);
+            if self.focus == Focus::FilePath {
+                editor_line(s, path_bar, &self.path_editor, true, &l);
+            } else {
+                let state = self.update.label();
+                let width = ((fw - 16) / l.cw) as usize;
+                let visible = width.saturating_sub(state.len() + "Files  []".len());
+                let path = display_path(self.directory.as_str(), visible);
+                label(
+                    s,
+                    path_bar,
+                    &format!("Files {path} [{state}]"),
+                    if matches!(
+                        self.update,
+                        UpdateState::Failed(_) | UpdateState::Unstable | UpdateState::ScanLimit
+                    ) {
+                        style::ERROR
+                    } else {
+                        style::TEXT
+                    },
+                    l.cw,
+                );
+            }
             let body = l
                 .controls
                 .iter()
@@ -292,6 +555,19 @@ impl View {
                 .unwrap()
                 .1;
             match &self.page {
+                Err(_) if self.missing_volume_operation.is_some() => {
+                    let mut t = Text::new((body.size.width / l.cw) as usize);
+                    let _ = write!(t, "DATA unavailable.\nOpen Details for the startup error.");
+                    lines(s, body, &t, 0, &l);
+                }
+                Err(shell::Error::Service(error)) if error.code == Code::NotFound => {
+                    let mut t = Text::new((body.size.width / l.cw) as usize);
+                    let _ = write!(
+                        t,
+                        "Directory no longer exists.\nUse Parent or edit the path."
+                    );
+                    lines(s, body, &t, 0, &l);
+                }
                 Err(e) => {
                     let mut t = Text::new((body.size.width / l.cw) as usize);
                     let _ = write!(t, "FAILED {e:?}\nUse Refresh to retry.");
@@ -304,16 +580,20 @@ impl View {
                     label(s, body, "Empty directory", style::MUTED, l.cw)
                 }
                 Ok(p) => {
+                    let offset = l.file_offset(self);
+                    if let Some(bar) = l.file_scrollbar {
+                        fill(s, bar.track, style::BORDER);
+                        fill(s, bar.thumb(offset), style::FOCUS);
+                    }
                     for (i, e) in p
                         .entries
                         .iter()
                         .enumerate()
-                        .skip(self.file_scroll)
+                        .skip(offset)
                         .take(l.file_rows())
                     {
                         let r = Rectangle::new(
-                            body.top_left
-                                + Point::new(0, ((i - self.file_scroll) as u32 * l.row) as i32),
+                            body.top_left + Point::new(0, ((i - offset) as u32 * l.row) as i32),
                             Size::new(body.size.width, l.row),
                         );
                         if i == self.file_row {
@@ -344,15 +624,47 @@ impl View {
                     }
                 }
             }
+            let snapshot = self.file_message.as_ref().map_or_else(
+                || {
+                    format!(
+                        "Details gen={}  more={}",
+                        self.list_generation,
+                        self.page.as_ref().is_ok_and(|p| p.next.is_some())
+                    )
+                },
+                |(_, message)| match message {
+                    FileMessage::Created(path) => format!("Created {}", path.as_str()),
+                    FileMessage::Removed(path) => format!("Removed {}", path.as_str()),
+                    FileMessage::Renamed(path) => format!("Renamed to {}", path.as_str()),
+                    FileMessage::Copied {
+                        target,
+                        bytes,
+                        overwritten,
+                    } => {
+                        let verb = if *overwritten { "Replaced" } else { "Copied" };
+                        format!("{verb} {bytes} B {}", target.as_str())
+                    }
+                    FileMessage::Failed(shell::Error::Service(error)) => {
+                        format!("{:?} ({:?})  Details", error.code, error.stage)
+                    }
+                    FileMessage::Failed(error) => format!("Directory: {error:?}"),
+                },
+            );
+            let file_status = rect(x + 8, y + fh - l.row * 2 - 4, fw - 16, l.row);
+            if self.focus == Focus::FileDetails {
+                fill(s, file_status, style::FOCUS);
+            }
             label(
                 s,
-                rect(x + 8, y + fh - l.row * 2 - 4, fw - 16, l.row),
-                &format!(
-                    "Snapshot gen={}  more={}",
-                    self.list_generation,
-                    self.page.as_ref().is_ok_and(|p| p.next.is_some())
-                ),
-                style::MUTED,
+                file_status,
+                &snapshot,
+                if self.focus == Focus::FileDetails {
+                    style::SURFACE
+                } else if matches!(self.file_message, Some((_, FileMessage::Failed(_)))) {
+                    style::ERROR
+                } else {
+                    style::MUTED
+                },
                 l.cw,
             );
         }
@@ -368,104 +680,137 @@ impl View {
                         | Focus::OutputUp
                         | Focus::OutputDown
                         | Focus::Details
+                        | Focus::Record
+                        | Focus::Locate
                 ),
             );
             let (x, y, tw, _) = parts(t);
-            label(
-                s,
-                rect(x + 8, y + 4, tw - 16, l.row),
-                &format!(
-                    "Terminal {}/{}  evicted={}",
+            let title = if let Some(id) = self
+                .locate
+                .feedback
+                .as_ref()
+                .and_then(locate::Feedback::query)
+            {
+                format!(
+                    "Query {:032x}:{}",
+                    u128::from_be_bytes(id.boot.0),
+                    id.sequence
+                )
+            } else {
+                format!(
+                    "Terminal {}/{}  evicted={}  {}",
                     if self.results.is_empty() {
                         0
                     } else {
                         self.selected + 1
                     },
                     self.results.len(),
-                    self.evicted
-                ),
+                    self.evicted,
+                    self.shell.directory().as_str()
+                )
+            };
+            label(
+                s,
+                rect(x + 8, y + 4, tw - 16, l.row),
+                &title,
                 style::TEXT,
                 l.cw,
             );
-            let text = self.output_text();
-            lines(s, l.output, &text, self.output_scroll, &l);
-            let prefix = &self.editor.text()[..self.editor.cursor()];
-            let cursor = prefix.chars().count();
-            let width = (l.input.size.width / l.cw).saturating_sub(3) as usize;
-            let start = cursor.saturating_sub(width.saturating_sub(1));
-            let display = self
-                .editor
-                .text()
-                .chars()
-                .skip(start)
-                .take(width)
-                .collect::<String>();
-            fill(s, l.input, style::BACKGROUND);
-            label(s, l.input, &format!("> {display}"), style::TEXT, l.cw);
-            if self.focus == Focus::Input {
-                fill(
-                    s,
-                    rect(
-                        l.input.top_left.x as u32 + (2 + cursor - start) as u32 * l.cw,
-                        l.input.top_left.y as u32 + l.row - 3,
-                        l.cw,
-                        2,
-                    ),
-                    style::FOCUS,
-                );
+            let mut text = self.output_window(&l, self.output_scroll);
+            let last_page = text.last_page_start(l.output_rows());
+            if self.output_scroll > last_page {
+                self.output_scroll = last_page;
+                text = self.output_window(&l, last_page);
             }
+            for row in 0..l.output_rows() {
+                if text.file_at(self.output_scroll + row) == Some(self.locate.record) {
+                    fill(
+                        s,
+                        Rectangle::new(
+                            l.output.top_left + Point::new(0, (row as u32 * l.row) as i32),
+                            Size::new(l.output.size.width, l.row),
+                        ),
+                        style::BACKGROUND,
+                    );
+                }
+            }
+            lines(s, l.output, &text, 0, &l);
+            editor_line(s, l.input, &self.editor, self.focus == Focus::Input, &l);
             label(
                 s,
                 Rectangle::new(
                     l.input.top_left + Point::new(0, l.row as i32),
                     Size::new(l.input.size.width, l.row),
                 ),
-                &format!(
-                    "out:{}{} glyph:{} history-drop:{}",
-                    self.output_scroll,
-                    if text.truncated { " DISPLAY LIMIT" } else { "" },
-                    if text.missing_glyphs { "?" } else { "ASCII" },
-                    self.editor.evicted
-                ),
-                style::MUTED,
+                &text.output_status(self.output_scroll, self.shell.history().evicted()),
+                if text.truncated {
+                    style::WARNING
+                } else {
+                    style::MUTED
+                },
                 l.cw,
             );
         }
         if let Some(d) = l.detail {
             frame(s, d, true);
             let (x, y, dw, dh) = parts(d);
+            let text = self.detail_text();
+            let title = if self.preview_path.is_none() {
+                "Operation details"
+            } else if matches!(self.details.as_ref().map(|reply| &reply.result), Some(Ok(shell::Output::Preview(preview))) if preview.truncated)
+            {
+                "Preview (64 KiB)"
+            } else {
+                "File preview"
+            };
             label(
                 s,
                 rect(x + 8, y + 4, dw.saturating_sub(l.cw * 27), l.row),
-                "Operation details",
+                title,
                 style::TEXT,
                 l.cw,
             );
-            let text = self.detail_text();
             lines(
                 s,
                 rect(x + 8, y + l.row + 8, dw - 16, dh - l.row - 12),
                 &text,
-                self.detail_scroll,
+                if self.preview_path.is_some() {
+                    0
+                } else {
+                    self.detail_scroll
+                },
                 &l,
             );
         }
         for (focus, r) in &l.controls {
-            if matches!(focus, Focus::Files | Focus::Input) {
+            if focus.in_dialog()
+                || matches!(
+                    focus,
+                    Focus::Files | Focus::Input | Focus::FilePath | Focus::FileDetails
+                )
+            {
                 continue;
             }
-            fill(
-                s,
-                *r,
-                if *focus == self.focus {
-                    style::FOCUS
-                } else {
-                    style::BACKGROUND
-                },
-            );
+            let record;
             let name = match focus {
+                Focus::Record => {
+                    let target = self.locate_target().expect("visible record");
+                    record = format!(
+                        "{}/{} {}",
+                        self.locate.record + 1,
+                        target.count,
+                        target.name
+                    );
+                    &record
+                }
+                Focus::Locate => "Locate",
                 Focus::Refresh => "Refresh",
                 Focus::NextPage => "Next",
+                Focus::ParentDirectory => "Parent",
+                Focus::OpenDirectory => "Open",
+                Focus::PreviewFile if r.size.width >= l.cw * 8 => "Preview",
+                Focus::PreviewFile => "View",
+                Focus::OpenTerminal => "To terminal",
                 Focus::FilesUp | Focus::OutputUp | Focus::DetailsUp => "Up",
                 Focus::FilesDown | Focus::OutputDown | Focus::DetailsDown => "Down",
                 Focus::PreviousResult => "Prev",
@@ -473,60 +818,72 @@ impl View {
                 Focus::Details => "Details",
                 Focus::Panels => "Panels",
                 Focus::CloseDetails => "Close",
+                Focus::NewDirectory => "New folder",
+                Focus::DeleteEntry => "Delete",
+                Focus::RenameEntry => "Rename",
+                Focus::CopyEntry => "Copy",
                 _ => "",
             };
-            label(
-                s,
-                *r,
-                name,
-                if *focus == self.focus {
-                    style::SURFACE
-                } else {
-                    style::TEXT
-                },
-                l.cw,
-            );
+            button(s, *r, name, *focus == self.focus, &l);
         }
-        let update = match self.update {
-            UpdateState::Idle => String::from(
-                "Names: ASCII glyphs; '?' preserves original UTF-8. Lists follow service changes.",
-            ),
-            UpdateState::Refreshing(UpdateReason::MissedEvents)
-            | UpdateState::Refreshed(UpdateReason::MissedEvents) => String::from(
-                "Change events missed: directory re-queried; unknown targets are not inferred.",
-            ),
-            UpdateState::Refreshing(UpdateReason::NewService)
-            | UpdateState::Refreshed(UpdateReason::NewService) => String::from(
-                "Service identity changed: directory re-queried; old results keep their original IDs.",
-            ),
-            UpdateState::Refreshing(_) => String::from(
-                "Refreshing directory in bounded pages. You can continue editing the command.",
-            ),
-            UpdateState::Refreshed(UpdateReason::Operation(id)) => format!(
-                "List source {:032x}:{}; Enter in Files opens that operation.",
-                u128::from_be_bytes(id.boot.0),
-                id.sequence
-            ),
-            UpdateState::Refreshed(_) => {
-                String::from("Directory re-queried from the shared service.")
+        let update = if let Some(feedback) = &self.locate.feedback {
+            feedback.label()
+        } else if self.locate.searching() {
+            String::from("Locating in the parent directory...")
+        } else {
+            match self.update {
+                UpdateState::Idle => String::from(
+                    "Names: ASCII glyphs; '?' preserves original UTF-8. Lists follow service changes.",
+                ),
+                UpdateState::Refreshing(UpdateReason::MissedEvents) => {
+                    String::from("Change events missed. Re-querying the first directory page.")
+                }
+                UpdateState::Refreshed(UpdateReason::MissedEvents) => {
+                    String::from("Change events missed. Directory refreshed from the first page.")
+                }
+                UpdateState::Failed(UpdateReason::MissedEvents) => String::from(
+                    "Change events missed. Directory re-query failed. Use Refresh to retry.",
+                ),
+                UpdateState::Refreshing(UpdateReason::NewService)
+                | UpdateState::Refreshed(UpdateReason::NewService) => String::from(
+                    "Service identity changed: directory re-queried; old results keep their original IDs.",
+                ),
+                UpdateState::Refreshing(_) => String::from(
+                    "Refreshing directory in bounded pages. You can continue editing the command.",
+                ),
+                UpdateState::Refreshed(UpdateReason::Operation(id)) => format!(
+                    "List source {:032x}:{}",
+                    u128::from_be_bytes(id.boot.0),
+                    id.sequence
+                ),
+                UpdateState::Refreshed(_) => {
+                    String::from("Directory re-queried from the shared service.")
+                }
+                UpdateState::Failed(_) => String::from(
+                    "Directory refresh FAILED. Original command result is unchanged; see operation details.",
+                ),
+                UpdateState::Unstable => String::from(
+                    "Directory keeps changing: automatic refresh stopped after 4 restarts. Use Refresh.",
+                ),
+                UpdateState::ScanLimit => String::from(
+                    "Directory scan limit reached: target not located. Use Refresh; no entry was invented.",
+                ),
             }
-            UpdateState::Failed(_) => String::from(
-                "Directory refresh FAILED. Original command result is unchanged; see operation details.",
-            ),
-            UpdateState::Unstable => String::from(
-                "Directory keeps changing: automatic refresh stopped after 4 restarts. Use Refresh.",
-            ),
-            UpdateState::ScanLimit => String::from(
-                "Directory scan limit reached: target not located. Use Refresh; no entry was invented.",
-            ),
         };
         label(
             s,
             rect(12, h - l.row - 4, w - 24, l.row),
             &update,
-            style::MUTED,
+            if self.locate.feedback.is_some() {
+                style::WARNING
+            } else {
+                style::MUTED
+            },
             l.cw,
         );
+        if let (Some(area), Some(dialog)) = (l.dialog, &self.dialog) {
+            file_dialog(s, area, dialog, self, &l);
+        }
         for y in 0..12 {
             for x in 0..=y / 2 {
                 s.pixel(self.pointer + Point::new(x, y), style::TEXT);

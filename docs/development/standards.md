@@ -83,6 +83,8 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `image` 在新目录构建 release ELF，调用锁定的既有 Debian 工具镜像产生 1 GiB GPT / FAT32 开发盘，输出真实路径。容器禁用网络、只读根、无新增 capabilities，仅挂本次输入 / 输出普通目录，`--pull=never`；工具镜像缺失即失败。工具脚本只由 xtask 编排，参数来自 manifest，不提供第二套独立制盘入口。
 
+T27 用同一制盘流程冻结并核验开发镜像。发行镜像与校验清单由 T28 的 `package` 入口交付，使用独立产物目录。[开发候选](environment.md#265-t27-开发镜像候选与覆盖审查) · [T28 任务契约](../mvp-plan.md#t28-完整发行镜像与校验清单)
+
 `run --serial` 创建镜像并完成一次无窗口 UEFI 启动、只读 GPT / DATA 探测、T08 真实服务根目录读取、T09 串口控制台初始化、T06 循环进展及 T10 工作台首帧 / 静止验证，串口保存到本次 boot-*/serial.log。`test --vm` 对正常镜像启动 10 次，再使用独立 boot-test 构建校验 4 个 T02、3 个 T03、7 个 T04、7 个 T05、7 个 T08、7 个 T09、8 个 T06、9 个 T07、3 个 T10、4 个 T11 和 8 次 T12 电源启动；共 77 次启动、68 张引导 / 源盘及 37 张数据副本，逻辑容量均为 1 GiB，实际稀疏占用另记。T04 覆盖写入 / flush、同盘重新启动读回、单 GPT 损坏降级、双损坏拒绝、有效副本冲突拒绝、请求超时隔离及缺少 flush 能力拒绝。`test --vm --storage-only` 复用同一存储用例实现，只运行 7 个 T04 用例，生成 8 张引导 / 源盘与 4 张数据副本；日志明确未执行 T02 / T03 独立回归，不能冒充完整套件。完整套件按资源授权运行，普通 CI 不自动执行 VM。
 
 每次复制全新 VARS；固定 TCG、pc-q35-11.1、qemu64、1 vCPU / 512 MiB、VGA、modern VirtIO-blk，无网络，自动套件无 GUI，保留 -no-reboot。普通启动盘只读；双盘存储 / 服务 / 工作台用例由固件从只读 virtio-scsi / scsi-hd 引导，内核仅操作唯一 VirtIO-blk DATA 盘。t04-write、T05 / T08 / T09 写入及同步失败、T10 写入及失败、T11 四例和 T12 除只读例外的场景，均只打开各自专用 DATA 副本的写权限，使用 cache=writeback、aio=threads、无 snapshot；T06 timeout、T10 分页及 T12 只读同步等场景保持 DATA 只读。所有同盘重开用例与 T12 两进程重启链均按各自契约复用原 DATA，不能替换为新盘。所有盘均为任务普通文件，不挂宿主物理盘。固件路径从 QEMU 实体 prefix/share/qemu 派生并核对哈希；实际 VM 环境是 Homebrew macOS，其他安装布局未验证。
@@ -161,11 +163,15 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `--shell-only` 与其他分组互斥，复用全套七例：外部串口编辑 / 命令写入、同盘只读重开、只读拒绝、FileSync / VolumeSync / DeviceFlush 失败及损坏 FAT。生成 8 张引导 / 源盘、6 张专用 DATA 副本；单 VM 60 秒。宿主逐字发送并等待实际接收确认，以防 UART 输入队列溢出；未确认不能当成已输入。文件只由 guest 的共享服务创建，宿主按独立预期读回。成功分组不代表完整 77 次 suite 或 M1 通过。
 
-T09 建立六个基础内置命令，T12 在同一 `kernel::shell::parser::COMMANDS` 增加 sync / reboot / shutdown；当前共九个，help 和所有入口共用该表。Command / Reply / Output、1024 字节行编辑器与 UART 输入解码保持共享；具体引号、转义、游标、历史、分页和 ID 规则见 [T09 实施契约](../mvp-plan.md#t09-实施契约与验证方案)，电源扩展见 [T12 实施契约](../mvp-plan.md#t12-实施契约与验证方案)。`write` 只创建，`cat` 每次 4096 字节并报告 offset / eof，`ls --next` 使用服务校验过的游标。`operations` 与完整 ID 的 `explain` 查询同一记录，解析失败不伪造文件操作；记录缺失和事件淘汰明确返回。
+T09 建立六个基础内置命令，T12 在同一 `kernel::shell::parser::COMMANDS` 增加 sync / reboot / shutdown，T14 增加 cd / pwd / mkdir / rm，T15 增加 mv / cp 并扩展 write。help 和所有入口共用该表。串口与图形终端共用 Command / Reply / Output、4096 字节行编辑器和历史环。每会话独占 101 个 4 KiB 页，保留 100 条完整输入。容量、提交时点与草稿回看见 [T17 输入契约](../mvp-plan.md#t17-命令行与输入历史契约)。引号、转义、分页和 ID 规则见 [T09 实施契约](../mvp-plan.md#t09-实施契约与验证方案)，电源扩展见 [T12 实施契约](../mvp-plan.md#t12-实施契约与验证方案)。`write` 默认创建，显式覆盖按 [T15 实施契约](../mvp-plan.md#t15-实施契约与验证方案)。`cat` 每次 4096 字节并报告 offset / eof，`ls --next` 使用服务校验过的游标。`operations` 与完整 ID 的 `explain` 查询同一记录，解析失败不伪造文件操作。记录缺失和事件淘汰明确返回。
+
+T17 的 `history`、`clear` 均无参数。前者包含本次提交，COM1 顺序编码历史环，图形终端按预算先腾位再保存紧凑快照。后者发出一次 `cleared` 回复。图形清屏释放已有结果，并保留输入历史、目录游标与文件区详情。
+
+工作台直接从类型回复排版表格。整数在单元格显示时才转为十进制，目录的空大小显示为横线。达到 512 行或 64 KiB 展示上限且仍有内容时，状态行注明触及的限额。终端输入区用 PageUp / PageDown 翻页，Up / Down 按钮每次滚动五行并将焦点交给输入区。详见 [T17 表格与滚动契约](../mvp-plan.md#t17-表格展示与滚动契约)。
 
 默认启动在 T08 服务 Ready 后建立控制台，每轮最多接收 32 字节；COM1 读写保持单 BSP 所有权，UART 库保留的 LSR 接收错误会使当前行拒绝。正常行可用左右 / Home / End / Delete、上下历史、退格、Enter；Esc 等待最多 100 ms 区分方向序列后取消，Ctrl-C 立即取消。UTF-8 / 控制序列 / 容量损坏后只接受换行或 Ctrl-C 恢复，不执行残余文本。当前不提供 ANSI 终端兼容性、PTY 或外部程序。
 
-默认 / T07 / T09 VM 的串口改用权限 0700 任务目录内的 Unix 字符 socket，路径记为 `console_private_socket`，所有输出仍保存到 serial.log。`RR:CONSOLE:REPLY` 为转义 JSON 展示投影，保留数值、布尔、空值、文件引用、原始 bytes hex / 可解码文本，以及完整操作错误与副作用；不能把未知编码解释成文件损坏。输入编辑、确认和拒绝使用独立 CONSOLE 帧，文件内容中的换行不会伪造验收记录。
+默认 / T07 / T09 VM 的串口改用权限 0700 任务目录内的 Unix 字符 socket，路径记为 `console_private_socket`，所有输出仍保存到 serial.log。`RR:CONSOLE:REPLY` 为转义 JSON 展示投影，保留数值、布尔、空值、文件引用、原始 bytes hex / 可解码文本，以及完整操作错误与副作用；不能把未知编码解释成文件损坏。串口编辑帧记录插入的 Unicode 标量或编辑动作及光标位置，回看时发出替换后的整行。输入确认和拒绝使用独立 CONSOLE 帧，文件内容中的换行不会伪造验收记录。
 
 既有 `run --serial` 仍在默认服务 / 图形首帧和静止检查完成后自动结束，`--shell-only` 则由宿主完成外部命令后结束；没有新增常驻终端窗口。图形终端、输出滚动与双面板的接入见 T10。真实结果、宿主 / guest 逐字段等价性、负对照和资源见[环境清单第 2.21 节](environment.md#221-t09-最小终端与操作记录验收)。
 
@@ -178,11 +184,11 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask ui --host --disk <专用镜像副本> --gui
 ```
 
-`--workbench-only` 复用完整套件同一三例：图形创建 / 冲突 / 原始字节读取、FileSync 单次失败 / 部分修改 / 离线、201 项真实目录跨七页。生成 4 张引导 / 源盘和 3 张 DATA 副本，单 VM 60 秒；可写盘仅为本批专用 DATA 副本。默认盘仍只读，写入被真实拒绝。`check-fat.sh prepare` 按同一合成材料清单逐项预置，重复材料标签由工具分配唯一输出名；guest 退出后按路径、字节、只读摘要及 DATA 外不变独立复核。不代表完整 77 次套件或 M1 通过。
+`--workbench-only` 复用完整套件同一三例：图形创建 / 冲突 / 原始字节读取、FileSync 单次失败 / 部分修改 / 离线、201 项真实目录跨页。生成 4 张引导 / 源盘和 3 张 DATA 副本，单 VM 60 秒；可写盘仅为本批专用 DATA 副本。默认盘仍只读，写入被真实拒绝。`check-fat.sh prepare` 按同一合成材料清单逐项预置，重复材料标签由工具分配唯一输出名；guest 退出后按路径、字节、只读摘要及 DATA 外不变独立复核。不代表完整 77 次套件或 M1 通过。
 
-共享 `kernel::workbench::View` 提供固定 `/data`、显式刷新 / 下一页、本页行选择 / 滚动、图形行编辑、最近结果与操作详情；点击或 Tab / Enter 激活同一动作。Panels 在终端铺满、文件区铺满和双面板间切换，小屏保持单面板。终端复用 Shell / Editor，文件区直接发 FileService 请求；T10 的显式快照行为由 T11 自动联动扩展；当前列表按变更重新查询，终端历史仍保留原快照。详情 Drawer 可关闭、独立滚动；解析错误没有伪造操作 ID，过期游标和记录淘汰保留真实错误。
+T10 的共享 `kernel::workbench::View` 从固定 `/data` 列表起步，提供显式刷新 / 下一页、本页行选择 / 滚动、图形行编辑、最近结果与操作详情。T14 将固定列表扩展为当前目录导航。Panels 在终端铺满、文件区铺满和双面板间切换，小屏保持单面板。终端复用 Shell / Editor，文件区直接发 FileService 请求。T11 增加自动联动，当前列表按变更重新查询，终端历史仍保留原快照。详情 Drawer 可关闭、独立滚动。解析错误没有伪造操作 ID，过期游标和记录淘汰保留真实错误。
 
-行输入最多 1024 字节，溢出整行拒绝，Enter / Esc 清除；失焦 / InputReset 取消未提交草稿并重置按键和按钮。结果保留最多 16 条且保守计量不超过 256 KiB，展示最多 512 行 / 64 KiB；显示截断不改原始类型与字节。非 ASCII 使用 `?` 并说明字形限制，Bytes 同时保留 hex，不能推断文件损坏。
+终端输入最多 4096 个 UTF-8 字节，路径栏与操作对话框最多 1024 字节。超限整行拒绝，Enter / Esc 清除。宿主窗口失焦或输入重置会取消未提交草稿并重置按键和按钮。结果保留最多 16 条且保守计量不超过 512 KiB，展示最多 512 行 / 64 KiB。显示截断不改原始类型与字节。非 ASCII 使用 `?` 并说明字形限制，Bytes 同时保留 hex，不能推断文件损坏。
 
 `ui --host --disk` 仅读取明确给出的普通 GPT / FAT 镜像，调用同一 FatBackend；不列宿主真实目录、不写源镜像。无 `--disk` 仍为 T07 校验页。实际 guest 输入与服务执行步骤以 `RR:T10:STEP` 记录，宿主在相同只读镜像及 boot_id 上回放并逐像素比较；可写案例只声明独立像素 / 类型结果 / 磁盘验证，不宣称做过可写宿主像素回放。`RR:T10:REPLY` / `DETAIL` 使用已有类型投影，独立期望校验成功、错误阶段和同操作 ID。
 
@@ -196,9 +202,9 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `--link-only` 与其他分组互斥，复用完整套件同一四例：图形创建 / 冲突 / 原历史、201 项目录中新文件的自动跨页查找、FileSync 失败后的自动列表错误、串口创建到图形列表 / 原操作详情的联动。生成 5 张引导 / 源盘及 4 张 DATA 副本，均为任务普通文件；单 VM 60 秒，结束后独立 FAT / DATA 外检查。不发送 Refresh 动作冒充自动联动，不代表完整 77 次套件或 AT05 / M1 通过。
 
-`workbench::observe_changes` 只检查有界服务变更历史，按启动 / 卷 / 代次订阅，直接子项事件才触发固定 `/data` 重查；无关子目录和无修改拒绝不查询。目标跨页时每轮只读一页，最多 128 页；命令和详情优先，草稿不被刷新清空。代次变化合并并最多重启 4 次，超过显式停止；事件缺口重查第一页并显示原因，不猜测已丢目标。原列表读取错误保留真实阶段和原因，不能再用一次 Offline 查询覆盖它。
+`workbench::observe_changes` 只检查有界服务变更历史，按启动 / 卷 / 代次订阅。T11 初版从固定 `/data` 的子项事件触发，T14 扩展到当前目录。目标跨页时每轮只读一页，页数上限按服务扫描上限除以每页容量向上取整，T16 的 4096 / 200 项配置最多查询 21 页。命令和详情优先，草稿不被刷新清空。代次变化合并并最多重启 4 次，超过显式停止。事件缺口重查第一页并显示原因。原列表读取错误保留真实阶段和原因，避免再次 Offline 查询覆盖它。
 
-文件区显示刷新状态与原变更操作来源，Enter / 点击文件区打开该原操作；列表查询自身仍有独立 ID。终端历史保持类型与字节快照，详情按所选原 ID 查询，淘汰 / 异启动显式报错。`RR:T11:PAGE` / `ITEM` 记录实际页、来源和 UTF-8 名称 hex，配合原 `FRAME` / `REPLY` / `DETAIL` 及独立磁盘预期核验；不能把新的列表操作当成原写入。
+文件区显示刷新状态与原变更操作来源。点击文件区底部的 `Details`，或将焦点移到该状态行后按 Enter，打开对应操作。列表查询有独立 ID。点击普通文件行选中条目，在该行按 Enter 打开预览。终端历史保持类型与字节快照，详情按所选原 ID 查询，淘汰 / 异启动显式报错。`RR:T11:PAGE` / `ITEM` 记录实际页、来源和 UTF-8 名称 hex，配合原 `FRAME` / `REPLY` / `DETAIL` 及独立磁盘预期核验。
 
 T11 外部命令与 T09 共用同一有界串口输送入口，逐字发送、等待实际接收、消费 socket 输出防止回压；输入完成和 T09 场景终态由明确类型区分。宿主与 guest 仍用相同 View；只读路径继续按实际步骤回放逐像素比较，可写联动案例仅声明真实帧、类型结果与独立磁盘事实。实际结果和未覆盖项见[环境清单第 2.23 节](environment.md#223-t11-自动刷新与操作联动验收)。
 
@@ -216,13 +222,252 @@ Shell 命令表是九命令的唯一来源，`sync` / `reboot` / `shutdown` 不�
 
 `RR:T12:PREPARED` / `STOP` / `REQUEST` 分别记录真实同步边界、设备安全停止和平台请求；独立校验要求顺序及操作 ID 一致。QMP 必须提供 guest=true 且 reason 精确匹配的 SHUTDOWN 事件，进程须自然退出为 0；缺失、重复、host 请求或错误原因均失败。保留 `-no-reboot` 将 guest reset 变为可观察退出，然后编排自动重新打开同一 DATA 副本，以 OS 随机源发放新 boot_id；这是两个进程的受控重启链，不是同进程连续重启。新 boot_id 不依赖时钟或原镜像固定身份。
 
-上述自然退出识别和受控重开属于专用 `--power-only` / `--power-cases` 编排。`run --serial` 仍是首帧 / 静止检查后由宿主结束；`run --gui` 仍使用限时交互监视器，达到交互 / 静止条件后结束，尚未接入 `power_vm` 的自然退出识别和重开流程。该普通监视器可能将提前 guest 电源退出报告为 vm-exited 或 QMP 通道提前关闭，不能把专用分组通过推定为常规窗口电源体验通过。宿主 `ui --host --disk` 只共用只读服务与视图，不执行宿主电源操作。T13 的可重复演示入口应复用已验证的电源、输入和独立读盘编排，明确补齐该入口生命周期。
+`--power-only` / `--power-cases` 验证专用电源路径，T13 的 [`demo`](#t13-m1-自动演示入口) 复用自然退出识别和同盘重开。`run --serial` 在首帧 / 静止检查后由宿主结束，`run --gui` 在短交互 / 静止检查后由宿主结束。完整 Cocoa 演示使用 [`demo --gui`](#t13-cocoa-人工演示入口与清单)。宿主 `ui --host --disk` 只共用只读服务与视图。
 
 失败注入仅限 boot-test：卷 / flush 在既有同步适配器明确单次失败，平台例明确拒绝能力，不冒充物理故障。所有盘在 guest 退出后以独立 mtools / dosfstools 只读核对精确路径 / 字节 / 结构及 DATA 外不变；可写场景不宣称宿主像素回放。真实验收结果、候选和资源以 current 指向的报告为准。
 
+### T13 M1 自动演示入口
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask demo
+```
+
+按 [T13 首轮契约](../mvp-plan.md#t13-首轮实施契约)运行两次无窗口 QEMU，使用普通 release 内核、一个只读引导盘和同一份独立 DATA 副本。首启可写，QMP 驱动 guest 键鼠完成创建、自动列表、原操作详情、冲突与正常关机；中间独立读盘；次启只读，校验原内容和旧操作引用被拒后正常关机。QMP 帧、串口、独立 FAT 材料、盘、进程退出状态和工具输出保存在当次 `target/xtask-*`。每次启动上限为 `min(--timeout-secs, 60)` 秒，其他子进程沿用 `--timeout-secs`。入口成功返回 0，行为或数据错误返回 1，参数错误返回 2，进程超时返回 124。自动演示与人工 GUI 和完整 M1 验收分别记录。
+
+自动入口在同两次启动中继续执行 [T18 文件工作流](#t18-自动演示与独立读盘)。Cocoa 人工入口仍按下文的 T13 两窗清单运行。同步失败对照沿用 `test --vm --power-cases t12-volume-fail`，使用单独 DATA 和 boot-test 注入。
+
+### T13 AT06 命令等价入口
+
+```bash
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --host --shell-equivalence
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --shell-equivalence --timeout-secs 60
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-equivalence --timeout-secs 60
+```
+
+按 [AT06 命令等价契约](../mvp-plan.md#t13-at06-命令等价复验)运行。宿主入口保留输入和宿主轨迹；VM 入口先验宿主，再跑一次无窗口 QEMU，使用 boot-test、只读引导盘和一张可写 DATA 副本。AT06 串口每批最多发送 8 字节，收到整批确认再继续。逐字节回执、同序的结构化回复、整行丢弃、写入副作用和设备停止都须通过。guest 退出后核对独立 FAT 读盘和 DATA 外字节。原始轨迹、串口输入、负对照和盘保存在当次 `target/xtask-*`。此入口单独确认运行额度，覆盖宿主与串口 guest；图形入口证据与全套 VM 结果分别记录。
+
+`--workbench-equivalence` 单独启动一次无窗口 QEMU，用 QMP 键盘事件驱动 guest 的图形终端。从 guest 解码记录重建相同的命令字节，比较宿主回复并核对图形端额外的三次只读查询。保存初始、超限、Enter 清空及下一条命令恢复共四帧及其输入记录，退出后使用同一套独立读盘检查。额度单独确认，运行无需实体键鼠。
+
+### T13 AT07 工作台交互入口
+
+```bash
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-layout --timeout-secs 60
+```
+
+按 [AT07 工作台复验契约](../mvp-plan.md#t13-at07-工作台交互复验) 单次启动无窗口 QEMU。使用一张只读专用盘，采集双面板、终端铺满、操作详情、文件区铺满、键盘刷新和恢复双面板六帧。QMP 发送鼠标和 Tab / Enter 事件，guest 核对实际接收与焦点。核对只读错误及同一操作的详情，使用 guest 输入记录在宿主重放并逐像素对照，再独立核对关键像素、stride 和格式。启动前后比较整盘摘要。额度单独确认，运行无需实体键鼠。
+
+### T13 M1 空闲输入与内存测量入口
+
+```bash
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --m1-measure --timeout-secs 60
+```
+
+按 [M1 空闲测量契约](../mvp-plan.md#t13-m1-空闲输入与内存测量) 启动一次无窗口 QEMU，使用一张只读专用盘。测量模式在 guest 的 PS/2 接收路径和 framebuffer 写入完成处取同一 HPET 时钟，通过输入长度及帧代次配对 100 个样本。保留第 99 与 100 次输入的画面，独立检查输入行发生变化，并对照宿主重放。原始串口、输入记录、截图与 `m1-measurement.json` 保存在当次 `target/xtask-*`。报告记录 P95、主机负载及各内存统计口径。真实运行额度单独确认。
+
+### T13 Cocoa 人工演示入口与清单
+
+窗口、专用盘和运行额度获准后，在 macOS 固定验收宿主执行下列命令。使用原有 QEMU 与固件，任务目录为每次启动创建独立 Cocoa bundle 和 UEFI VARS。`--timeout-secs` 默认为 120 秒，窗口每次最多 600 秒，示例将每次窗口限为 300 秒。超时返回 124 并回收任务进程。关闭窗口或退出 QEMU 会按实际退出原因判定。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask demo --gui --timeout-secs 300
+```
+
+使用实体键盘与鼠标。guest 键盘为 US 布局，关闭 Caps Lock，双引号用 Shift 加单引号键，冒号用 Shift 加分号键。检查点提示写在宿主运行日志，每个检查点等待 `Recorded` 后再继续，取帧期间保持指针静止并留在工作区。提交了错误命令、跳过检查点或误关窗口时，记录实际现象并保留当次目录。QMP 采集窗口帧和退出事件，并负责次窗唯一一次命令前缀预填。
+
+| 阶段 | 操作与人工判据 |
+| --- | --- |
+| 首启与创建 | 确认 1024 × 768 双面板、文字可读且输入区有焦点。键入 `write /data/hello.txt "hello RadishRoot"` 并按 Enter。文件区自动出现并选中新文件。记下成功写入 ID 的冒号及其后序号，例如 `:3`。 |
+| 创建详情与焦点 | 点击文件区底部的 `Details` 状态行。核对详情 ID 与写入结果一致，等待取帧。按 Tab 一次，确认详情的 `Up` 获得可见焦点。取帧后按 Shift+Tab 回到 `Close`，释放 Shift，再按 Enter，确认详情关闭、焦点回到输入区。 |
+| 冲突与关机 | 输入 `write /data/hello.txt again`。核对 `AlreadyExists`，点击终端的 `Details`，确认失败阶段和原拒绝 ID。取帧后按 Esc，输入 `shutdown`。等待 guest 退出及宿主独立读盘，校验通过后编排会打开第二个窗口。 |
+| 同盘再启动 | 在第二个窗口确认输入区有焦点，必要时按 Esc 回到输入区。输入 `ls /data`，等待取帧。再输入 `cat /data/hello.txt`，核对 `hello RadishRoot`。等待 `Recorded demo-explain-prefilled`，此时输入栏已显示 `explain` 和首窗的 32 位启动 ID。只追加首窗成功写入的冒号和序号，例如 `:3`，再按 Enter。确认 `ForeignBoot` 并等待取帧，然后输入 `shutdown`。 |
+
+每次执行记录候选、操作者是否使用实体键鼠、实际命令与观察、两个启动 ID、操作 ID、检查点帧和独立读盘报告。原始串口、QMP、`.steps` 输入记录和 `workbench-screen-report.json` 随盘保存在当次 `target/xtask-*`。机器断言在首窗复核鼠标释放、详情焦点与键盘关闭，在两窗复核键盘释放、对应的 Shift 组合、正常退出和真实盘字节。次窗按预填检查点分开核对宿主前缀与实体键盘后缀，重建提交内容并对照首窗完整 ID。人工检查记录原生窗口中的可读性、焦点表现和输入来源。AT06 等价、完整 AT07 及资源测量分别登记。
+
+### T14 目录导航入口
+
+`xtask test --host` 通过共享终端和工作台输入事件运行目录导航回归。宿主夹具使用锁定 `fatfs` 在合成块设备上格式化并预置子目录。验证 `cd` / `pwd`、当前目录下 `ls` 与分页、路径拒绝后的状态、鼠标选中与 `Open`、键盘 Enter、路径栏、`Parent`、失败详情及 `To terminal` 草稿保留。服务和工作台仍用同一只读目录查询。子目录变更刷新按 [T14 实施契约](../mvp-plan.md#t14-实施契约与验证方案)处理当前目录与 FAT 路径别名。
+
+既有 `--shell-only` 帮助回归识别新增命令，`--workbench-layout` 焦点回归经过路径栏、`To terminal` 和文件区详情。
+
+### T14 目录创建与删除入口
+
+`xtask test --host` 还用预置 FAT 夹具核对 `mkdir`、`rm` 和文件区的 `New folder`、`Delete`。验证创建与删除、冲突、越卷、只读、根目录、非空目录、写回故障、取消、输入重置、过期引用和进入已删目录的上级。宿主确认测试向同一视图投递键鼠事件，并核对后台草稿、服务操作数和代次。T14 真实 QEMU 交互及正常关机后独立 FAT 读盘按 [T14 实施契约](../mvp-plan.md#t14-实施契约与验证方案)验收。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-directories
+```
+
+该入口使用未开启 `boot-test` 的 release 内核，运行两次限时 60 秒的无窗口 QEMU。首启在专用可写 DATA 盘上经 QMP 驱动 guest 键鼠，核对路径栏、上级导航、两侧独立目录和显式同步、创建、删除、失败详情，以及确认框打开时背景草稿、焦点和列表代次。两次启动都要求 QMP `guest-shutdown` 与进程自然退出。首启退出后独立核对目录、保留文件字节、取消与拒绝结果、FAT 结构和 DATA 外字节。次启只读打开同盘，核对保留内容、只读拒绝和整盘摘要。此入口覆盖 T14 对应的 AT08 子项。
+
+### T15 重命名、复制与覆盖入口
+
+`mv <source> <destination>` 和文件区 `Rename` 通过 `Request::Rename` 复用同一校验与真实 FAT 写回。`cp` 与文件区 `Copy` 使用同一普通文件复制请求。终端的 `renamed`、`copied` 回复带源路径和目标引用，复制另带字节数与是否覆盖。`explain` 保留已解析的两端路径、复制总字节和写回结果，完成截断时结构化副作用含 `target_truncated`。
+
+`xtask test --host` 用合成 FAT 核对同目录与跨目录重命名、二进制分块复制、空文件、大小写及短名别名、目标字节、只读、取消、过期引用、失败阶段及列表刷新。覆盖故障注入在首个 4 KiB 写入之后拒绝下一次写入，要求目标已截断、已写字节 4096、无持久化确认且保留首错。真实 QEMU 证据按[T15 实施契约](../mvp-plan.md#t15-实施契约与验证方案)取得。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-transfers
+```
+
+三次无窗口启动各限 60 秒。普通 release 内核先运行可写路径，再只读重开同一专用 DATA 盘。QMP 驱动 guest 键鼠，核对终端和文件区的复制、跨目录重命名、显式覆盖、取消和输入隔离。两次均要求 `guest-shutdown` 与 QEMU 自然退出。可写盘退出后用 mtools 和 dosfstools 核对完整路径、原始字节、FAT 结构及 DATA 外区域，只读重开前后比对整盘摘要。
+
+独立 `boot-test` 启动在另一张 DATA 盘注入覆盖中途写入失败，核对截断、已写字节、首错、原操作 ID 及关机拒绝。宿主回收故障进程后只读观察 FAT，保留目标读取和 `fsck.fat -n` 的实际结果。这一路径覆盖 T15 对应的 AT12 故障子项，正常关机证据由前两次启动提供。
+
+### T16 预览与目录分页入口
+
+`preview <path>`、文件区 `Preview`（窄窗为 `View`）及在选中普通文件时按 Enter，复用同一只读服务。结构化结果的 `kind` 为 `preview`，`encoding` 给出 `Text`、`Binary` 或 `InvalidUtf8`，`length` 和 `truncated` 记录样本字节数和截断状态。`text` 保留可展示的原 UTF-8 前缀，无法文本预览时为 `null`。`cat` 保留原始字节读取。文件区点击行负责选择，操作详情由 `Details` 打开。文件预览用 Up / Down 滚动，聚焦预览控件时 Home / End 跳至首尾，Esc 关闭并保留终端草稿。
+
+`ls --next` 和文件区 `Next` 使用服务返回的 200 项分页游标。`xtask test --host` 在合成 FAT 上核对 200 / 201 项、过期拒绝、两个显示占位相同的 UTF-8 文件、64 KiB 边界、非法编码、二进制、缺字显示与草稿保留。真实 QEMU 入口如下。
+
+同一分页入口还会在首页把滚动条拖至中段、末行和顶部，在轨道外松键，再在新建目录对话框外重复拖动。逐帧核对首个可见行、选中行、焦点、草稿字节数和滑块像素；最后通过 Tab 和 Enter 激活 Next 并打开第 201 项。宿主测试另覆盖输入重置、目录刷新中止拖动，以及恰好装下一屏时的行点击。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-previews --timeout-secs 60
+```
+
+入口使用普通 release 内核、1 次无窗口启动、1 张引导盘和 1 张专用只读 DATA 副本。QMP 键鼠驱动两个面板，串口终端补充输入原始 UTF-8 文件名。验收逐项核对文件区与 `ls` 两页的原始名称和顺序、预览结构化结果及操作 ID，并按实际输入重放 guest 帧。QMP 确认正常关机且 QEMU 自然退出后，使用独立 FAT 工具读回 201 个文件并比较前后整盘摘要。运行报告、测试盘、输入轨迹、屏幕帧和读盘结果在本次 `target/xtask-*/` 下。见[T16 实施契约](../mvp-plan.md#t16-实施契约与验证方案)。
+
+### T17 双会话历史、表格与堆峰值入口
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-history --timeout-secs 60
+```
+
+入口使用普通 release 内核、1440 × 900 显示和专用只读 DATA，顺序启动两次无窗口 QEMU。首次从 COM1 和 QMP 键盘各提交 100 条不同的 4096 字节命令，再执行满长 `history`。第二次单独读回串口快照，并在两个入口核对重复清屏、目录续页和原操作。两次都要求正常关机并核对整盘摘要，最后独立读回 FAT 的 201 个文件。每份串口日志限 2 MiB。
+
+长行通过实际回看、退格和输入改写后缀。宿主按字节核对保存的原文和序号，并对照实际屏幕上的截断文字、滚动和旧快照。堆峰值取自分配器自本次启动以来的最高已分配量，与创建快照前的峰值及创建后的存活量一起记入 `t17-memory.json`。输入历史物理帧单独计量。AT06 的同输入串口和图形复验继续使用[命令等价入口](#t13-at06-命令等价入口)。
+
+### T18 结果定位宿主验证
+
+`xtask test --host` 使用合成 FAT 盘，从共享工作台的鼠标或 Tab、方向键和 Enter 进入 `Locate`。定位查询复用 FileService 的目录分页，目录结果选取行内原始引用，修改回复选取目标引用。验证包含第 201 项、只读卷、缺字同形名称、FAT 短名、代次变化和删后同路径重建。跨页命中前保留文件区原页，定位失败可区分找不到对象、引用过期及服务错误。实际工作流、同盘重启及独立读盘的门槛见 [T18 结果定位契约](../mvp-plan.md#t18-结果定位契约)。
+
+### T18 自动演示与独立读盘
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask demo --timeout-secs 60
+```
+
+自动 demo 在专用 DATA 的 `archive` 内预置 200 个具名文件，并在启动前用独立工具核对。首启经真实 QEMU 图形键鼠完成 T13 的写入与冲突检查，再由文件区新建 `work`，用终端复制、改名。从改名回复定位到第 201 项，预览其正文，从文件区和终端查回同一笔改名。草稿 `pwd` 仍可提交。选回原复制结果，分别在旧路径消失和同路径同内容重建时核对屏幕提示。点击 `To terminal` 后通过相对路径删除临时副本。
+
+两次启动都要求正常关机。首启退出后用 mtools 核对两个目录、203 个文件及精确字节，运行 `fsck.fat -n` 并比较 DATA 外字节。次启只读打开同一盘，核对留存目录、旧操作的 `ForeignBoot` 和已删文件的 `NotFound`。在终端输出中按实际字形找到并点击第二条记录，定位后再由原终端游标续页，核对末页及预览正文。校验同时使用结构化回复、焦点与选区、实际 PPM 字形和重启前后的整盘摘要。[T18 结果定位契约](../mvp-plan.md#t18-结果定位契约)
+
+### T19 共享查询预检与执行
+
+查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]`、`help` 及 T20 状态源，后段支持 `where`、`select` 和 `sort`。`select` 可选列由上一段的 schema 决定，当前最宽的 `volumes` 为 9 列。该段最多 18 个词元，包含动词、列名和未加引号的逗号。其他段最多 8 个词元，整行限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../mvp-plan.md#t19-查询管道契约)
+
+`xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
+
+成功的类型化查询输出 `kind="table"`，有序 `schema` 和 `records` 共用列序。`RowLimit` 和 `ByteLimit` 带 `limit` 和 `observed`，`WorkspaceLimit` 给出申请失败的阶段。工作台结果队列按实际容器与数据容量计量，超额沿用 `ResourceLimit` 和 `evicted_results`。[T19 任务](../mvp-plan.md#t19-查询-schema-与-where--select--sort)记录 AT09 和 AT11 查询子项的验收。[AT11 矩阵](../mvp-plan.md#17-故障验收材料与证据)还包含输入、历史、操作记录及目录分页。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-queries --timeout-secs 60
+```
+
+该入口从普通 release 内核启动一台无窗口 QEMU，以只读专用 DATA 验证 QMP 键盘和 COM1 的共同查询样本。独立预期核对整数与空值排序、投影、201 项目录全局排序、错误阶段、无效管道无服务操作及原游标续页。工作台复验 1000 / 1001 行、超额后输入恢复与正常关机，精确 JSON 字节边界由宿主夹具覆盖。保留实际 PPM、键鼠重放比较、`t19-query-memory.json`、启动前后整盘 SHA-256 和独立 FAT 校验记录。
+
+### T20 系统状态查询与 AT24
+
+`xtask test --host` 通过共享 Shell、COM1 输入解码和工作台验证类型化状态、实时采样、磁盘与卷的身份区别、未知内存字段及离线首错详情。`inspect volume` 使用卷的诊断操作 ID 打开旧记录，状态查询本身不创建服务操作。[T20 查询契约](../mvp-plan.md#t20-状态与对象查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-status --timeout-secs 60
+```
+
+入口用普通 release 内核启动两次无窗口 QEMU。健康只读盘核对正常状态、成功与失败详情及自然关机。第二张专用盘只在宿主制造 DATA BPB 损坏，guest 验证挂载失败仍可查询状态并打开原始记录，由宿主回收。分别保留实际 COM1 回复、工作台帧、适用帧的宿主重放、驱动与分配器日志和整盘摘要。健康只读盘另做独立 FAT 读盘。
+
+### T21 写入失败与独立读盘
+
+`xtask test --host` 核对覆盖中途的写入字节、一次挂载的扫描预算、最终 flush 的首错、目录代次和工作台详情。详情与失败回复共用原操作记录。目标状态来自文件同步阶段，持久化由最终设备 flush 确认。[T21 写入失败与目标状态契约](../mvp-plan.md#t21-写入失败与目标状态契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-write-failures --timeout-secs 60
+```
+
+入口为四个无窗口场景分别准备专用 DATA。普通 release 内核在一个仅剩一簇的 FAT32 文件系统上创建复制目标。独立读取两份 FAT 和最后一簇的负载。其余三个场景使用 boot-test 内核，分别注入覆盖复制的第二组写入、文件同步和最终设备 flush 失败。每个场景核对立即回复、Details、COM1 原操作、目录刷新失败、关机和重启拒绝，以及仍可查询的离线卷。QEMU 由宿主回收，退出后再以只读方式核对目标、无关文件、FAT 结构和 DATA 外字节。
+
+### T22 变更缺口、操作记录与启动身份
+
+`xtask test --host` 验证第 256 条和第 257 条操作、长路径容量、阶段事件淘汰，以及电源原记录保留。操作清单和详情分配失败时返回 `ResourceLimit`。对合法同启动 ID，`OperationEvicted` 表示记录已离开缓冲区，`OperationUnavailable` 表示该编号从未分配。异启动 ID 返回 `ForeignBoot`。[T22 保留与恢复契约](../mvp-plan.md#t22-保留与恢复契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-recovery --timeout-secs 60
+```
+
+首轮使用 boot-test 内核暂停工作台消费变更。COM1 经共享 Shell 执行 33 次真实写入，填满变更历史后恢复订阅，用独立预期核对重查目录和旧终端结果。随后填到第 257 条操作，对比保留范围和两端的淘汰提示。两次启动均要求 QMP 确认正常关机。第一次退出后独立读盘，第二次使用普通 release 内核只读打开同一 DATA，核对相同序号下新旧启动身份和整盘摘要。
+
+### T23 块请求超时与 DMA 隔离
+
+文件服务接管设备后，块请求等待失败先锁存首错并隔离 DMA。设备状态读回为零且 PCI bus master 已关闭时，直接丢弃未完成请求的 bounce 数据并释放队列，回到共享服务的离线诊断。复位未确认时保留请求、缓冲与队列，来宾受控停止。[T23 超时契约](../mvp-plan.md#t23-块请求超时与离线诊断契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-device-timeout --timeout-secs 60
+```
+
+入口在同一只读任务专用 DATA 上执行两次 boot-test。两例均提交真实设备 flush，并隐藏完成观察以触发 HPET 时限。第一例确认复位后 DMA 计数归零，工作台接收等待期间送入的一个按键，随后完成系统状态查询。工作台与 COM1 查回同一首错，文件查询与正常电源请求被拒。第二例另隐藏复位确认，检查隔离资源仍保留及来宾终止。宿主回收两个进程后核对整盘摘要、FAT 内容和 DATA 外字节。
+
+### T23 复制协作与状态查询
+
+来宾复制在单一 FAT 挂载中按最大 4096 字节的块推进。每个检查点处理有界的工作台和 COM1 输入。`operations` 与 `inspect operation` 可查询原操作的阶段和已接受字节。文件区保留已提交的目录快照，新的磁盘与电源请求返回 `Busy`。复制终态回复仍使用提交时分配的 `command_id`，中途查询可能先收到回复。[T23 复制协作与查询契约](../mvp-plan.md#t23-复制协作与查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-copy-progress --timeout-secs 60
+```
+
+入口在普通 release 内核上用工作台创建副本，再通过 COM1 显式覆盖。两次复制期间交叉核对图形和串口的真实查询、操作身份、目录代次和已接受字节，并查验忙碌请求未获得操作 ID。正常关机后独立读回两个文件，比较全部字节、FAT 结构及 DATA 外区域。M4 的固定负载输入延迟由 AT18 单独测量。
+
+该入口还从来宾截图读取复制条填充宽度，检查复制字节推进及终态撤下活动条。`--workbench-transfers` 检查同一控件在文件区成功详情和中断覆盖失败详情中的像素，并用原操作记录及独立 FAT 读盘核对两种终态。宿主渲染测试覆盖最小布局、未知总长、空文件、全量接受后仍在写回及优先显示输入错误。
+
+### T23 GPT / FAT 故障查询
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-storage-faults --timeout-secs 60
+```
+
+入口使用普通 release 内核与只读引导盘，对三张任务专用 DATA 副本分别改动 GPT 主表 CRC、主备表 CRC 及 FAT 主备 BPB 扇区大小。GPT 两例按只读导出，避免固件启动时写回 GPT。可写宿主块设备另验证 GPT 降级的写入门禁。FAT 例按可写导出，核对服务的离线门禁。工作台与 COM1 必须兑现相同只读或离线策略，保留原挂载错误并继续响应诊断。有效备份例正常关机后独立校验 FAT 路径和字节，离线两例由宿主回收。三盘均比较运行前后的整盘 SHA-256，GPT 两例另以原盘和精确补丁验证故障制作范围。[T23 故障查询契约](../mvp-plan.md#t23-gpt--fat-故障后查询契约)
+
+### T25 AT17 资源循环与压力验证
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-resource-cycles --timeout-secs 60
+```
+
+正常循环使用普通 release 内核和一张专用可写 DATA。串口连续 100 轮执行 `cp source.bin clone.bin`、`cat clone.bin`、`rm clone.bin`。513 字节的合成源跨过扇区边界。每轮在复制和删除后分别等待工作台完成目录刷新，验证命令结果、副本的全部十六进制字节、两次目录代次和对应的操作编号。每轮恰有五笔服务操作，两次额外的 List 均来自目录刷新。256 条历史均为循环操作后，从第 53 轮起，同位置比较删除后堆用量；整段对照已分配物理帧字节。末轮再核对操作记录的保留范围、淘汰数和终态。
+
+三个 QMP 采样点分别位于初始挂载后、末次删除后，以及其后两次空闲报告之后。验证可写 DATA 的累计读、写和 flush 次数在循环中均有增长、在空闲窗口内相同。正常关机后独立比对唯一源文件、完整 FAT 和分区外字节。逐轮证据与块设备计数位于本次循环启动目录的 `at17-cycles.json`、`at17-block-io.json`。
+
+同一入口另用两个只读 boot-test 场景复核分配失败和事件队列溢出，再用普通内核运行两次[大目录、长输出与双会话历史压力](#t17-双会话历史表格与堆峰值入口)。五次启动各自保留串口、输入和退出证据，首个失败使入口返回非零。
+
+### T25 AT18 空闲与复制期输入测量
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-input-latency --timeout-secs 60
+```
+
+两次无窗口启动共用 boot-test 内核、可写 DATA 和 6 MiB + 17 字节的 `source.bin`。第二次由 COM1 执行 `cp source.bin clone.bin`。两组均通过 QMP 交替注入 100 次 a / b 按下与释放，用来宾 HPET 将每次按下配对至显示该字符的帧。复制组从首次观察到已接受字节后开始，每个样本必须属于同一未完成操作，且目录仍为原代次，采样区间内进度必须增长。第 99、100 次输入的截图独立核对输入行、源文件名及复制组的进度标签。
+
+每组在当次 `target/xtask-*` 下输出 `at18-idle.json` 或 `at18-copy.json`，保留全部样本和主机负载。各自按最近秩取第 95 个值，阈值为 150 ms。两次关机均核对 QMP 的来宾退出原因；空闲轮对照整盘摘要，复制轮独立核对 FAT、两个文件的全部内容和 DATA 分区外字节。
+
+### T25 AT21 同盘关机与隔离中断
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --power-cycles --timeout-secs 60
+```
+
+普通 release 内核在同一张专用 DATA 上启动 20 次。每轮通过 COM1 读出上次关机前的 32 字节标识，覆盖为本次启动身份，再执行 `shutdown`。来宾确认同步、停用设备并释放 DMA 后请求关机。QMP 须观察到 `guest-shutdown`。进程退出后，用 mtools 独立核对精确路径、标识和 2 MiB + 17 字节的固定源文件，用 `fsck.fat -n` 检查结构，再比较 DATA 外区域。每轮的标识、整盘 SHA-256 和读盘输出路径记入运行目录的 `steps.txt`。
+
+第 21 次在末轮 DATA 的独立副本上执行 `cp source.bin replace.bin`。观察到正在复制且已有部分字节被接受时，仅强制结束该 QEMU 进程组并回收，核对 SIGKILL、最后完整帧及尚未返回的命令。离线保留目录、目标读回、FAT 检查各自的输出及退出码，并复核正常盘摘要。中断时的已接受字节和断后可读内容分别记录。安装后的循环验收归属 M5。
+
 ## 5. 视觉与数据材料
 
-采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI；具体设计资产若使用 .pen，只通过支持的 Pencil 工具读写。
+采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。
+
+### Penpot 评审留档与恢复
+
+1. **源稿。** 在 Penpot 下载完整的 `.penpot`，原样装入 ZIP。将 ZIP 和评审说明 `README.md` 保存在 `docs/assets/design-reviews/<任务>/<评审版本>/`，由 MVP 对应任务或专题引用。外层 ZIP 采用仓库现有二进制格式，包内保留原始文件名和字节。
+2. **预览。** 从同版源稿导出原尺寸 PNG，放在评审目录的 `previews/`。在说明中标注画板、视口、成功与失败状态、焦点和评审结论。QEMU 和宿主的实测证据继续按原验收入口保存。
+3. **恢复。** 首次归档或源稿换版时，从 ZIP 解包后在本机 Penpot 的项目菜单导入 `.penpot` 为独立副本。按说明核对画板、尺寸、文案、字体、布局与关键状态。有组件引用或可点击原型时，分别核对引用和代表路径。在说明中记录原始 `.penpot` 文件名与 SHA-256、导出和导入的 Penpot 版本、验证范围、结果及差异。
+
+源稿与预览使用合成数据。评审时标明可从仓库取得的版本及恢复需要的字体、素材或共享组件来源。设计稿留证与真实 QEMU 的键盘、指针、输入隔离及文件操作验收分别记录。
 
 UI 状态随着真实行为扩展，优先可读性、焦点、错误、长内容与资源上限。产品语言与文档语言分别处理，英文界面不允许损坏 UTF-8 路径。
 
@@ -235,3 +480,9 @@ UI 状态随着真实行为扩展，优先可读性、焦点、错误、长内�
 README 稳定定位；AGENTS / CLAUDE 启动级规则；产品 / MVP 专题维护正式契约；current 只记当前能力、阻塞、下一步；月度 devlog 保存过程；ADR 保存关键决定。具体职责见[文档导航](../README.md)。
 
 提交遵循[仓库治理](../governance/repository-governance.md)，授权与清理遵循[协作规则](../governance/agent-collaboration.md)。交付写最终结果、实际证据、未验证项、风险和仓库状态；不把静态检查或宿主演示扩大成产品完成。
+
+## 二进制资产门禁
+
+本仓采用 [Radish 系列资产规则 v1](https://github.com/RadishIntelligence/.github/tree/main/asset-policy/v1)。单个二进制超过 5 MiB 时须登记例外，新增二进制合计超过 10 MiB 时提示复核。本仓的输出路径和例外以 [policy.tsv](../../.radish-assets/policy.tsv) 为准。
+
+新克隆在仓库根目录运行 `git config --local core.hooksPath .githooks` 启用本地钩子。PR 检查会核对新增提交中的资产。可用 `bash .radish-assets/check.sh --staged` 检查暂存区。

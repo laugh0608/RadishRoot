@@ -18,6 +18,8 @@ use x86_64::{
         Size4KiB, Translate,
     },
 };
+mod history;
+pub use history::input_history;
 mod surface;
 pub use surface::Display;
 const MMIO_BASE: u64 = 0xffffc00000000000;
@@ -271,6 +273,10 @@ pub fn map_hpet(base: u64, regions: &[Region]) -> Result<usize, &'static str> {
 }
 pub fn stats() -> radishroot_kernel::runtime_contract::MemoryStats {
     MEMORY.lock().frames.stats()
+}
+
+pub fn query_stats() -> [radishroot_kernel::runtime_contract::MemoryStats; 2] {
+    [stats(), crate::heap::stats()]
 }
 /// 本内核静态 IST 的首个独占页改成 guard。不能传任意地址或解除 HHDM / 页表映射。
 pub unsafe fn guard_stack(address: u64) -> Result<(), &'static str> {
@@ -619,10 +625,56 @@ pub fn quarantine_request() -> Result<Quarantine, &'static str> {
         allocation_rejected,
     })
 }
+/// 丢弃未完成请求的 bounce 页。复位可以中断任何长度的传输，绝不回拷。
+///
+/// # Safety
+/// 调用者必须已确认设备状态读回为零并关闭 PCI bus master。原始请求缓冲仍独占且存活，
+/// 此时没有其他持有队列的调用者，后续不得再使用该设备或通过 VirtQueue 完成本次请求。
+pub unsafe fn discard_reset_request() -> Result<(), &'static str> {
+    let mut m = MEMORY.lock();
+    if !m.device_enabled || m.request != RequestState::Quarantined {
+        return Err("DMA_REQUEST_STATE");
+    }
+    for index in 0..m.shared.len() {
+        if let Some(shared) = m.shared[index] {
+            m.ledger
+                .stopped(shared.token)
+                .map_err(|_| "DMA_RESET_STATE")?;
+            m.ledger
+                .release(shared.token)
+                .map_err(|_| "DMA_RESET_RELEASE")?;
+            m.frames
+                .release(shared.block)
+                .map_err(|_| "DMA_RESET_FRAME")?;
+            m.shared[index] = None;
+        }
+    }
+    m.request = RequestState::Idle;
+    m.device_enabled = false;
+    Ok(())
+}
 pub fn allocations() -> (usize, usize) {
     let m = MEMORY.lock();
     (
         m.blocks.iter().flatten().count(),
         m.shared.iter().flatten().count(),
+    )
+}
+#[cfg(feature = "boot-test")]
+pub fn dma_pages() -> (usize, usize) {
+    let memory = MEMORY.lock();
+    (
+        memory
+            .blocks
+            .iter()
+            .flatten()
+            .map(|block| block.pages)
+            .sum(),
+        memory
+            .shared
+            .iter()
+            .flatten()
+            .map(|share| share.block.pages)
+            .sum(),
     )
 }

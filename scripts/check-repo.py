@@ -16,6 +16,7 @@ REQUIRED = (
     'CODE_OF_CONDUCT.md', '.editorconfig', '.gitattributes', '.gitignore',
     'docs/README.md', 'docs/status/current.md', 'docs/product-plan.md',
     'docs/mvp-plan.md', 'docs/development/standards.md',
+    'docs/architecture/architecture-map.html', 'scripts/sync-architecture-map.py',
     'docs/governance/agent-collaboration.md',
     'docs/governance/repository-governance.md',
     'docs/governance/licensing-and-sources.md',
@@ -141,7 +142,15 @@ def check_contract(root):
     need('set(needs) == {"repo-hygiene", "rust-checks"} and all(job.get("result") == "success" for job in needs.values())' in step['run'], 'aggregate success-only contract drift')
     component = jobs['repo-hygiene']
     need(component['name'] == 'Repo Hygiene', 'component name drift')
-    checkout, check, tests = component['steps']
+    checkout, assets, check, tests = component['steps']
+    need(assets == {
+        'name': 'Check binary asset policy',
+        'if': "github.event_name == 'pull_request'",
+        'shell': 'bash',
+        'env': {'RADISH_ASSET_BASE': '${{ github.event.pull_request.base.sha }}',
+                'RADISH_ASSET_HEAD': '${{ github.event.pull_request.head.sha }}'},
+        'run': 'bash .radish-assets/check.sh --range "$RADISH_ASSET_BASE" "$RADISH_ASSET_HEAD"',
+    }, 'binary asset range or PR condition drift')
     need(checkout['uses'] == 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683', 'checkout pin drift')
     need(checkout['with'] == {'fetch-depth': 0, 'persist-credentials': False}, 'candidate checkout/credentials drift')
     need(check['env'] == {'BASE_SHA': '${{ github.event.pull_request.base.sha }}'}, 'PR base binding drift')
@@ -159,7 +168,8 @@ def check_contract(root):
         need(type(job['timeout-minutes']) is int and job['timeout-minutes'] == timeouts.get(name), 'job timeout missing/invalid')
         need(not any(k in job for k in ('continue-on-error', 'permissions', 'environment')), 'job bypass/permissions/deployment drift')
         for step in job['steps']:
-            need(not any(k in step for k in ('if', 'continue-on-error')), 'step can skip/ignore failure')
+            need('continue-on-error' not in step and ('if' not in step or step is assets),
+                 'step can skip/ignore failure')
     need('if' not in component, 'component can be skipped')
     need(json.loads((root / '.github/ISSUE_TEMPLATE/config.yml').read_text()) == {'blank_issues_enabled': False}, 'issue routing drift')
     attributes = (root / '.gitattributes').read_text().splitlines()
@@ -222,6 +232,10 @@ def check_repository(root, base_ref=None):
         errors.extend(check_contract(root))
     except (KeyError, ValueError, TypeError, IndexError) as exc:
         errors.append(f'invalid governance contract: {exc}')
+    map_check = subprocess.run([sys.executable, str(root / 'scripts/sync-architecture-map.py')],
+                               capture_output=True, text=True)
+    if map_check.returncode:
+        errors.append(map_check.stderr.strip() or 'architecture map check failed')
     if has_git:
         for args in (('diff', '--check'), ('diff', '--cached', '--check')):
             try:

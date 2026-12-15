@@ -1,7 +1,25 @@
 //! 真实键鼠驱动工作台，宿主用实际输入记录和同一只读盘重放；独立像素另行核对。
+pub(super) mod at06;
+pub(super) mod at07;
+pub(super) mod at08;
+pub(super) mod at17;
+pub(super) mod at18;
+pub(super) mod at21;
 mod cases;
+pub(super) mod copy_progress;
+mod demo;
+pub(super) mod device_timeout;
+pub(super) mod history;
 mod link;
+pub(super) mod measurement;
 mod power;
+pub(super) mod previews;
+pub(super) mod queries;
+pub(super) mod recovery;
+pub(super) mod storage_faults;
+pub(super) mod system_status;
+pub(super) mod transfers;
+pub(super) mod write_failures;
 use crate::{
     error::{Error, Result},
     process::{self, Runner},
@@ -11,10 +29,12 @@ use crate::{
     vm_graphics::read_serial,
 };
 pub use cases::execute;
+pub(super) use demo::DemoBoot;
+pub use demo::execute as execute_demo;
 pub use link::execute as execute_link;
 pub use power::CASES as POWER_CASES;
 pub use power::execute as execute_power;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -25,8 +45,42 @@ use std::{
 fn bad(s: impl Into<String>) -> Error {
     Error::new("workbench-contract", s)
 }
+fn json_lines(output: &str, prefix: &str) -> Result<Vec<Value>> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix))
+        .map(|line| serde_json::from_str(line).map_err(|e| bad(e.to_string())))
+        .collect()
+}
+fn boot_id(output: &str) -> Result<[u8; 16]> {
+    let startup = output
+        .lines()
+        .find(|line| line.starts_with("RR:CONSOLE:READY "))
+        .ok_or_else(|| bad("missing console startup"))?;
+    let facts = fields(startup)?;
+    u128::from_str_radix(
+        facts
+            .get("boot_id")
+            .ok_or_else(|| bad("missing boot identity"))?,
+        16,
+    )
+    .map(u128::to_be_bytes)
+    .map_err(|_| bad("invalid boot identity"))
+}
+
+fn last_frame(serial: &str) -> Option<&str> {
+    serial
+        .split_inclusive('\n')
+        .rfind(|line| line.ends_with('\n') && line.starts_with("RR:T10:FRAME "))
+        .map(str::trim_end)
+}
+fn key_event(key: &str, down: bool) -> Value {
+    json!({"type":"key","data":{"down":down,"key":{"type":"qcode","data":key}}})
+}
 pub struct Session {
     serial: PathBuf,
+    frame_offset: u64,
+    frame: String,
     socket: PathBuf,
     directory: PathBuf,
     client: Option<Client>,
@@ -37,6 +91,9 @@ pub struct Session {
     deadline: Instant,
     initial: bool,
     power_done: bool,
+    manual_prefill_bytes: usize,
+    pub(super) demo: Option<DemoBoot>,
+    pub(super) recovery: Option<recovery::Boot>,
     pub snapshots: Vec<Snapshot>,
 }
 impl Session {
@@ -51,6 +108,8 @@ impl Session {
     ) -> Self {
         Self {
             serial: serial.into(),
+            frame_offset: 0,
+            frame: String::new(),
             socket: socket.into(),
             directory: directory.into(),
             client: None,
@@ -61,33 +120,64 @@ impl Session {
             deadline: Instant::now() + Duration::from_secs(if gui { 600 } else { 60 }),
             initial: false,
             power_done: false,
+            manual_prefill_bytes: 0,
+            demo: None,
+            recovery: None,
             snapshots: vec![],
         }
     }
-    fn state(&self) -> Result<String> {
-        read_serial(&self.serial)?
-            .split_inclusive('\n')
-            .rfind(|l| l.ends_with('\n') && l.starts_with("RR:T10:FRAME "))
-            .map(|s| s.trim_end().into())
-            .ok_or_else(|| bad("no workbench frame"))
+    fn state(&mut self) -> Result<String> {
+        let fresh = crate::vm_graphics::read_serial_from(&self.serial, self.frame_offset)?;
+        if fresh.contains(":FAIL ") {
+            return Err(bad("guest failure during workbench input"));
+        }
+        self.frame_offset += fresh.len() as u64;
+        if let Some(frame) = last_frame(&fresh) {
+            self.frame = frame.to_owned();
+        }
+        if self.frame.is_empty() {
+            return Err(bad("no workbench frame"));
+        }
+        Ok(self.frame.clone())
     }
-    fn wait(&self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
+    fn wait(&mut self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
         let deadline = (Instant::now() + Duration::from_secs(3)).min(self.deadline);
+        self.wait_until(deadline, predicate)
+    }
+    fn wait_until(
+        &mut self,
+        deadline: Instant,
+        predicate: impl Fn(&str) -> Result<bool>,
+    ) -> Result<String> {
         loop {
-            let serial = read_serial(&self.serial)?;
-            if serial.contains(":FAIL ") {
-                return Err(bad("guest failure during workbench input"));
-            }
-            if let Ok(s) = self.state()
-                && predicate(&s)?
-            {
-                return Ok(s);
+            let state = self.state()?;
+            if predicate(&state)? {
+                return Ok(state);
             }
             if Instant::now() >= deadline {
                 return Err(bad("workbench input deadline"));
             }
             thread::sleep(Duration::from_millis(5));
         }
+    }
+    fn wait_for_focus(&mut self, focus: &str) -> Result<()> {
+        self.wait(|state| Ok(fields(state)?.get("focus") == Some(&focus)))?;
+        Ok(())
+    }
+    fn wait_for_file_count(&mut self, entries: u64) -> Result<()> {
+        self.wait(|state| {
+            let frame = fields(state)?;
+            Ok(number(&frame, "pending")? == 0
+                && number(&frame, "list_ok")? == 1
+                && number(&frame, "entries")? == entries)
+        })?;
+        Ok(())
+    }
+    fn snapshot_file_details(&mut self, name: &str) -> Result<()> {
+        self.click(27, 687)?;
+        self.wait_for_focus("CloseDetails")?;
+        self.snapshot(name)?;
+        self.tap("esc")
     }
     fn send(&mut self, events: serde_json::Value) -> Result<()> {
         self.client
@@ -101,7 +191,7 @@ impl Session {
         let before = fields(&before)?;
         let counter = if down { "events" } else { "releases" };
         let n = number(&before, counter)?;
-        self.send(json!([{"type":"key","data":{"down":down,"key":{"type":"qcode","data":key}}}]))?;
+        self.send(Value::Array(vec![key_event(key, down)]))?;
         self.wait(|s| Ok(number(&fields(s)?, counter)? > n))?;
         Ok(())
     }
@@ -109,18 +199,95 @@ impl Session {
         self.key(key, true)?;
         self.key(key, false)
     }
-    fn command(&mut self, line: &str, count: u64) -> Result<()> {
+    fn repeat_text_key(&mut self, key: &str, mut count: usize) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        // 保持同一个实体键按下。每批最多八个 make，产生至多一轮的十六个 Key/Text 事件。
+        let before = self.state()?;
+        let before = fields(&before)?;
+        let releases = number(&before, "releases")?;
+        let mut events = number(&before, "events")?;
+        while count > 0 {
+            let batch = count.min(8);
+            events += 2 * batch as u64;
+            self.send(Value::Array(
+                (0..batch).map(|_| key_event(key, true)).collect(),
+            ))?;
+            self.wait(|state| {
+                let f = fields(state)?;
+                if number(&f, "resets")? != 0
+                    || number(&f, "events")? > events
+                    || number(&f, "releases")? != releases
+                {
+                    return Err(bad("unexpected keyboard repeat events"));
+                }
+                Ok(number(&f, "events")? == events)
+            })?;
+            count -= batch;
+        }
+        self.key(key, false)
+    }
+    fn type_text(&mut self, line: &str) -> Result<()> {
         for c in line.chars() {
-            let s = c.to_string();
+            let s = c.to_ascii_lowercase().to_string();
             let key = match c {
                 ' ' => "spc",
-                '.' => "dot",
-                '-' => "minus",
+                '.' | '>' => "dot",
+                ',' | '<' => "comma",
+                '-' | '_' => "minus",
                 '/' => "slash",
+                '\'' | '"' => "apostrophe",
+                ':' => "semicolon",
+                '\\' | '|' => "backslash",
+                '=' => "equal",
                 _ => s.as_str(),
             };
+            let shifted = c.is_ascii_uppercase() || matches!(c, '"' | ':' | '|' | '<' | '>' | '_');
+            if shifted {
+                self.key("shift", true)?;
+            }
             self.tap(key)?;
+            if shifted {
+                self.key("shift", false)?;
+            }
         }
+        Ok(())
+    }
+    fn console_input(&self, input: Vec<u8>) -> Result<()> {
+        self.console_input_batched(input, 1)
+    }
+    fn console_input_batched(&self, input: Vec<u8>, batch: usize) -> Result<()> {
+        self.console_input_batched_after(input, batch, 0)
+    }
+    fn console_input_batched_after(
+        &self,
+        input: Vec<u8>,
+        batch: usize,
+        first_seq: usize,
+    ) -> Result<()> {
+        let socket = self
+            .console_socket
+            .as_ref()
+            .ok_or_else(|| bad("external console socket missing"))?;
+        let mut console = crate::vm_shell::Session::for_input(
+            socket,
+            &self.serial,
+            &self.directory,
+            input,
+            first_seq,
+            batch,
+        )?;
+        while !console.poll()? {
+            if Instant::now() >= self.deadline {
+                return Err(bad("external input case deadline"));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+    fn command(&mut self, line: &str, count: u64) -> Result<()> {
+        self.type_text(line)?;
         self.tap("ret")?;
         self.wait(|s| {
             let f = fields(s)?;
@@ -129,6 +296,11 @@ impl Session {
         Ok(())
     }
     fn click(&mut self, x: u64, y: u64) -> Result<()> {
+        self.move_pointer(x, y)?;
+        self.left_button(true)?;
+        self.left_button(false)
+    }
+    fn move_pointer(&mut self, x: u64, y: u64) -> Result<()> {
         loop {
             let s = self.state()?;
             let f = fields(&s)?;
@@ -145,15 +317,19 @@ impl Session {
                     && number(&f, "y")? == (sy as i64 + dy) as u64)
             })?;
         }
-        self.send(json!([{"type":"btn","data":{"button":"left","down":true}}]))?;
-        self.wait(|s| Ok(number(&fields(s)?, "left")? == 1))?;
-        self.send(json!([{"type":"btn","data":{"button":"left","down":false}}]))?;
-        self.wait(|s| Ok(number(&fields(s)?, "left")? == 0))?;
+        Ok(())
+    }
+    fn left_button(&mut self, down: bool) -> Result<()> {
+        self.send(json!([{"type":"btn","data":{"button":"left","down":down}}]))?;
+        self.wait(|s| Ok(number(&fields(s)?, "left")? == u64::from(down)))?;
         Ok(())
     }
     fn snapshot(&mut self, name: &str) -> Result<()> {
         let serial = read_serial(&self.serial)?;
-        let frame = self.state()?;
+        let frame = last_frame(&serial).ok_or_else(|| bad("no workbench frame"))?;
+        self.snapshot_at(name, &serial, frame)
+    }
+    fn snapshot_at(&mut self, name: &str, serial: &str, frame: &str) -> Result<()> {
         let path = self.directory.join(format!("{name}.ppm"));
         if path.exists() {
             return Err(bad("screenshot exists"));
@@ -176,13 +352,14 @@ impl Session {
             .execute("screendump", json!({"filename":path,"format":"ppm"}))?;
         self.snapshots.push(Snapshot {
             name: name.into(),
-            frame,
+            frame: frame.into(),
             path,
         });
         Ok(())
     }
     pub fn poll(&mut self) -> Result<bool> {
-        if Instant::now() >= self.deadline {
+        // 人工演示由进程监视器统一计时，超时保留 124 及进程回收证据。
+        if !(self.gui && self.demo.is_some()) && Instant::now() >= self.deadline {
             return Err(bad("workbench case deadline"));
         }
         let serial = read_serial(&self.serial)?;
@@ -198,21 +375,71 @@ impl Session {
         if !serial.contains("RR:T10:READY ") || self.client.is_none() {
             return Ok(false);
         }
-        let Ok(state) = self.state() else {
+        let Some(state) = last_frame(&serial) else {
             return Ok(false);
         };
-        if number(&fields(&state)?, "pending")? != 0 {
+        if number(&fields(state)?, "pending")? != 0 {
             return Ok(false);
         }
         if !self.initial {
-            self.snapshot("workbench-initial")?;
+            self.snapshot_at("workbench-initial", &serial, state)?;
             self.initial = true;
+            if self.gui
+                && let Some(demo) = &self.demo
+            {
+                demo::manual::prompt(demo);
+            }
+        }
+        if self.demo.is_some() {
+            return self.demo_poll(&serial, state);
+        }
+        if let Some(recovery) = self.recovery {
+            return self.recovery_poll(recovery);
+        }
+        if at08::is_directory_case(&self.mode) {
+            return self.directory_poll(state);
+        }
+        if history::is_case(&self.mode) {
+            return self.history_poll(state);
+        }
+        if self.mode == previews::MODE {
+            return self.preview_poll(state);
+        }
+        if self.mode == queries::MODE {
+            return self.query_poll(state);
+        }
+        if system_status::is_case(&self.mode) {
+            return self.system_status_poll(state);
+        }
+        if storage_faults::is_case(&self.mode) {
+            return self.storage_fault_poll();
+        }
+        if write_failures::is_case(&self.mode) {
+            return self.write_failure_poll();
+        }
+        if device_timeout::is_case(&self.mode) {
+            return self.device_timeout_poll();
+        }
+        if at21::is_case(&self.mode) {
+            return self.power_cycle_poll(&serial);
+        }
+        if self.mode == at17::MODE {
+            return self.resource_cycles_poll();
+        }
+        if let Some(phase) = at18::Phase::from_mode(&self.mode) {
+            return self.latency_poll(phase);
+        }
+        if self.mode == copy_progress::MODE {
+            return self.copy_progress_poll();
+        }
+        if transfers::is_transfer_case(&self.mode) {
+            return self.transfer_poll(state);
         }
         if self.mode.starts_with("t12-") {
             return self.power_poll();
         }
         if self.gui {
-            let f = fields(&state)?;
+            let f = fields(state)?;
             if number(&f, "releases")? < 2
                 || number(&f, "button_releases")? < 1
                 || number(&f, "results")? < 1
@@ -222,6 +449,12 @@ impl Session {
             self.snapshot("workbench-window")?;
         } else if self.mode.starts_with("t11-") {
             self.link_steps()?;
+        } else if self.mode == at06::MODE {
+            self.at06_steps()?;
+        } else if self.mode == at07::MODE {
+            self.at07_steps()?;
+        } else if self.mode == measurement::MODE {
+            self.measurement_steps()?;
         } else if !self.mode.is_empty() {
             self.case_steps()?;
         } else if self.full {
@@ -260,14 +493,14 @@ impl Session {
         Ok(true)
     }
 }
-fn independent(image: &Ppm, frame: &str) -> Result<()> {
+fn independent(image: &Ppm, frame: &str, expected: (usize, usize)) -> Result<()> {
     let f = fields(frame)?;
     let (w, h) = (
         number(&f, "width")? as usize,
         number(&f, "height")? as usize,
     );
     let (x, y) = (number(&f, "x")? as usize, number(&f, "y")? as usize);
-    if (w, h) != (1024, 768) || image.width != w || image.height != h || x >= w || y >= h {
+    if (w, h) != expected || image.width != w || image.height != h || x >= w || y >= h {
         return Err(bad("workbench screenshot geometry"));
     }
     let pixel = |x: usize, y: usize| &image.pixels[(y * w + x) * 3..(y * w + x) * 3 + 3];
@@ -297,26 +530,120 @@ pub fn verify(
     mut session: Session,
     output: &str,
 ) -> Result<()> {
-    validate(output, session.full && session.mode.is_empty(), session.gui)?;
-    if session.mode.starts_with("t12-") {
-        power::validate(output, &session.mode)?;
-        if !power::failure(&session.mode) {
-            session
-                .client
-                .as_mut()
-                .ok_or_else(|| bad("missing QMP exit observer"))?
-                .guest_exit(if session.mode == "t12-reboot" {
-                    "guest-reset"
-                } else {
-                    "guest-shutdown"
-                })?;
-            runner.record("power_exit=natural qmp_guest_reason=verified")?;
-        }
+    let exit_reason = if session.demo.is_some()
+        || session.recovery.is_some()
+        || at08::is_directory_case(&session.mode)
+        || history::is_case(&session.mode)
+        || session.mode == previews::MODE
+        || session.mode == queries::MODE
+        || at18::Phase::from_mode(&session.mode).is_some()
+        || session.mode == at21::NORMAL
+        || session.mode == at17::MODE
+        || session.mode == copy_progress::MODE
+        || session.mode == system_status::READ_ONLY
+        || session.mode == storage_faults::PRIMARY
+        || transfers::normal_shutdown(&session.mode)
+    {
+        Some("guest-shutdown")
+    } else if session.mode.starts_with("t12-") && !power::failure(&session.mode) {
+        Some(if session.mode == "t12-reboot" {
+            "guest-reset"
+        } else {
+            "guest-shutdown"
+        })
+    } else {
+        None
+    };
+    if let Some(reason) = exit_reason {
+        session
+            .client
+            .as_mut()
+            .ok_or_else(|| bad("missing QMP exit observer"))?
+            .guest_exit(reason)?;
+        runner.record("power_exit=natural qmp_guest_reason=verified")?;
     }
-    if session.mode.starts_with("t12-") {
-        // T12 独立验证器已核对同步 / 停机 / 平台与自然退出。
+    let full = session.full && session.mode.is_empty();
+    let input = match &session.demo {
+        Some(DemoBoot::Reopen { .. }) if session.gui => InputEvidence::Keyboard,
+        Some(_) => InputEvidence::KeyboardAndPointer,
+        _ if matches!(session.recovery, Some(recovery::Boot::Reopen { .. })) => {
+            InputEvidence::Keyboard
+        }
+        _ if session.mode == device_timeout::UNCONFIRMED => InputEvidence::Keyboard,
+        _ if matches!(session.mode.as_str(), copy_progress::MODE | at17::MODE) => {
+            InputEvidence::Keyboard
+        }
+        _ if storage_faults::is_case(&session.mode) && session.mode != storage_faults::BOTH => {
+            InputEvidence::Keyboard
+        }
+        _ if full
+            || session.gui
+            || session.recovery.is_some()
+            || session.mode == history::MODE
+            || session.mode == previews::MODE
+            || session.mode == queries::MODE
+            || system_status::is_case(&session.mode)
+            || session.mode == storage_faults::BOTH
+            || write_failures::is_case(&session.mode)
+            || session.mode == device_timeout::TIMEOUT
+            || session.mode == at07::MODE
+            || at08::is_directory_case(&session.mode) =>
+        {
+            InputEvidence::KeyboardAndPointer
+        }
+        _ if session.mode == history::RECOVERY => InputEvidence::Keyboard,
+        _ if transfers::is_transfer_case(&session.mode) => InputEvidence::KeyboardAndPointer,
+        _ if session.mode == measurement::MODE
+            || at18::Phase::from_mode(&session.mode).is_some() =>
+        {
+            InputEvidence::Keyboard
+        }
+        _ => InputEvidence::None,
+    };
+    validate(output, full, input)?;
+    if let Some(demo) = &session.demo {
+        if session.gui {
+            demo::manual::verify(demo, directory, &session.snapshots)?;
+        }
+        demo::validate(output, demo, boot, session.gui, &session.snapshots)?;
+    } else if let Some(recovery) = session.recovery {
+        recovery::validate(output, boot, &session.snapshots, recovery)?;
+    } else if session.mode.starts_with("t12-") {
+        power::validate(output, &session.mode)?;
     } else if session.mode.starts_with("t11-") {
         link::validate(output, &session.mode)?;
+    } else if session.mode == at06::MODE {
+        at06::validate_input(output, boot, &session.snapshots)?;
+    } else if session.mode == at07::MODE {
+        at07::validate(output, &session.snapshots)?;
+    } else if at08::is_directory_case(&session.mode) {
+        at08::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if history::is_case(&session.mode) {
+        history::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if session.mode == previews::MODE {
+        previews::validate(output, boot, &session.snapshots)?;
+    } else if session.mode == queries::MODE {
+        queries::validate(directory, output, boot, &session.snapshots)?;
+    } else if system_status::is_case(&session.mode) {
+        system_status::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if storage_faults::is_case(&session.mode) {
+        storage_faults::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if write_failures::is_case(&session.mode) {
+        write_failures::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if device_timeout::is_case(&session.mode) {
+        device_timeout::validate(output, boot, &session.snapshots, &session.mode)?;
+    } else if session.mode == copy_progress::MODE {
+        copy_progress::validate(output, boot, &session.snapshots)?;
+    } else if transfers::is_transfer_case(&session.mode) {
+        transfers::validate(output, &session.mode, boot, &session.snapshots)?;
+    } else if at21::is_case(&session.mode) {
+        at21::validate(output, boot, &session.mode)?;
+    } else if session.mode == at17::MODE {
+        at17::validate(directory, output, boot)?;
+    } else if let Some(phase) = at18::Phase::from_mode(&session.mode) {
+        at18::validate(output, boot, &session.snapshots, phase)?;
+    } else if session.mode == measurement::MODE {
+        measurement::verify_frames(&session.snapshots)?;
     } else if !session.mode.is_empty() {
         cases::validate(output, &session.mode)?;
     }
@@ -330,10 +657,28 @@ pub fn verify(
         return Err(bad("workbench ready identity"));
     }
     let mut report = vec![];
+    let geometry = if history::is_case(&session.mode) {
+        (1440, 900)
+    } else {
+        (1024, 768)
+    };
     for snapshot in session.snapshots {
         let image = Ppm::read(&snapshot.path)?;
-        independent(&image, &snapshot.frame)?;
-        let compare_host = session.mode.is_empty() || session.mode == "t10-pages";
+        independent(&image, &snapshot.frame, geometry)?;
+        let compare_host = session.demo.is_none()
+            && (matches!(
+                session.mode.as_str(),
+                "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE | queries::MODE
+            ) || system_status::replayable(&session.mode, &snapshot.name));
+        if session.mode == at07::MODE {
+            at07::pixels(&image, &snapshot.name)?;
+        }
+        if at08::is_directory_case(&session.mode) {
+            at08::pixels(&image, &snapshot.name)?;
+        }
+        if transfers::is_transfer_case(&session.mode) {
+            transfers::pixels(&image, &snapshot.name)?;
+        }
         if compare_host {
             let dir = process::unique_directory(directory, "workbench-host")?;
             runner.run(
@@ -366,7 +711,7 @@ pub fn verify(
         let x = number(&f, "x")? as usize;
         let y = number(&f, "y")? as usize;
         damaged.pixels[(y * image.width + x) * 3] ^= 1;
-        if independent(&damaged, &snapshot.frame).is_ok() {
+        if independent(&damaged, &snapshot.frame, geometry).is_ok() {
             return Err(bad("damaged workbench screenshot accepted"));
         }
         crate::digest(&snapshot.path, runner)?;
@@ -379,7 +724,13 @@ pub fn verify(
     Ok(())
 }
 
-fn validate(output: &str, full: bool, gui: bool) -> Result<()> {
+enum InputEvidence {
+    None,
+    Keyboard,
+    KeyboardAndPointer,
+}
+
+fn validate(output: &str, full: bool, input: InputEvidence) -> Result<()> {
     let frames = output
         .lines()
         .filter(|l| l.starts_with("RR:T10:FRAME "))
@@ -395,7 +746,7 @@ fn validate(output: &str, full: bool, gui: bool) -> Result<()> {
             || number(f, "events")? < events
             || number(f, "releases")? < releases
             || number(f, "heap")? > 1024 * 1024
-            || number(f, "entries")? > 32
+            || number(f, "entries")? > 200
             || number(f, "results")? > 16
         {
             return Err(bad("workbench frame sequence / budget"));
@@ -442,8 +793,43 @@ fn validate(output: &str, full: bool, gui: bool) -> Result<()> {
             ));
         }
     }
-    if (full || gui) && (releases < 2 || number(frames.last().unwrap(), "button_releases")? < 1) {
-        return Err(bad("missing actual keyboard / pointer release"));
+    if !matches!(input, InputEvidence::None) && releases < 2 {
+        return Err(bad("missing actual keyboard release"));
+    }
+    if matches!(input, InputEvidence::KeyboardAndPointer)
+        && number(frames.last().unwrap(), "button_releases")? < 1
+    {
+        return Err(bad("missing actual pointer release"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_only_reopen_requires_keys_while_pointer_check_stays_strict() {
+        let initial = "RR:T10:FRAME generation=1 events=0 releases=0 button_releases=0 heap=0 entries=0 results=0";
+        let keyboard = "RR:T10:FRAME generation=2 events=4 releases=2 button_releases=0 heap=0 entries=1 results=1";
+        let no_input = "RR:T10:FRAME generation=2 events=0 releases=0 button_releases=0 heap=0 entries=1 results=0";
+        let output = format!("{initial}\n{keyboard}\n");
+        validate(&output, false, InputEvidence::Keyboard).unwrap();
+        assert_eq!(
+            validate(&output, false, InputEvidence::KeyboardAndPointer)
+                .unwrap_err()
+                .detail,
+            "missing actual pointer release"
+        );
+        assert_eq!(
+            validate(
+                &format!("{initial}\n{no_input}\n"),
+                false,
+                InputEvidence::Keyboard
+            )
+            .unwrap_err()
+            .detail,
+            "missing actual keyboard release"
+        );
+    }
 }

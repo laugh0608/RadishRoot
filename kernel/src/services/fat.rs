@@ -7,9 +7,12 @@ use crate::storage::{
 use alloc::vec;
 use fatfs::{FileSystem, FsOptions, Read, Seek, SeekFrom, Write};
 
+mod writes;
+use writes::Payload;
+
 pub struct FatBackend<'a, D: BlockDevice> {
     pub(super) device: &'a mut D,
-    layout: gpt::Layout,
+    layout: Result<gpt::Layout, gpt::Error>,
     #[cfg(any(test, feature = "boot-test"))]
     failure: Option<Stage>,
     #[cfg(any(test, feature = "boot-test"))]
@@ -17,6 +20,9 @@ pub struct FatBackend<'a, D: BlockDevice> {
 }
 impl<'a, D: BlockDevice> FatBackend<'a, D> {
     pub fn new(device: &'a mut D, layout: gpt::Layout) -> Self {
+        Self::from_gpt(device, Ok(layout))
+    }
+    pub fn from_gpt(device: &'a mut D, layout: Result<gpt::Layout, gpt::Error>) -> Self {
         Self {
             device,
             layout,
@@ -63,15 +69,76 @@ fn enter(progress: &mut Progress, state: &State, stage: Stage, phase: Phase, flu
     );
     state.phase(phase);
 }
-impl<D: BlockDevice> Backend for FatBackend<'_, D> {
-    fn volume(&self) -> VolumeInfo {
-        VolumeInfo {
-            id: VolumeId(self.layout.data_guid.to_bytes()),
-            capacity_bytes: self.layout.data().1 * 512,
-            read_only: self.device.info().readonly || self.layout.readonly(),
-            flush_support: self.device.info().flush,
-            mount_state: MountState::Unchecked,
+impl<D: BlockDevice> FatBackend<'_, D> {
+    fn check_copy_identity(
+        &mut self,
+        layout: &gpt::Layout,
+        source: &Path,
+        destination: &Path,
+        state: &State,
+        progress: &mut Progress,
+    ) -> Result<(), Cause> {
+        enter(progress, state, Stage::Mount, Phase::Mount, false);
+        let partition = Partition::open(self.device, layout).map_err(Cause::Block)?;
+        let mut stream = Stream::new(partition.read_only(), state);
+        let fs = FileSystem::new(&mut stream, FsOptions::new()).map_err(error)?;
+        if fs.fat_type() != fatfs::FatType::Fat32 {
+            state.fail(stream::Cause::Aborted, 0);
+            return Err(Cause::Fat(FatCause::Corrupt));
         }
+        progress.mounted = true;
+        progress.completed();
+        enter(progress, state, Stage::CheckTarget, Phase::Read, false);
+        let result = (|| {
+            let root = fs.root_dir();
+            drop(root.open_file(source.relative()).map_err(error)?);
+            drop(root.open_file(destination.relative()).map_err(error)?);
+            // 两个普通文件均已确认存在。锁定库按目录表项地址比较：同项返回 Ok，异项拒绝。
+            // 单 BSP 独占保证探测与写入之间没有其他修改者。探测挂载只能读盘。
+            match root.rename(source.relative(), &root, destination.relative()) {
+                Ok(()) => Err(Cause::Contract(Code::SameFile)),
+                Err(fatfs::Error::AlreadyExists) => Ok(()),
+                Err(cause) => Err(error(cause)),
+            }
+        })();
+        if let Err(cause) = result {
+            let cause = state.first_error().map_or(cause, Cause::Stream);
+            state.fail(stream::Cause::Aborted, 0);
+            return Err(cause);
+        }
+        fs.unmount().map_err(error)?;
+        state.check().map_err(Cause::Stream)?;
+        progress.completed();
+        Ok(())
+    }
+}
+
+impl<D: BlockDevice> Backend for FatBackend<'_, D> {
+    fn disk(&self) -> Option<DiskInfo> {
+        let layout = self.layout.ok()?;
+        let info = self.device.info();
+        Some(DiskInfo {
+            id: DiskId(layout.disk_guid.to_bytes()),
+            capacity_bytes: info
+                .sectors
+                .checked_mul(crate::storage::block::SECTOR as u64),
+            read_only: info.readonly,
+            flush_support: info.flush,
+        })
+    }
+
+    fn volume(&self) -> Result<VolumeInfo, gpt::Error> {
+        let layout = self.layout?;
+        let info = self.device.info();
+        Ok(VolumeInfo {
+            id: VolumeId(layout.data_guid.to_bytes()),
+            capacity_bytes: layout.data().1 * 512,
+            read_only: info.readonly || layout.readonly(),
+            flush_support: info.flush,
+            mount_state: MountState::Unchecked,
+            gpt_primary_issue: layout.primary_issue,
+            gpt_backup_issue: layout.backup_issue,
+        })
     }
     fn run(
         &mut self,
@@ -79,9 +146,27 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
         request: BackendRequest<'_>,
         progress: &mut Progress,
     ) -> Result<Data, Cause> {
+        self.run_with_checkpoints(path, request, progress, &mut |_| ())
+    }
+
+    fn run_with_checkpoints(
+        &mut self,
+        path: &Path,
+        request: BackendRequest<'_>,
+        progress: &mut Progress,
+        checkpoint: &mut dyn FnMut(&mut Progress),
+    ) -> Result<Data, Cause> {
+        let layout = self.layout.map_err(Cause::Gpt)?;
         let syncing = matches!(request, BackendRequest::Sync);
-        let writing = matches!(request, BackendRequest::CreateText(_))
-            || (syncing && !self.volume().read_only);
+        let writing = matches!(
+            request,
+            BackendRequest::CreateText(_)
+                | BackendRequest::OverwriteText(_)
+                | BackendRequest::CreateDirectory
+                | BackendRequest::Remove
+                | BackendRequest::Rename { .. }
+                | BackendRequest::Copy { .. }
+        ) || (syncing && !(self.device.info().readonly || layout.readonly()));
         let state = State::default();
         #[cfg(any(test, feature = "boot-test"))]
         let failure = if syncing {
@@ -91,8 +176,15 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
         } else {
             None
         };
+        if let BackendRequest::Copy {
+            source,
+            overwrite: true,
+        } = request
+        {
+            self.check_copy_identity(&layout, source, path, &state, progress)?;
+        }
         enter(progress, &state, Stage::Mount, Phase::Mount, false);
-        let partition = Partition::open(self.device, &self.layout).map_err(Cause::Block)?;
+        let partition = Partition::open(self.device, &layout).map_err(Cause::Block)?;
         let mut stream = Stream::new(
             if writing {
                 partition
@@ -116,7 +208,10 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
             let root = fs.root_dir();
             let data = match request {
                 BackendRequest::Sync => Data::Synced,
-                BackendRequest::List { offset } => {
+                BackendRequest::List {
+                    offset,
+                    target_name,
+                } => {
                     enter(progress, &state, Stage::List, Phase::Read, false);
                     let dir = if path.is_root() {
                         root
@@ -126,6 +221,7 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                     let mut entries = Vec::new();
                     let mut position = 0u32;
                     let mut next = None;
+                    let mut matched = None;
                     for (scanned, entry) in dir.iter().enumerate() {
                         if scanned >= MAX_ENTRIES as usize {
                             return Err(Cause::Contract(Code::ResourceLimit));
@@ -143,6 +239,16 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                                 next = Some(position);
                                 break;
                             }
+                            if let Some(target) = target_name
+                                && matched.is_none()
+                                && fat::matches_entry_name(&e, &name, target)
+                                    .map_err(|err| Cause::Path(super::path::PathError::Name(err)))?
+                            {
+                                matched = Some(entries.len());
+                            }
+                            entries
+                                .try_reserve(1)
+                                .map_err(|_| Cause::Contract(Code::ResourceLimit))?;
                             entries.push(RawEntry {
                                 name,
                                 kind: if e.is_dir() {
@@ -158,66 +264,106 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
                     if position < offset {
                         return Err(Cause::Contract(Code::InvalidArgument));
                     }
-                    Data::List { entries, next }
+                    Data::List {
+                        entries,
+                        next,
+                        matched,
+                    }
                 }
                 BackendRequest::Read { offset, limit } => {
                     enter(progress, &state, Stage::Read, Phase::Read, false);
                     let mut file = root.open_file(path.relative()).map_err(error)?;
-                    // fatfs 将越过 EOF 的 seek 截至 EOF，因此必须先独立取得大小并校验 offset。
-                    let length = file.seek(SeekFrom::End(0)).map_err(error)?;
-                    if offset > length {
-                        return Err(Cause::Contract(Code::InvalidArgument));
-                    }
-                    file.seek(SeekFrom::Start(offset)).map_err(error)?;
-                    let count = (length - offset).min(limit as u64) as usize;
-                    let mut bytes = vec![0; count];
-                    file.read_exact(&mut bytes).map_err(error)?;
-                    Data::Read {
-                        bytes,
-                        eof: offset + count as u64 == length,
+                    if offset == 0 {
+                        let mut bytes = vec![0; limit];
+                        let mut count = 0;
+                        while count < limit {
+                            let read = file.read(&mut bytes[count..]).map_err(error)?;
+                            if read == 0 {
+                                break;
+                            }
+                            count += read;
+                        }
+                        bytes.truncate(count);
+                        // SeekFrom::End 会遍历整个簇链。定位到样本后一字节以判定 EOF，
+                        // 只检查样本边界的簇链，不从文件中额外读取数据字节。
+                        let boundary = count as u64;
+                        let next = file.seek(SeekFrom::Start(boundary + 1)).map_err(error)?;
+                        if next < boundary || (count < limit && next > boundary) {
+                            return Err(Cause::Fat(FatCause::UnexpectedEof));
+                        }
+                        bytes.shrink_to_fit();
+                        Data::Read {
+                            bytes,
+                            eof: next == boundary,
+                        }
+                    } else {
+                        // fatfs 将越过 EOF 的 seek 截至 EOF，先校验非零偏移。
+                        let length = file.seek(SeekFrom::End(0)).map_err(error)?;
+                        if offset > length {
+                            return Err(Cause::Contract(Code::InvalidArgument));
+                        }
+                        file.seek(SeekFrom::Start(offset)).map_err(error)?;
+                        let count = (length - offset).min(limit as u64) as usize;
+                        let mut bytes = vec![0; count];
+                        file.read_exact(&mut bytes).map_err(error)?;
+                        Data::Read {
+                            bytes,
+                            eof: offset + count as u64 == length,
+                        }
                     }
                 }
-                BackendRequest::CreateText(text) => {
-                    enter(progress, &state, Stage::Create, Phase::Create, false);
-                    let mut file = match fat::create_new(&root, path.relative()) {
-                        Ok(f) => f,
-                        Err(e) => {
-                            let cause = state.first_error().map_or_else(|| error(e), Cause::Stream);
-                            state.fail(stream::Cause::Aborted, 0);
-                            return Err(cause);
-                        }
-                    };
-                    progress.record.partial_effect.created = true;
-                    progress.completed();
-                    // 所有文件错误在 file Drop 之前锁存；保留原始 FAT 错误。
-                    let write_result = (|| {
-                        enter(progress, &state, Stage::Write, Phase::Write, false);
-                        while progress.record.partial_effect.written_bytes < text.len() {
-                            let at = progress.record.partial_effect.written_bytes;
-                            let n = file.write(&text.as_bytes()[at..]).map_err(error)?;
-                            if n == 0 {
-                                return Err(Cause::Fat(FatCause::WriteZero));
-                            }
-                            progress.record.partial_effect.written_bytes += n;
-                        }
-                        progress.completed();
-                        enter(progress, &state, Stage::FileSync, Phase::FileSync, true);
-                        #[cfg(any(test, feature = "boot-test"))]
-                        if failure == Some(Stage::FileSync) {
-                            state.inject_write_failure();
-                        }
-                        file.flush().map_err(error)?;
-                        state.check().map_err(Cause::Stream)?;
-                        progress.completed();
-                        Ok(())
-                    })();
-                    if write_result.is_err() {
-                        state.fail(stream::Cause::Aborted, 0);
-                    }
-                    drop(file);
-                    write_result?;
+                BackendRequest::LookupFile => {
+                    enter(progress, &state, Stage::Read, Phase::Read, false);
+                    drop(root.open_file(path.relative()).map_err(error)?);
                     state.check().map_err(Cause::Stream)?;
+                    Data::File
+                }
+                BackendRequest::CreateText(text) | BackendRequest::OverwriteText(text) => {
+                    writes::write_payload(
+                        &root,
+                        path,
+                        Payload::Text(text),
+                        matches!(request, BackendRequest::OverwriteText(_)),
+                        writes::WriteSteps {
+                            state: &state,
+                            progress,
+                            checkpoint,
+                            #[cfg(any(test, feature = "boot-test"))]
+                            failure,
+                        },
+                    )?
+                }
+                BackendRequest::Copy { source, overwrite } => writes::write_payload(
+                    &root,
+                    path,
+                    Payload::File(source),
+                    overwrite,
+                    writes::WriteSteps {
+                        state: &state,
+                        progress,
+                        checkpoint,
+                        #[cfg(any(test, feature = "boot-test"))]
+                        failure,
+                    },
+                )?,
+                BackendRequest::CreateDirectory => {
+                    enter(progress, &state, Stage::Create, Phase::Create, false);
+                    fat::create_new_directory(&root, path.relative())
+                        .map_err(|e| state.first_error().map_or_else(|| error(e), Cause::Stream))?;
+                    progress.record.partial_effect.created = true;
                     Data::Created
+                }
+                BackendRequest::Remove => {
+                    enter(progress, &state, Stage::Remove, Phase::Remove, false);
+                    root.remove(path.relative())
+                        .map_err(|e| state.first_error().map_or_else(|| error(e), Cause::Stream))?;
+                    Data::Removed
+                }
+                BackendRequest::Rename { source } => {
+                    enter(progress, &state, Stage::Rename, Phase::Rename, false);
+                    fat::rename_file(&root, source.relative(), path.relative())
+                        .map_err(|e| state.first_error().map_or_else(|| error(e), Cause::Stream))?;
+                    Data::Renamed
                 }
             };
             progress.completed();
@@ -284,7 +430,17 @@ impl<D: BlockDevice> Backend for FatBackend<'_, D> {
             }
             Ok(data)
         });
-        progress.record.partial_effect.may_have_changed = state.writes() > 0;
+        let effect = &mut progress.record.partial_effect;
+        effect.may_have_changed = state.writes() > 0;
+        if matches!(
+            request,
+            BackendRequest::CreateText(_)
+                | BackendRequest::OverwriteText(_)
+                | BackendRequest::Copy { .. }
+        ) && (effect.may_have_changed || effect.created || effect.target_truncated)
+        {
+            effect.target_state.get_or_insert(TargetState::Unknown);
+        }
         result
     }
 }

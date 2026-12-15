@@ -10,6 +10,9 @@ pub enum Action {
     },
     TestHost,
     Image,
+    Demo {
+        gui: bool,
+    },
     Run,
     RunGui,
     TestVm,
@@ -17,7 +20,27 @@ pub enum Action {
     TestFatVm,
     TestServiceVm,
     TestShellVm,
+    TestShellEquivalence {
+        vm: bool,
+    },
     TestWorkbenchVm,
+    TestWorkbenchEquivalence,
+    TestWorkbenchLayout,
+    TestWorkbenchDirectories,
+    TestWorkbenchTransfers,
+    TestWorkbenchPreviews,
+    TestWorkbenchHistory,
+    TestWorkbenchQueries,
+    TestWorkbenchStatus,
+    TestWorkbenchWriteFailures,
+    TestWorkbenchRecovery,
+    TestWorkbenchDeviceTimeout,
+    TestWorkbenchCopyProgress,
+    TestWorkbenchStorageFaults,
+    TestM1Measurement,
+    TestResourceCycles,
+    TestPowerCycles,
+    TestInputLatency,
     TestLinkVm,
     TestPowerVm,
     TestPowerCases(Vec<&'static str>),
@@ -66,6 +89,9 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["check"] => Action::Check,
         ["test", "--host"] => Action::TestHost,
         ["image"] => Action::Image,
+        ["demo"] | ["demo", "--gui"] => Action::Demo {
+            gui: args.len() == 2,
+        },
         ["run", "--serial"] => Action::Run,
         ["run", "--gui"] => Action::RunGui,
         ["test", "--vm"] => Action::TestVm,
@@ -73,7 +99,29 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["test", "--vm", "--fat-only"] => Action::TestFatVm,
         ["test", "--vm", "--service-only"] => Action::TestServiceVm,
         ["test", "--vm", "--shell-only"] => Action::TestShellVm,
+        ["test", target @ ("--host" | "--vm"), "--shell-equivalence"] => {
+            Action::TestShellEquivalence {
+                vm: *target == "--vm",
+            }
+        }
         ["test", "--vm", "--workbench-only"] => Action::TestWorkbenchVm,
+        ["test", "--vm", "--workbench-equivalence"] => Action::TestWorkbenchEquivalence,
+        ["test", "--vm", "--workbench-layout"] => Action::TestWorkbenchLayout,
+        ["test", "--vm", "--workbench-directories"] => Action::TestWorkbenchDirectories,
+        ["test", "--vm", "--workbench-transfers"] => Action::TestWorkbenchTransfers,
+        ["test", "--vm", "--workbench-previews"] => Action::TestWorkbenchPreviews,
+        ["test", "--vm", "--workbench-history"] => Action::TestWorkbenchHistory,
+        ["test", "--vm", "--workbench-queries"] => Action::TestWorkbenchQueries,
+        ["test", "--vm", "--workbench-status"] => Action::TestWorkbenchStatus,
+        ["test", "--vm", "--workbench-write-failures"] => Action::TestWorkbenchWriteFailures,
+        ["test", "--vm", "--workbench-recovery"] => Action::TestWorkbenchRecovery,
+        ["test", "--vm", "--workbench-device-timeout"] => Action::TestWorkbenchDeviceTimeout,
+        ["test", "--vm", "--workbench-copy-progress"] => Action::TestWorkbenchCopyProgress,
+        ["test", "--vm", "--workbench-storage-faults"] => Action::TestWorkbenchStorageFaults,
+        ["test", "--vm", "--power-cycles"] => Action::TestPowerCycles,
+        ["test", "--vm", "--workbench-resource-cycles"] => Action::TestResourceCycles,
+        ["test", "--vm", "--workbench-input-latency"] => Action::TestInputLatency,
+        ["test", "--vm", "--m1-measure"] => Action::TestM1Measurement,
         ["test", "--vm", "--link-only"] => Action::TestLinkVm,
         ["test", "--vm", "--power-only"] => Action::TestPowerVm,
         ["test", "--vm", "--power-cases", selected] => {
@@ -110,7 +158,7 @@ pub fn parse(args: &[String]) -> Result<Options> {
         }
         _ => {
             return Err(Error::usage(
-                "expected check | build --profile dev|release [--fresh] | test --host | help",
+                "expected check | build --profile dev|release [--fresh] | test --host | demo [--gui] | help",
             ));
         }
     };
@@ -125,6 +173,13 @@ mod tests {
     }
     #[test]
     fn arguments_are_explicit() {
+        assert_eq!(
+            parse(&args("demo")).unwrap().action,
+            Action::Demo { gui: false }
+        );
+        let manual = parse(&args("demo --gui --timeout-secs 300")).unwrap();
+        assert_eq!(manual.action, Action::Demo { gui: true });
+        assert_eq!(manual.timeout, 300);
         assert_eq!(
             parse(&args("test --vm --runtime-only")).unwrap().action,
             Action::TestRuntimeVm
@@ -154,6 +209,7 @@ mod tests {
         );
         for s in [
             "run",
+            "demo --gui --gui",
             "test --vm --power-cases unknown",
             "test --vm --power-cases t12-reopen",
             "test --vm --power-cases t12-sync,t12-sync",

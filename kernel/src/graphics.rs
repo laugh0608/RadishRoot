@@ -29,8 +29,30 @@ pub struct Graphics {
     last_report: u64,
     initial_frames: u64,
     initial_heap: u64,
+    #[cfg(feature = "boot-test")]
+    measurement_stamp: Option<ps2::measurement::Stamp>,
+    #[cfg(feature = "boot-test")]
+    measurement_samples: usize,
 }
 impl Graphics {
+    pub fn complete_copy(
+        &mut self,
+        serial: &mut Serial,
+        reply: radishroot_kernel::services::Reply,
+    ) -> Result<(), &'static str> {
+        self.workbench
+            .as_mut()
+            .ok_or("COPY_WORKBENCH")?
+            .complete_copy(reply, |reply| {
+                write!(serial, "RR:T10:REPLY ")?;
+                radishroot_kernel::shell::render::reply(serial, reply)?;
+                writeln!(serial)
+            })
+            .transpose()
+            .map_err(|_| "SERIAL")?;
+        Ok(())
+    }
+
     pub fn new(serial: &mut Serial, facts: &Facts) -> Result<Self, &'static str> {
         let _ = writeln!(
             serial,
@@ -60,14 +82,25 @@ impl Graphics {
                 return Err(code);
             }
         };
+        let surface_frames = platform_memory::stats().allocated_bytes;
         let mut view = View::new(display.format.geometry);
         view.pitch = display.format.pitch;
         view.shifts = display.format.shifts;
+        let workbench = if facts.mode.starts_with("t07-") {
+            None
+        } else {
+            let memory = platform_memory::input_history(serial, "workbench")?;
+            let shell = radishroot_kernel::shell::Shell::with_history(memory)
+                .with_memory_source(platform_memory::query_stats);
+            Some(radishroot_kernel::workbench::View::with_shell(
+                display.format.geometry,
+                shell,
+            ))
+        };
         let mut state = Self {
             display,
             view,
-            workbench: (!facts.mode.starts_with("t07-"))
-                .then(|| radishroot_kernel::workbench::View::new(display_geometry(facts))),
+            workbench,
             decoder: Decoder::new(),
             events: Queue::new(),
             recovered: false,
@@ -80,6 +113,10 @@ impl Graphics {
             last_report: 0,
             initial_frames: platform_memory::stats().allocated_bytes,
             initial_heap: heap::stats().allocated_bytes,
+            #[cfg(feature = "boot-test")]
+            measurement_stamp: None,
+            #[cfg(feature = "boot-test")]
+            measurement_samples: 0,
         };
         let _ = writeln!(
             serial,
@@ -89,7 +126,7 @@ impl Graphics {
             state.display.format.pitch,
             state.display.format.geometry.bytes(),
             state.display.page_bytes(),
-            state.initial_frames,
+            surface_frames,
             state.initial_heap,
             state.display.format.shifts[0],
             state.display.format.shifts[1],
@@ -109,6 +146,21 @@ impl Graphics {
             serial,
             "RR:T07:PS2 keyboard_set=2 translation=0 mouse_id=0 packet_bytes=3 scale=1 irq_keyboard=1 irq_mouse=12"
         );
+        #[cfg(feature = "boot-test")]
+        if facts.mode == "t10-m1-measure" {
+            use radishroot_kernel::{shell, workbench};
+            writeln!(
+                serial,
+                "RR:M1:CONFIG ui_inline_bytes={} ui_result_limit={} ui_result_bytes={} input_limit={} raw_capacity={}",
+                core::mem::size_of::<workbench::View>(),
+                workbench::COMMANDS,
+                workbench::RESULT_BYTES,
+                shell::LINE_BYTES,
+                radishroot_kernel::input::RAW_CAPACITY,
+            )
+            .map_err(|_| "SERIAL")?;
+            ps2::measurement::enable();
+        }
         state.draw(serial)?;
         let _ = writeln!(
             serial,
@@ -186,17 +238,14 @@ impl Graphics {
             let before_list = view.list_operation;
             if view.pending() {
                 writeln!(serial, "RR:T10:STEP execute").map_err(|_| "SERIAL")?;
-                let before = view.results.len() as u64 + view.evicted;
                 let detail_before = view.details.as_ref().map(|r| r.command_id);
-                view.execute_pending(files);
-                if view.results.len() as u64 + view.evicted > before
-                    && let Some(result) = view.results.back()
-                {
-                    write!(serial, "RR:T10:REPLY ").map_err(|_| "SERIAL")?;
-                    radishroot_kernel::shell::render::reply(serial, &result.reply)
-                        .map_err(|_| "SERIAL")?;
-                    writeln!(serial).map_err(|_| "SERIAL")?;
-                }
+                view.execute_pending_with_reply(files, |reply| {
+                    write!(serial, "RR:T10:REPLY ")?;
+                    radishroot_kernel::shell::render::reply(serial, reply)?;
+                    writeln!(serial)
+                })
+                .transpose()
+                .map_err(|_| "SERIAL")?;
                 if view.details.as_ref().map(|r| r.command_id) != detail_before
                     && let Some(reply) = &view.details
                 {
@@ -205,7 +254,11 @@ impl Graphics {
                     writeln!(serial).map_err(|_| "SERIAL")?;
                 }
             }
-            if view.observe_changes(files) {
+            // 验收时暂停消费变更，串口仍经正常服务入口产生真实事件。
+            let pause_subscription = cfg!(feature = "boot-test")
+                && self.mode == crate::file_runtime::CHANGE_GAP
+                && files.generation() < crate::file_runtime::GAP_RESUME_GENERATION;
+            if !pause_subscription && view.observe_changes(files) {
                 writeln!(serial, "RR:T10:STEP observe").map_err(|_| "SERIAL")?;
             }
             if view.list_operation != before_list {
@@ -240,7 +293,7 @@ impl Graphics {
                     "RR:T07:PAUSE raw_consumption=1 software_capacity=256"
                 );
             }
-            let batch = ps2::drain(self.paused);
+            let batch = self.drain_input()?;
             self.raw_received = batch.received;
             self.raw_dropped = batch.dropped;
             pending = batch.pending;
@@ -307,6 +360,10 @@ impl Graphics {
         {
             self.draw(serial)?;
         }
+        #[cfg(feature = "boot-test")]
+        if self.measurement_stamp.is_some() {
+            return Err("M1_INPUT_WITHOUT_FRAME");
+        }
         let now = clock::now().map_err(|e| e.code())?;
         if now.saturating_sub(self.last_report) >= 250_000_000 {
             self.last_report = now;
@@ -327,6 +384,15 @@ impl Graphics {
             || !self.events.is_empty()
             || self.workbench.as_ref().is_some_and(|v| v.pending()))
     }
+    fn drain_input(&mut self) -> Result<radishroot_kernel::input::RawBatch, &'static str> {
+        #[cfg(feature = "boot-test")]
+        if self.mode == "t10-m1-measure" {
+            let (batch, stamp) = ps2::measurement::drain()?;
+            self.measurement_stamp = stamp;
+            return Ok(batch);
+        }
+        Ok(ps2::drain(self.paused))
+    }
     fn draw(&mut self, serial: &mut Serial) -> Result<(), &'static str> {
         let start = clock::now().map_err(|e| e.code())?;
         let clipping = self.mode == "t07-clipping";
@@ -334,10 +400,31 @@ impl Graphics {
             view.render(&mut self.display.surface());
             self.display.present()?;
             let end = clock::now().map_err(|e| e.code())?;
+            #[cfg(feature = "boot-test")]
+            if let Some(stamp) = self.measurement_stamp.take() {
+                self.measurement_samples += 1;
+                let seq = self.measurement_samples;
+                let input = view.editor.text().as_bytes();
+                if seq > 100
+                    || input.len() != seq
+                    || input.last() != Some(&stamp.byte)
+                    || end <= stamp.received_ns
+                    || view.pending()
+                {
+                    return Err("M1_INPUT_FRAME_PAIR");
+                }
+                let (queue, shared) = platform_memory::dma_pages();
+                writeln!(
+                    serial,
+                    "RR:M1:INPUT seq={seq} frame={} byte={} received_ns={} presented_ns={end} dma_queue_pages={queue} dma_shared_pages={shared}",
+                    self.display.presents, stamp.byte, stamp.received_ns
+                )
+                .map_err(|_| "SERIAL")?;
+            }
             let count = view.page.as_ref().map_or(0, |p| p.entries.len());
             let _ = writeln!(
                 serial,
-                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={}",
+                "RR:T10:FRAME generation={} width={} height={} x={} y={} left={} events={} releases={} button_releases={} resets={} pending={} entries={} list_ok={} results={} evicted={} selected={} input_bytes={} details={} focus={:?} notice={:?} single={} terminal={} frame_bytes={} heap={} heap_peak={} elapsed_ns={} update={} change={} list_generation={} file_row={} file_scroll={} power={} copy_operation={} copy_bytes={}",
                 self.display.presents,
                 view.geometry().width(),
                 view.geometry().height(),
@@ -362,13 +449,16 @@ impl Graphics {
                 u8::from(view.terminal),
                 platform_memory::stats().allocated_bytes,
                 heap::stats().allocated_bytes,
+                heap::peak_used(),
                 end - start,
                 view.update.label(),
                 view.change_operation.map_or(0, |id| id.sequence),
                 view.list_generation,
                 view.file_row,
                 view.file_scroll,
-                view.power.label()
+                view.power.label(),
+                view.copy_progress.map_or(0, |copy| copy.id.sequence),
+                view.copy_progress.map_or(0, |copy| copy.written_bytes),
             );
             return Ok(());
         }
@@ -440,8 +530,4 @@ impl Graphics {
         let _ = writeln!(serial);
         Ok(())
     }
-}
-fn display_geometry(facts: &Facts) -> radishroot_kernel::surface::Geometry {
-    radishroot_kernel::surface::Geometry::new(facts.framebuffer.width, facts.framebuffer.height)
-        .expect("validated display geometry")
 }

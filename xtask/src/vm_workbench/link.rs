@@ -83,44 +83,27 @@ pub fn execute(
     r.record("T11 four automatic-link cases complete; no manual refresh, full suite or normal power claim")
 }
 impl Session {
-    fn visible_target(&self, mode: &str) -> Result<()> {
+    pub(super) fn wait_for_visible(&mut self, name: &str, generation: u64) -> Result<()> {
         self.wait(|s| {
             let f = fields(s)?;
-            Ok(number(&f, "pending")? == 0 && f.get("update") == Some(&"refreshed"))
+            Ok(number(&f, "pending")? == 0
+                && number(&f, "list_generation")? == generation
+                && f.get("update") == Some(&"refreshed"))
         })?;
         let text = read_serial(&self.serial)?;
-        visible(&text, target(mode))
+        visible(&text, name, generation)
     }
-    fn source_details(&mut self, name: &str) -> Result<()> {
-        self.click(40, 170)?;
-        self.wait(|s| Ok(number(&fields(s)?, "details")? == 1))?;
+    pub(super) fn source_details(&mut self, name: &str) -> Result<()> {
+        self.click(27, 687)?;
+        self.wait_for_focus("CloseDetails")?;
         self.snapshot(name)
-    }
-    fn external_write(&self) -> Result<()> {
-        let socket = self
-            .console_socket
-            .as_ref()
-            .ok_or_else(|| bad("external console socket missing"))?;
-        let mut console = crate::vm_shell::Session::for_input(
-            socket,
-            &self.serial,
-            &self.directory,
-            b"write external.txt payload\r".to_vec(),
-        )?;
-        while !console.poll()? {
-            if Instant::now() >= self.deadline {
-                return Err(bad("external input case deadline"));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
     }
     pub(super) fn link_steps(&mut self) -> Result<()> {
         match self.mode.as_str() {
             "t11-link" => {
                 self.command("ls", 1)?;
                 self.command("write linked.txt payload", 2)?;
-                self.visible_target("t11-link")?;
+                self.wait_for_visible(target("t11-link"), 1)?;
                 self.snapshot("automatic-created")?;
                 self.source_details("original-write-details")?;
                 self.tap("esc")?;
@@ -146,7 +129,7 @@ impl Session {
             "t11-pages" => {
                 self.command("ls", 1)?;
                 self.command("write later.txt payload", 2)?;
-                self.visible_target("t11-pages")?;
+                self.wait_for_visible(target("t11-pages"), 1)?;
                 self.snapshot("automatic-last-page")?;
                 self.source_details("paged-write-details")?;
                 self.tap("esc")?;
@@ -181,8 +164,8 @@ impl Session {
             }
             "t11-external" => {
                 self.command("ls", 1)?;
-                self.external_write()?;
-                self.visible_target("t11-external")?;
+                self.console_input(b"write external.txt payload\r".to_vec())?;
+                self.wait_for_visible(target("t11-external"), 1)?;
                 self.snapshot("external-write-visible")?;
                 self.source_details("external-original-operation")?;
             }
@@ -191,7 +174,7 @@ impl Session {
         Ok(())
     }
 }
-fn last_page(output: &str) -> Result<std::collections::BTreeMap<&str, &str>> {
+pub(super) fn last_page(output: &str) -> Result<std::collections::BTreeMap<&str, &str>> {
     fields(
         output
             .lines()
@@ -199,13 +182,13 @@ fn last_page(output: &str) -> Result<std::collections::BTreeMap<&str, &str>> {
             .ok_or_else(|| bad("missing automatic page report"))?,
     )
 }
-fn visible(output: &str, name: &str) -> Result<()> {
+pub(super) fn visible(output: &str, name: &str, generation: u64) -> Result<()> {
     let page = last_page(output)?;
     let query = number(&page, "query")?;
     let expected = name.bytes().map(|b| format!("{b:02x}")).collect::<String>();
     if page.get("update") != Some(&"refreshed")
         || number(&page, "ok")? != 1
-        || number(&page, "generation")? != 1
+        || number(&page, "generation")? != generation
         || number(&page, "source")? == 0
         || number(&page, "source")? == query
     {
@@ -239,13 +222,6 @@ fn visible(output: &str, name: &str) -> Result<()> {
     }
     Ok(())
 }
-fn json_lines(output: &str, prefix: &str) -> Result<Vec<serde_json::Value>> {
-    output
-        .lines()
-        .filter_map(|l| l.strip_prefix(prefix))
-        .map(|s| serde_json::from_str(s).map_err(|e| bad(e.to_string())))
-        .collect()
-}
 pub fn validate(output: &str, mode: &str) -> Result<()> {
     if !CASES.contains(&mode) {
         return Err(bad("unknown link mode"));
@@ -267,7 +243,7 @@ pub fn validate(output: &str, mode: &str) -> Result<()> {
         }
         "t11-pages" => {
             if graph.len() != 2
-                || graph[0]["output"]["entries"].as_array().map(Vec::len) != Some(32)
+                || graph[0]["output"]["entries"].as_array().map(Vec::len) != Some(200)
             {
                 return Err(bad("paged original history facts"));
             }
@@ -319,7 +295,7 @@ pub fn validate(output: &str, mode: &str) -> Result<()> {
         {
             return Err(bad("write target/result"));
         }
-        visible(output, target(mode))?;
+        visible(output, target(mode), 1)?;
     }
     let expected_details = if mode == "t11-link" { 2 } else { 1 };
     if details.len() != expected_details

@@ -98,6 +98,10 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         && !mode.starts_with("t10-")
         && !mode.starts_with("t11-")
         && !mode.starts_with("t12-")
+        && mode != "t15-copy-fail"
+        && mode != crate::file_runtime::WRITE_FLUSH_FAILURE
+        && mode != crate::file_runtime::CHANGE_GAP
+        && !crate::file_runtime::timeout_case(mode)
     {
         emit(serial, format_args!("RR:T02:INJECT case={mode}\n"));
     }
@@ -242,6 +246,7 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         "t08-device-flush",
         "t08-bad-fat",
         "t09-write",
+        "t09-at06",
         "t09-reopen",
         "t09-readonly",
         "t09-file-sync",
@@ -249,6 +254,9 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         "t09-device-flush",
         "t09-bad-fat",
         "t10-write",
+        "t10-at06",
+        "t10-at07",
+        "t10-m1-measure",
         "t10-file-sync",
         "t10-pages",
         "t11-link",
@@ -263,6 +271,11 @@ pub fn run(serial: &mut Serial) -> Result<Facts, BootError> {
         "t12-flush-fail",
         "t12-platform-fail",
         "t12-readonly",
+        "t15-copy-fail",
+        crate::file_runtime::WRITE_FLUSH_FAILURE,
+        crate::file_runtime::CHANGE_GAP,
+        crate::file_runtime::BLOCK_TIMEOUT,
+        crate::file_runtime::RESET_UNCONFIRMED,
     ]
     .contains(&mode)
     {

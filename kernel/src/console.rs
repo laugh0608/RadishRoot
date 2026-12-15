@@ -2,9 +2,11 @@
 use crate::serial::Serial;
 use core::fmt::Write;
 use radishroot_kernel::{
-    services::{Backend, FileService},
+    services::{self, Backend, FileService, OperationId},
     shell::{
-        Shell,
+        LINE_BYTES, Shell,
+        editor::Edit,
+        history::ENTRIES,
         input::{Action, Input},
         render,
     },
@@ -15,16 +17,50 @@ pub struct Console {
     received: u64,
     pub completed: u64,
     escape_since: Option<u64>,
+    copying: Option<(OperationId, u64)>,
 }
 impl Console {
-    pub fn new() -> Self {
-        Self {
-            shell: Shell::new(),
+    pub fn new(serial: &mut Serial) -> Result<Self, &'static str> {
+        Ok(Self {
+            shell: Shell::with_history(crate::platform_memory::input_history(serial, "com1")?)
+                .with_memory_source(crate::platform_memory::query_stats),
             input: Input::new(),
             received: 0,
             completed: 0,
             escape_since: None,
+            copying: None,
+        })
+    }
+    pub fn owns_copy(&self, id: OperationId) -> bool {
+        self.copying.is_some_and(|(operation, _)| operation == id)
+    }
+
+    pub fn complete_copy(
+        &mut self,
+        serial: &mut Serial,
+        reply: services::Reply,
+    ) -> Result<(), &'static str> {
+        let (id, command) = self.copying.take().ok_or("COPY_OWNER")?;
+        if id != reply.operation_id {
+            return Err("COPY_IDENTITY");
         }
+        Self::emit_reply(
+            serial,
+            &Shell::complete_copy(command, reply),
+            &mut self.completed,
+        )
+    }
+
+    fn emit_reply(
+        serial: &mut Serial,
+        reply: &radishroot_kernel::shell::Reply,
+        completed: &mut u64,
+    ) -> Result<(), &'static str> {
+        write!(serial, "RR:CONSOLE:REPLY ").map_err(|_| "SERIAL")?;
+        render::reply(serial, reply).map_err(|_| "SERIAL")?;
+        writeln!(serial).map_err(|_| "SERIAL")?;
+        *completed = completed.checked_add(1).ok_or("COMMAND_COUNT")?;
+        Ok(())
     }
     pub fn announce<B: Backend>(
         &self,
@@ -33,7 +69,7 @@ impl Console {
     ) -> Result<(), &'static str> {
         writeln!(
             serial,
-            "RR:CONSOLE:READY boot_id={:032x} line_bytes=1024 history=16 cwd=/data",
+            "RR:CONSOLE:READY boot_id={:032x} line_bytes={LINE_BYTES} history={ENTRIES} cwd=/data",
             u128::from_be_bytes(files.boot_id().0)
         )
         .map_err(|_| "SERIAL")
@@ -46,13 +82,27 @@ impl Console {
     ) -> Result<(), &'static str> {
         match action {
             Action::None => (),
-            Action::Changed => {
+            Action::Changed(edit) => {
+                write!(
+                    serial,
+                    "RR:CONSOLE:EDIT {{\"seq\":{},\"cursor\":{},",
+                    self.received,
+                    self.input.editor.cursor()
+                )
+                .map_err(|_| "SERIAL")?;
+                match edit {
+                    Edit::Insert(c) => writeln!(serial, "\"insert_scalar\":{}}}", u32::from(c)),
+                    _ => writeln!(serial, "\"edit\":\"{edit:?}\"}}"),
+                }
+                .map_err(|_| "SERIAL")?;
+            }
+            Action::Recalled => {
                 write!(
                     serial,
                     "RR:CONSOLE:EDIT {{\"seq\":{},\"cursor\":{},\"history_evicted\":{},\"line\":",
                     self.received,
                     self.input.editor.cursor(),
-                    self.input.editor.evicted
+                    self.shell.history().evicted()
                 )
                 .map_err(|_| "SERIAL")?;
                 render::string(serial, self.input.editor.text()).map_err(|_| "SERIAL")?;
@@ -68,12 +118,17 @@ impl Console {
             Action::Submitted(line) => {
                 let reply = self
                     .shell
-                    .execute(&line, files)
+                    .execute_borrowed(&line, files)
                     .map_err(|_| "COMMAND_IDENTITY")?;
-                write!(serial, "RR:CONSOLE:REPLY ").map_err(|_| "SERIAL")?;
-                render::reply(serial, &reply).map_err(|_| "SERIAL")?;
-                writeln!(serial).map_err(|_| "SERIAL")?;
-                self.completed = self.completed.checked_add(1).ok_or("COMMAND_COUNT")?;
+                if matches!(
+                    reply.result,
+                    Ok(radishroot_kernel::shell::Output::CopyQueued)
+                ) {
+                    let id = reply.operation_id.ok_or("COPY_IDENTITY")?;
+                    self.copying = Some((id, reply.command_id));
+                } else {
+                    Self::emit_reply(serial, &reply, &mut self.completed)?;
+                }
             }
         }
         Ok(())
@@ -105,7 +160,7 @@ impl Console {
                 }
             };
             self.received = self.received.checked_add(1).ok_or("INPUT_SEQUENCE")?;
-            let action = self.input.receive(byte);
+            let action = self.input.receive(byte, self.shell.history());
             self.action(action, serial, files)?;
             if self.input.pending_escape() {
                 self.escape_since.get_or_insert(now);

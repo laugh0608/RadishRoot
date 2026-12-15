@@ -6,14 +6,33 @@ use radishroot_kernel::{
     storage::gpt,
 };
 pub type Service<'a> = FileService<FatBackend<'a, Driver>>;
-pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
+pub(crate) const WRITE_FLUSH_FAILURE: &str = "t21-write-flush";
+pub(crate) const CHANGE_GAP: &str = "t22-change-gap";
+pub(crate) const GAP_RESUME_GENERATION: u64 = 33;
+pub(crate) const BLOCK_TIMEOUT: &str = "t23-block-timeout";
+pub(crate) const RESET_UNCONFIRMED: &str = "t23-reset-unconfirmed";
+
+pub(crate) fn timeout_case(mode: &str) -> bool {
+    matches!(mode, BLOCK_TIMEOUT | RESET_UNCONFIRMED)
+}
+
+pub fn run(
+    serial: &mut Serial,
+    mut disk: Driver,
+    layout: Result<gpt::Layout, gpt::Error>,
+    facts: &Facts,
+) -> ! {
     let id = platform_identity::read().unwrap_or_else(|code| {
         crate::interrupts::fatal(format_args!("RR:T08:FAIL code={code} stage=identity\n"))
     });
-    let layout = gpt::inspect(&mut disk).unwrap_or_else(|e| {
-        crate::interrupts::fatal(format_args!("RR:T08:FAIL code={} stage=gpt\n", e.code()))
-    });
-    let backend = FatBackend::new(&mut disk, layout);
+    if layout.is_ok() {
+        disk.enable_service_recovery();
+    }
+    #[cfg(feature = "boot-test")]
+    if timeout_case(facts.mode) {
+        disk.inject_flush_timeout(facts.mode == RESET_UNCONFIRMED);
+    }
+    let backend = FatBackend::from_gpt(&mut disk, layout);
     #[cfg(feature = "boot-test")]
     if facts.mode == "t12-platform-fail" {
         let _ = writeln!(
@@ -31,6 +50,20 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
                 "RR:T10:INJECTION stage=FileSync mechanism=adapter-once"
             );
         }
+        if facts.mode == "t15-copy-fail" {
+            backend.inject(radishroot_kernel::services::Stage::Copy);
+            let _ = writeln!(
+                serial,
+                "RR:T15:INJECTION stage=Copy after_first_chunk=1 mechanism=adapter-once"
+            );
+        }
+        if facts.mode == WRITE_FLUSH_FAILURE {
+            backend.inject(radishroot_kernel::services::Stage::DeviceFlush);
+            let _ = writeln!(
+                serial,
+                "RR:T21:INJECTION stage=DeviceFlush mechanism=adapter-once"
+            );
+        }
         let sync_failure = match facts.mode {
             "t12-volume-fail" => Some(radishroot_kernel::services::Stage::VolumeSync),
             "t12-flush-fail" => Some(radishroot_kernel::services::Stage::DeviceFlush),
@@ -45,7 +78,17 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
         }
         backend
     };
-    let mut files = FileService::new(backend, id).expect("verified nonzero identities");
+    let mut files = FileService::new(backend, id).unwrap_or_else(|code| {
+        crate::interrupts::fatal(format_args!(
+            "RR:T08:FAIL code={code:?} stage=service-init\n"
+        ))
+    });
+    if cfg!(feature = "boot-test") && facts.mode == CHANGE_GAP {
+        let _ = writeln!(
+            serial,
+            "RR:T22:INJECTION pause_subscriber_until={GAP_RESUME_GENERATION}"
+        );
+    }
     let reply = files
         .execute(
             &Path::root(),
@@ -72,7 +115,9 @@ pub fn run(serial: &mut Serial, mut disk: Driver, facts: &Facts) -> ! {
         "RR:T08:DEFAULT entries={} more={} readonly={} generation={} operation={} boot_id={:032x}",
         page.as_ref().map_or(0, |p| p.entries.len()),
         u8::from(page.as_ref().is_some_and(|p| p.next.is_some())),
-        u8::from(files.volume().read_only),
+        files
+            .volume()
+            .map_or("unknown", |v| if v.read_only { "1" } else { "0" }),
         files.generation(),
         reply.operation_id.sequence,
         u128::from_be_bytes(id.0)
