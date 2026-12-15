@@ -40,6 +40,39 @@ pub(super) struct BootSpec<'a> {
     pub mode: &'a str,
 }
 
+pub(super) fn machine(
+    context: &Context,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    need_host_view: bool,
+) -> Result<Machine> {
+    let qemu = executable()?;
+    let version = runner.run(Command::new(&qemu).arg("--version"))?;
+    let expected = format!("QEMU emulator version {}", manifest.get("qemu_version")?);
+    if version.lines().next() != Some(expected.as_str()) {
+        return Err(Error::new("qemu-version", version));
+    }
+    let share = qemu
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| Error::new("qemu-path", "missing prefix"))?
+        .join("share/qemu");
+    let code = share.join(manifest.get("firmware_code")?);
+    let vars = share.join(manifest.get("firmware_vars")?);
+    manifest.hash(runner, &code, "firmware_code_sha256")?;
+    manifest.hash(runner, &vars, "firmware_vars_sha256")?;
+    let host_view = if need_host_view {
+        Some(crate::ui::build(context, runner, false)?)
+    } else {
+        None
+    };
+    Ok(Machine {
+        qemu,
+        code,
+        vars,
+        host_view,
+    })
+}
 pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Result<()> {
     if matches!(action, Action::Demo { gui: true }) && !cfg!(target_os = "macos") {
         return Err(Error::new("demo-platform", "Cocoa demo requires macOS"));
@@ -89,36 +122,12 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     if *action == Action::Image {
         return Ok(());
     }
-    let qemu = executable()?;
-    let version = runner.run(Command::new(&qemu).arg("--version"))?;
-    let expected = format!("QEMU emulator version {}", manifest.get("qemu_version")?);
-    if version.lines().next() != Some(expected.as_str()) {
-        return Err(Error::new("qemu-version", version));
-    }
-    let share = qemu
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| Error::new("qemu-path", "missing prefix"))?
-        .join("share/qemu");
-    let code = share.join(manifest.get("firmware_code")?);
-    let vars = share.join(manifest.get("firmware_vars")?);
-    manifest.hash(runner, &code, "firmware_code_sha256")?;
-    manifest.hash(runner, &vars, "firmware_vars_sha256")?;
-    let host_view = if shell_equivalence
-        || matches!(
+    let need_host_view = !shell_equivalence
+        && !matches!(
             action,
             Action::TestStorageVm | Action::TestFatVm | Action::TestServiceVm | Action::TestShellVm
-        ) {
-        None
-    } else {
-        Some(crate::ui::build(context, runner, false)?)
-    };
-    let machine = Machine {
-        qemu,
-        code,
-        vars,
-        host_view,
-    };
+        );
+    let machine = machine(context, runner, &manifest, need_host_view)?;
     if shell_equivalence {
         return crate::vm_shell::at06::execute(context, runner, &manifest, &machine, &disk);
     }
@@ -521,6 +530,7 @@ fn boot_configured(
     };
     let writable_vars = directory.join("vars.fd");
     fs::copy(vars, &writable_vars)?;
+    manifest.hash(runner, &writable_vars, "firmware_vars_sha256")?;
     let serial = directory.join("serial.log");
     fs::write(&serial, "")?;
     let console_dir = if fault.is_empty()

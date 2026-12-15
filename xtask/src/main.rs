@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod elf;
 mod error;
+mod package;
 mod process;
 mod qmp;
 mod screen;
@@ -34,7 +35,7 @@ fn main() {
 fn execute(options: Options) -> Result<()> {
     if options.action == Action::Help {
         println!(
-            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--workbench-copy-progress|--workbench-storage-faults|--workbench-resource-cycles|--workbench-input-latency|--m1-measure|--link-only|--power-only|--power-cycles|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
+            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\npackage [--test-boot]  Build and verify a 1 GiB system.img and checksums in target/xtask-*/package/. Optional headless QEMU boot uses fresh UEFI variables (60s maximum).\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--workbench-copy-progress|--workbench-storage-faults|--workbench-resource-cycles|--workbench-input-latency|--m1-measure|--link-only|--power-only|--power-cycles|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
         );
         return Ok(());
     }
@@ -181,6 +182,7 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         Action::TestShellEquivalence { vm: false } => {
             vm_shell::at06::host(&context, runner)?;
         }
+        Action::Package { test_boot } => package::execute(&context, runner, *test_boot)?,
         Action::Image
         | Action::Demo { .. }
         | Action::Run
@@ -220,7 +222,18 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
     }
     Ok(())
 }
-fn digest(path: &Path, runner: &mut Runner) -> Result<()> {
+fn digest(path: &Path, runner: &mut Runner) -> Result<String> {
     let output = runner.run(Command::new("shasum").args(["-a", "256"]).arg(path))?;
-    runner.record(output.trim())
+    let hash = output
+        .split_whitespace()
+        .next()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            error::Error::new(
+                "sha256",
+                format!("invalid shasum output for {}", path.display()),
+            )
+        })?;
+    runner.record(output.trim())?;
+    Ok(hash.into())
 }

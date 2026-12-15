@@ -198,7 +198,7 @@ pub(super) fn tools_with_files(
     .arg((manifest.number("data_start")? * 512).to_string())
     .arg(((manifest.number("last_lba")? + 1 - manifest.number("data_start")?) * 512).to_string());
     runner.record(&format!(
-        "fat_tools={mode} disk={} guest_exited=true output={}",
+        "fat_tools={mode} disk={} disk_access=offline output={}",
         disk.display(),
         output.display()
     ))?;
@@ -269,11 +269,7 @@ pub(super) fn outside_unchanged(source: &Path, disk: &Path, manifest: &Manifest)
     }
     Ok(())
 }
-pub(super) fn sha(path: &Path, runner: &mut Runner) -> Result<String> {
-    let output = runner.run(Command::new("shasum").args(["-a", "256"]).arg(path))?;
-    runner.record(output.trim())?;
-    Ok(output.split_whitespace().next().unwrap_or("").into())
-}
+pub(super) use crate::digest as sha;
 pub(super) fn execute(
     context: &Context,
     runner: &mut Runner,

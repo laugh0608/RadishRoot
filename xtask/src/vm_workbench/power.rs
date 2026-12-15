@@ -7,6 +7,7 @@ use crate::{
     vm_fat::{self, Expected, FatCheck},
     vm_storage,
 };
+pub(crate) const READ_ONLY: &str = "t12-readonly";
 pub const CASES: [&str; 7] = [
     "t12-sync",
     "t12-shutdown",
@@ -14,7 +15,7 @@ pub const CASES: [&str; 7] = [
     "t12-volume-fail",
     "t12-flush-fail",
     "t12-platform-fail",
-    "t12-readonly",
+    READ_ONLY,
 ];
 pub(super) fn failure(mode: &str) -> bool {
     matches!(
@@ -24,7 +25,7 @@ pub(super) fn failure(mode: &str) -> bool {
 }
 fn fixture(mode: &str, complete: bool) -> Vec<Expected> {
     let mut files = cases::fixture(false, false);
-    if complete && mode != "t12-readonly" {
+    if complete && mode != READ_ONLY {
         files.push(Expected {
             id: "power",
             path: "power.txt".into(),
@@ -70,7 +71,7 @@ pub fn execute(
             BootSpec {
                 boot_disk: &boot,
                 data_disk: Some(&disk),
-                readonly: mode == "t12-readonly",
+                readonly: mode == READ_ONLY,
                 mode,
             },
         )?;
@@ -116,11 +117,11 @@ impl Session {
             count += 1;
             self.command("cat power.txt", count)?;
             self.snapshot("reboot-original-bytes")?;
-        } else if mode != "t12-readonly" {
+        } else if mode != READ_ONLY {
             count += 1;
             self.command("write power.txt payload", count)?;
         }
-        if matches!(mode.as_str(), "t12-sync" | "t12-readonly") {
+        if matches!(mode.as_str(), "t12-sync" | READ_ONLY) {
             count += 1;
             self.command("sync", count)?;
             self.snapshot("explicit-sync")?;
@@ -161,7 +162,7 @@ pub(super) fn validate(output: &str, mode: &str) -> Result<()> {
     if !CASES.contains(&mode) && mode != "t12-reopen" {
         return Err(bad("unknown power mode"));
     }
-    cases::live_device(output, mode == "t12-readonly")?;
+    cases::live_device(output, mode == READ_ONLY)?;
     let replies = json_lines(output, "RR:T10:REPLY ")?;
     let power = replies
         .iter()
@@ -171,7 +172,7 @@ pub(super) fn validate(output: &str, mode: &str) -> Result<()> {
                 || r["error"]["detail"]["stage"] == "DeviceFlush"
         })
         .ok_or_else(|| bad("missing power operation reply"))?;
-    if mode != "t12-readonly"
+    if mode != READ_ONLY
         && mode != "t12-reopen"
         && (replies[0]["ok"] != true
             || replies[0]["output"]["reference"]["path"] != "/data/power.txt")
@@ -183,7 +184,7 @@ pub(super) fn validate(output: &str, mode: &str) -> Result<()> {
     {
         return Err(bad("reboot did not read original bytes"));
     }
-    if matches!(mode, "t12-sync" | "t12-readonly")
+    if matches!(mode, "t12-sync" | READ_ONLY)
         && !replies.iter().any(|r| {
             r["ok"] == true
                 && r["output"]["kind"] == "synced"

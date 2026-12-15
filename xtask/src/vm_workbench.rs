@@ -33,6 +33,7 @@ pub(super) use demo::DemoBoot;
 pub use demo::execute as execute_demo;
 pub use link::execute as execute_link;
 pub use power::CASES as POWER_CASES;
+pub(super) use power::READ_ONLY as READ_ONLY_POWER;
 pub use power::execute as execute_power;
 use serde_json::{Value, json};
 use std::{

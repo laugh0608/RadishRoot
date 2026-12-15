@@ -386,7 +386,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 在既有制盘实现上增加发行打包 `package`，安装验证 `verify-install` 归 T29。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。安装验证 `verify-install` 归 T29，尚未实现。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
@@ -1273,13 +1273,20 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ### T28 完整发行镜像与校验清单
 
-- [ ] 状态：未开始
+- [x] 状态：本地验收通过。两次打包均通过独立校验，开发盘摘要未变。定稿镜像使用全新 UEFI 变量单盘启动，工作台同步并正常关机。安装验收留给 T29–T30。[T28 打包与启动证据](development/environment.md#266-t28-发行镜像与单盘启动验收)
 
 预计 2 人日 · 前置：T27 · 验收关联：AT19、AT23
 
-**交付：**复用现有 `image` 的制盘实现，由实际 `package` 入口生成标准 1 GiB GPT / ESP / DATA 镜像与校验清单。打包产物目录与开发数据盘隔离。
+**交付：**复用 `image` 制盘实现，通过 `package` 在独立目录生成 1 GiB GPT / ESP / DATA 系统镜像、来源清单和 SHA-256 校验文件。可选 `--test-boot` 验证该成盘。
 
 **通过条件：**干净 NVRAM 可启动；主备 GPT 与分区边界有效；校验清单完整；重新打包不覆盖开发数据盘。
+
+**实施与失败边界**
+
+- `cargo xtask package` 只用锁定工具和普通 release 内核，在本次运行的独占目录生成 `system.img`、版本化 `manifest.json` 和校验文件。清单区分源提交与工作树状态，记录实际构建输入、版本、容量、布局和摘要。只接受命令规定的选项，不接收目标盘或输出路径。
+- 从成盘核对主备 GPT、ESP 引导内容及空 DATA。读回清单并重新计算摘要，校验失败或超时返回非零，只保留诊断材料。仅在所选检查全部通过后公布产物目录。
+- `package --test-boot` 以该镜像作为唯一只读系统盘，使用全新 UEFI 变量进入工作台，确认同步和正常关机。独立核对破坏摘要的反例，并以带合成文件的开发盘核对两次打包前后整盘摘要。不同批次各自校验，不要求 FAT 时间戳或镜像摘要相同。
+- 本项只提供 AT19、AT23 的打包和启动证据。Linux Live、空白目标盘写入、移除介质后的独立启动及完整安装复验由后续任务覆盖。
 
 ### T29 Linux Live 安装载体与目标保护
 

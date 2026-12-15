@@ -83,13 +83,13 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 `image` 在新目录构建 release ELF，调用锁定的既有 Debian 工具镜像产生 1 GiB GPT / FAT32 开发盘，输出真实路径。容器禁用网络、只读根、无新增 capabilities，仅挂本次输入 / 输出普通目录，`--pull=never`；工具镜像缺失即失败。工具脚本只由 xtask 编排，参数来自 manifest，不提供第二套独立制盘入口。
 
-T27 用同一制盘流程冻结并核验开发镜像。发行镜像与校验清单由 T28 的 `package` 入口交付，使用独立产物目录。[开发候选](environment.md#265-t27-开发镜像候选与覆盖审查) · [T28 任务契约](../mvp-plan.md#t28-完整发行镜像与校验清单)
+T27 用同一制盘流程冻结并核验[开发镜像](environment.md#265-t27-开发镜像候选与覆盖审查)。自 T28 起，制盘脚本还从成盘 ESP 逐件读回并比较许可材料，宿主核对容器计算的整盘 SHA-256。需要独立产物目录时使用[发行打包入口](#t28-发行打包与单盘启动)。
 
 `run --serial` 创建镜像并完成一次无窗口 UEFI 启动、只读 GPT / DATA 探测、T08 真实服务根目录读取、T09 串口控制台初始化、T06 循环进展及 T10 工作台首帧 / 静止验证，串口保存到本次 boot-*/serial.log。`test --vm` 对正常镜像启动 10 次，再使用独立 boot-test 构建校验 4 个 T02、3 个 T03、7 个 T04、7 个 T05、7 个 T08、7 个 T09、8 个 T06、9 个 T07、3 个 T10、4 个 T11 和 8 次 T12 电源启动；共 77 次启动、68 张引导 / 源盘及 37 张数据副本，逻辑容量均为 1 GiB，实际稀疏占用另记。T04 覆盖写入 / flush、同盘重新启动读回、单 GPT 损坏降级、双损坏拒绝、有效副本冲突拒绝、请求超时隔离及缺少 flush 能力拒绝。`test --vm --storage-only` 复用同一存储用例实现，只运行 7 个 T04 用例，生成 8 张引导 / 源盘与 4 张数据副本；日志明确未执行 T02 / T03 独立回归，不能冒充完整套件。完整套件按资源授权运行，普通 CI 不自动执行 VM。
 
 每次复制全新 VARS；固定 TCG、pc-q35-11.1、qemu64、1 vCPU / 512 MiB、VGA、modern VirtIO-blk，无网络，自动套件无 GUI，保留 -no-reboot。普通启动盘只读；双盘存储 / 服务 / 工作台用例由固件从只读 virtio-scsi / scsi-hd 引导，内核仅操作唯一 VirtIO-blk DATA 盘。t04-write、T05 / T08 / T09 写入及同步失败、T10 写入及失败、T11 四例和 T12 除只读例外的场景，均只打开各自专用 DATA 副本的写权限，使用 cache=writeback、aio=threads、无 snapshot；T06 timeout、T10 分页及 T12 只读同步等场景保持 DATA 只读。所有同盘重开用例与 T12 两进程重启链均按各自契约复用原 DATA，不能替换为新盘。所有盘均为任务普通文件，不挂宿主物理盘。固件路径从 QEMU 实体 prefix/share/qemu 派生并核对哈希；实际 VM 环境是 Homebrew macOS，其他安装布局未验证。
 
-单次无窗口 QEMU 限时为 `min(--timeout-secs, 60)` 秒。除 T12 电源成功例外，宿主按模式观察终态、串口稳定或实际图形交互 / 静止证据后停止自己的进程组并回收，再严格校验序列。T06 独立用例等待 T06 READY / FAIL 或更早失败；正常 / T07 路径通过 QMP 等待首帧、指定交互和静止状态，T06 READY 仅是中间证据。T02–T05 独立用例保留原有终态；T08 / T09 独立用例在完成服务 / 终端断言与设备停止后以对应 READY 结束，预期业务失败仍必须有 Failed 操作和原始原因，T02 / T03 READY 只是中间阶段。T12 成功例必须有精确 guest 原因及 code=0 自然退出，失败例由宿主在保留错误证据后停止，详见[电源入口](#t12-正常同步与电源入口)。其他路径提前退出、无终态、非预期错误或事实不符均失败；超时返回 124。普通路径的宿主终止、致命错误后的 cli / hlt 或单纯重新打开同盘，都不代表正常电源验收。没有 UART 或 CPU 无进展时由宿主超时报告。
+单次无窗口 QEMU 限时为 `min(--timeout-secs, 60)` 秒。除要求来宾自行关机或重启的用例外，宿主按模式观察终态、串口稳定或实际图形交互 / 静止证据后停止自己的进程组并回收，再严格校验序列。T06 独立用例等待 T06 READY / FAIL 或更早失败；正常 / T07 路径通过 QMP 等待首帧、指定交互和静止状态，T06 READY 仅是中间证据。T02–T05 独立用例保留原有终态；T08 / T09 独立用例在完成服务 / 终端断言与设备停止后以对应 READY 结束，预期业务失败仍必须有 Failed 操作和原始原因，T02 / T03 READY 只是中间阶段。T12 成功例必须有精确 guest 原因及 code=0 自然退出，失败例由宿主在保留错误证据后停止，详见[电源入口](#t12-正常同步与电源入口)。其他路径提前退出、无终态、非预期错误或事实不符均失败；超时返回 124。普通路径的宿主终止、致命错误后的 cli / hlt 或单纯重新打开同盘，都不代表正常电源验收。没有 UART 或 CPU 无进展时由宿主超时报告。
 
 正常请求需真实 used token 与响应状态成功，flush 单独确认；停止时确认设备 status=0、关闭 bus master 后释放 queue。请求以 HPET 经过时间限制为 2 秒、复位为 100 毫秒，另保留请求 2000000 次、复位 100000 次独立保险；先达到次数上限时报 PollBudgetExhausted，时钟故障另报 Clock，不混称真实超时。配置一致性仍限 64 次。超时用例实际发布请求再隐藏完成观察，保留全部 DMA 与原始缓冲、拒绝释放 / 复用后 halt；不声称制造了设备物理延迟。缺 flush 用例是明确标记的能力拒绝注入；不声称 QEMU 实际未提供该能力。
 
@@ -456,6 +456,30 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 普通 release 内核在同一张专用 DATA 上启动 20 次。每轮通过 COM1 读出上次关机前的 32 字节标识，覆盖为本次启动身份，再执行 `shutdown`。来宾确认同步、停用设备并释放 DMA 后请求关机。QMP 须观察到 `guest-shutdown`。进程退出后，用 mtools 独立核对精确路径、标识和 2 MiB + 17 字节的固定源文件，用 `fsck.fat -n` 检查结构，再比较 DATA 外区域。每轮的标识、整盘 SHA-256 和读盘输出路径记入运行目录的 `steps.txt`。
 
 第 21 次在末轮 DATA 的独立副本上执行 `cp source.bin replace.bin`。观察到正在复制且已有部分字节被接受时，仅强制结束该 QEMU 进程组并回收，核对 SIGKILL、最后完整帧及尚未返回的命令。离线保留目录、目标读回、FAT 检查各自的输出及退出码，并复核正常盘摘要。中断时的已接受字节和断后可读内容分别记录。安装后的循环验收归属 M5。
+
+### T28 发行打包与单盘启动
+
+在仓库根目录使用项目工具链、离线缓存、[引导清单](../../tools/boot/manifest.tsv)和本地锁定的 Debian 工具镜像。下面两条命令分别新建一份产物。日常打包用第一条，验收候选用第二条。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask package
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask package --test-boot --timeout-secs 60
+```
+
+[打包实现](../../xtask/src/package.rs)使用全新普通 release 构建，沿用 `image` 制盘和 ESP 读回。[盘面检查](../../xtask/src/package/layout.rs)按锁定位置验证保护 MBR、两份 GPT 头和数组的 CRC、磁盘身份、两表一致性、分区类型及边界。即使一份表可恢复，打包仍拒绝降级盘。宿主整盘比较后，用只读 mtools 和 `fsck.fat -n` 核对最终镜像的 DATA 为空且结构有效。
+
+`--test-boot` 仅从本次 `system.img` 以单张只读 VirtIO 盘启动，启动前校验新复制的 UEFI 变量。工作台必须在输入前成功列出空目录。复用 T12 的只读按键流程执行 `sync` 和 `shutdown`，核对图形帧、真实设备、同步回复、QMP 关机原因与自然退出。普通打包不启动 QEMU。两种模式均保留 `run=` 下的分步日志，启动验收另存 `boot-*/` 的串口、QMP、帧和 VARS。
+
+成功时取 `package=` 打印的 `target/xtask-*/package/`，只使用同一次运行的四个文件。中间的 `image=` 指向本次制盘原件。
+
+| 文件 | 读取约定 |
+| --- | --- |
+| `system.img` | 1 GiB raw，512 字节扇区，ESP 与 DATA 末端 LBA 均为包含端点 |
+| `manifest.json` | `schema_version=1`。工作区版本来自 Cargo，`source.commit` 为 HEAD，`dirty` 表示工作树存在改动。另记 release 内核、工具和引导身份、镜像布局与摘要、启动目标。仅实际通过启动检查才写 `boot_test=passed`，普通打包为 `not_run` |
+| `sources.sha256` | 相对仓库根的源码摘要。包括 Cargo 配置、锁文件、工具链、三个工作区包和 `tools/boot/` 中由 Git 列出的已跟踪及未忽略的新文件。打包前后核对两次。工作树有改动时，单凭 HEAD 无法复原候选 |
+| `SHA256SUMS` | 覆盖以上三件。在产物目录执行 `shasum -a 256 -c SHA256SUMS`。核对本地源码时，在仓库根使用 `shasum -a 256 -c "$PACKAGE_DIR/sources.sha256"`，其中 `PACKAGE_DIR` 取上述完整路径 |
+
+固定产物名，不接受目标盘、外部镜像或输出路径。每轮先写本次运行的 `package.partial/`，清单读回和全盘摘要复查通过后在同一目录改名。参数错误返回 2，构建、身份、校验或启动失败返回 1。子进程默认上限 120 秒，可设 1–3600 秒，无窗口启动另取 60 秒上限。超时并成功回收返回 124，回收失败按真实错误报告。失败时保留现场，不复用半成品。完整安装、来源信任与发行授权另行验收。[T28 验收记录](environment.md#266-t28-发行镜像与单盘启动验收)
 
 ## 5. 视觉与数据材料
 

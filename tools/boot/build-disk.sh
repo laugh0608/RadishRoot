@@ -40,4 +40,10 @@ mcopy -i "disk.raw@@$((esp_start * 512))" ::/limine.conf config-readback.conf
 cmp /inputs/kernel.elf kernel-readback.elf
 cmp /inputs/BOOTX64.EFI boot-readback.efi
 cmp /inputs/limine.conf config-readback.conf
+mkdir licenses-readback
+for license in /inputs/LICENSE /inputs/3RDPARTY.md /inputs/crate-licenses/*.txt; do
+  name=$(basename "$license")
+  mcopy -i "disk.raw@@$((esp_start * 512))" "::/licenses/$name" "licenses-readback/$name"
+  cmp "$license" "licenses-readback/$name"
+done
 sha256sum disk.raw

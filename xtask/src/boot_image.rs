@@ -75,14 +75,13 @@ impl Manifest {
         if !fs::symlink_metadata(path)?.is_file() {
             return Err(Error::new("boot-asset", "expected regular file"));
         }
-        let output = runner.run(Command::new("shasum").args(["-a", "256"]).arg(path))?;
-        if output.split_whitespace().next() != Some(self.get(key)?) {
+        if crate::digest(path, runner)? != self.get(key)? {
             return Err(Error::new(
                 "boot-asset-hash",
                 format!("{key}: {}", path.display()),
             ));
         }
-        runner.record(output.trim())
+        Ok(())
     }
 }
 
@@ -187,7 +186,7 @@ pub(super) fn create_display(
         "t12-volume-fail",
         "t12-flush-fail",
         "t12-platform-fail",
-        "t12-readonly",
+        crate::vm_workbench::READ_ONLY_POWER,
         "t15-copy-fail",
         crate::vm_workbench::write_failures::WRITE_FLUSH,
         crate::vm_workbench::recovery::CHANGE_GAP,
@@ -288,18 +287,27 @@ pub(super) fn create_display(
     ] {
         command.arg(manifest.number(key)?.to_string());
     }
-    if let Err(error) = runner.run(&mut command) {
-        // Docker daemon children are not in the CLI group. Cleanup only this task's unique name.
-        let cleanup = runner.run(Command::new("docker").args(["rm", "-f", &name]));
-        runner.record(&format!("container_cleanup={cleanup:?}"))?;
-        return Err(error);
-    }
+    let report = match runner.run(&mut command) {
+        Ok(report) => report,
+        Err(error) => {
+            // Docker daemon children are not in the CLI group. Cleanup only this task's unique name.
+            let cleanup = runner.run(Command::new("docker").args(["rm", "-f", &name]));
+            runner.record(&format!("container_cleanup={cleanup:?}"))?;
+            return Err(error);
+        }
+    };
     process::reject_output_symlinks(&directory)?;
     let disk = output.join("disk.raw");
     if fs::metadata(&disk)?.len() != manifest.number("disk_bytes")? {
         return Err(Error::new("disk-size", "unexpected disk size"));
     }
-    crate::digest(&disk, runner)?;
+    let hash = crate::digest(&disk, runner)?;
+    if report.lines().last() != Some(format!("{hash}  disk.raw").as_str()) {
+        return Err(Error::new(
+            "image-hash",
+            "container and host disk.raw SHA-256 differ",
+        ));
+    }
     println!("image={}", disk.display());
     Ok(disk)
 }

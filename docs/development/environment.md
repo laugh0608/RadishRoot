@@ -1454,6 +1454,27 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 的完整安装重放和最终交付材料留给 M5。候选用于固定 QEMU 环境下的内部开发与评估。本轮沿用既有 Cocoa 和按键交互证据，实际重放限无窗口模式。未运行真机、其他宿主或远端 CI，镜像重建以行为和读回为验收依据，镜像文件使用各次实际生成的摘要。安装、突然断电时的事务一致性和对外分发分别受[当前 MVP 范围](../mvp-plan.md#16-验收矩阵与需求追踪)及[许可条款](../governance/licensing-and-sources.md)约束。
 
+### 2.66 T28 发行镜像与单盘启动验收
+
+2026-12-15（Asia/Shanghai），在 `dev` 的 PR #4 合并基线 `a6bc2fa685fb4f0ba3e429fc8ec6b4d23a91c5ed` 和本地 T28 差异上执行[打包与启动入口](standards.md#t28-发行打包与单盘启动)。两份定稿产物均标记 `source.dirty=true`，工程版本为 `26.10.0-dev`。两轮共用 199 份相同的源码文件，`sources.sha256` 自身的 SHA-256 为 `6763a933fbbb40a1214cfa0e833d2e812ef99ea25324058190fcc5e63de4ffd2`。宿主 macOS 27.0.1 arm64，nightly-2026-10-13，Limine 12.9.4，沿用[锁定的工具镜像和固件](../../tools/boot/manifest.tsv)。本轮未下载材料，未修改依赖或 T27 冻结候选。
+
+**两次定稿打包。** 表内目录相对仓库根。每轮只使用自身的产物和校验清单。普通 release ELF 摘要均为 `26cb7abe193cef48fecb691dda4c1fd268024b0b3bd3290cdbdd9aefc3589cd2`。
+
+| 入口及产物 | `system.img` SHA-256 | 启动范围 |
+| --- | --- | --- |
+| `package` · `target/xtask-30521-1797334643284952000-0/package/` | `5b0357fd8a869e44c1a76123257d072e4922fe5ade687ac84597328950b9e2d9` | 仅打包，`not_run` |
+| `package --test-boot --timeout-secs 60` · `target/xtask-32101-1797334664532121000-0/package/` | `0cf695d2ec803c1e0d60dc71103af05825e68df47db4edf2ee9674c891cbb275` | 单盘进入工作台并正常关机，`passed` |
+
+**独立验证。** 证据目录为 `target/t28-20261215.8Evw6p/`。其中 `audit.py` 使用 Python 3.14.5 的 hashlib、struct、uuid 和 zlib，从两份成盘独立读取头、数组及分区，核对清单、当前源码和启动证据，结果见 `audit.txt`。两盘均为 2097152 个 512 字节扇区，主备头在 LBA 1 和 2097151，两表 CRC 与内容一致。ESP 为 2048–264191，DATA 为 264192–2097118。两次独立 FAT 检查均确认 DATA 无文件、结构检查返回 0。对启动版另以只读容器运行 `sgdisk --verify` 和 `--print`，未发现分区错误，仍提示 DATA 末尾未按 2048 扇区对齐，与 [T27](#265-t27-开发镜像候选与覆盖审查) 一致。未改变规格。另从成盘 ESP 提取的内核、EFI 和配置与 T27 各自逐字节一致，44 份许可材料与本地锁定来源逐件相符，见 `readback/` 和 `readback.log`。两次新制盘的摘要不同，各自读回通过，不承诺位级复现。
+
+**真实 QEMU。** 定稿启动使用 QEMU 11.1.2、pc-q35-11.1、TCG、1 vCPU / 512 MiB、1024 × 768。模板与本次新 VARS 启动前摘要均为 `5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e`。唯一 VirtIO 系统盘为本轮只读 `package.partial/system.img`，关机后重新校验再将目录改名。来宾报告 GPT 未降级。按键前列表完成、条目为 0。通过图形终端执行 `sync` 和 `shutdown`，同步已确认，设备复位及停止记录在电源请求之前，QMP 报告 `guest-shutdown`，进程 32930 自然退出码 0，耗时 3758 ms。初始、同步及电源回复三帧通过独立像素检查和破坏像素反例。本轮未做全帧宿主重放或人工 GUI 验收。详见该轮的 `steps.txt`、`boot-32101-1797334679256022000-4/` 中的 `serial.log`、`qmp.jsonl`、`workbench-screen-report.json` 及原帧。
+
+**隔离与拒绝。** 用原 `image` 入口生成本轮专用开发盘 `target/xtask-16128-1797334084161103000-0/image-16128-1797334091690151000-2/output/disk.raw`。向空 DATA 写入合成 `marker.txt` 并独立读回，整盘 SHA-256 为 `fc5a953f173b1cf256d2759b57d005b57f3a425bec365a3d28ea2542e7a33e3d`。首轮与定稿共四次打包后摘要均不变，最终只读提取的标记也逐字节匹配。仅改副本 `negative.sha256` 中预期镜像摘要的一位，`shasum` 返回 1，准确指出 `system.img` 失败，两个清单仍通过。非法输出参数返回 2。1 秒编译时限的首轮沙盒不允许终止进程组，返回 1（`reap`）。同一检查在宿主机停止并回收进程组后返回 124，两次均未生成有效包，已查无残留进程。日志为 `invalid.log`、`timeout.log` 和 `timeout-host.log`。
+
+**自动检查与资源。** `xtask check` 通过，宿主常规测试 191 项通过（xtask 47、kernel 144），另由 `test --host --shell-equivalence` 跑通 AT06 定向用例。新增 6 项打包测试覆盖不完整目录、摘要损坏、目标冲突、引导材料缺失或改变、错容量、主备表损坏及重算 CRC 后的错位边界。首轮后完善了启动前目录检查、VARS 副本校验、启动目标清单和离线读盘日志，再以上表两轮复验。两次无窗口 QEMU 合计 7550 ms，均正常关机。11 个工具容器与 4 个私有套接字目录已回收。10 个 xtask 运行目录与专项证据合计实占约 1.30 GiB，路径见 `resources.json`。定稿两次打包各子进程用时合计分别为 18.946 秒和 20.515 秒，不代表开发工时。
+
+[T28](../mvp-plan.md#t28-完整发行镜像与校验清单) 达到本地通过条件。AT19、AT23 仅有本项对应的打包与启动证据。未运行 Linux Live 安装、移除介质后启动、安装中断、最终候选全套验证、远端 CI 或对外发布。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |

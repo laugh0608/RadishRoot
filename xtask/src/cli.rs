@@ -10,6 +10,9 @@ pub enum Action {
     },
     TestHost,
     Image,
+    Package {
+        test_boot: bool,
+    },
     Demo {
         gui: bool,
     },
@@ -89,6 +92,9 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["check"] => Action::Check,
         ["test", "--host"] => Action::TestHost,
         ["image"] => Action::Image,
+        ["package"] | ["package", "--test-boot"] => Action::Package {
+            test_boot: args.len() == 2,
+        },
         ["demo"] | ["demo", "--gui"] => Action::Demo {
             gui: args.len() == 2,
         },
@@ -158,7 +164,7 @@ pub fn parse(args: &[String]) -> Result<Options> {
         }
         _ => {
             return Err(Error::usage(
-                "expected check | build --profile dev|release [--fresh] | test --host | demo [--gui] | help",
+                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | demo [--gui] | help",
             ));
         }
     };
@@ -173,6 +179,16 @@ mod tests {
     }
     #[test]
     fn arguments_are_explicit() {
+        assert_eq!(
+            parse(&args("package")).unwrap().action,
+            Action::Package { test_boot: false }
+        );
+        assert_eq!(
+            parse(&args("package --test-boot --timeout-secs 60"))
+                .unwrap()
+                .action,
+            Action::Package { test_boot: true }
+        );
         assert_eq!(
             parse(&args("demo")).unwrap().action,
             Action::Demo { gui: false }
@@ -208,6 +224,11 @@ mod tests {
             3
         );
         for s in [
+            "package --output disk.raw",
+            "package --test-boot --test-boot",
+            "package --disk /dev/invalid",
+            "package --timeout-secs 0",
+            "image --test-boot",
             "run",
             "demo --gui --gui",
             "test --vm --power-cases unknown",

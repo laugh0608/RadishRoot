@@ -112,7 +112,7 @@ fn compare(source: &Path, target: &Path, patches: &[Patch]) -> Result<()> {
 pub(super) fn compare_unchanged(source: &Path, target: &Path) -> Result<()> {
     compare(source, target, &[])
 }
-fn crc(bytes: &[u8]) -> u32 {
+pub(super) fn crc(bytes: &[u8]) -> u32 {
     let mut n = !0u32;
     for b in bytes {
         n ^= u32::from(*b);
