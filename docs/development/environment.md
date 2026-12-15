@@ -1557,6 +1557,58 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 
 **检查与资源。** `xtask check`、206 项常规宿主测试和单独 AT06 通过。拿 T30 中断盘作输入返回 1，指定外部 `--target` 返回 2，均未启动来宾。21 个不同启动 ID 与 VARS 副本，来宾累计 76.009 秒，21 个进程、22 个工具容器与私有套接字均回收，运行目录实占约 246 MiB。独立复核脚本、逐轮 PID、标记、目录及证据见 `target/t32-at21-20261215.Ot5OUR/` 的 `audit.py`、`audit.json` 和运行目录的 `steps.txt`。
 
+### 2.71 T32 同候选自动复验
+
+2026-12-15（Asia/Shanghai），干净提交 `ecae0023260a83f130552d2c47f4763d8d0ddaa2`。按[内部候选交接](delivery.md)离线复验。macOS 27.0.1（26A434）、Apple M5 arm64、nightly-2026-10-13、QEMU 11.1.2、pc-q35-11.1、TCG、1 核 512 MiB，工作台每次 60 秒、安装每次 600 秒。每次全新 UEFI 变量，串行运行，无网络与人工窗口。
+
+**依据与留存位置**
+
+- [首个候选的失败与修复](../devlogs/2026-12.md#2026-12-15-t32-候选复验发现-t09-断言过期)单独留档。`df4d777` 在 T09 帮助与历史重放校验时发现旧清单，实际两次回复相同。修正手写清单并补宿主与串口验证后，`ecae002` 从头执行。下表只使用后者。
+- `target/t32-recheck-20261215.RBsiHO/report.md` 为已填写报告。同目录 `trace.tsv` 记录 32 项任务、12 条 FR、24 项 AT 及预期，FR 与 AT 双向对应 59 组。`started.jsonl`、`finished.jsonl`、`runs.json` 按下表组名定位命令、退出码和 `target/xtask-*/steps.txt`。`boots.tsv`、`containers.tsv`、`images.tsv`、`kernels.tsv` 关联 PID、启动 ID、画面目录、磁盘与内核。通过启动目录关联串口、操作 ID、QMP 和独立工具输出。未将原始材料纳入 Git。
+- 包位于 `target/xtask-10269-1797340594369880000-0/package/`。镜像 SHA-256 为 `7fe51a66b18b04ea61df3978d178f7f6e29d85a892fa437c858c1e81837a1321`，校验清单 SHA-256 为 `357412286ca6e8cedeabeeae2d222f52e58f2b7dc93c628161ed8cccc9bb4c6c`。两张安装盘与镜像逐字节相同。普通内核 SHA-256 为 `26cb7abe193cef48fecb691dda4c1fd268024b0b3bd3290cdbdd9aefc3589cd2`。
+- `target/acceptance-0fftjwzt/` 保留原始表与逐件声明。独立核对 207 份 Git 构建输入、76 个 registry 包和 1 项 Git 依赖，44 份 ESP 声明与 38 份宿主声明。98 份制盘输出的 EFI 和内核读回匹配，其中 17 份普通构建均为上述内核，81 份为各自的 `boot-test`。核对 Alpine 3.25.0 virt x86_64 原 ISO、内核、内存盘和部署脚本。适用范围见[来源与内部使用边界](../governance/licensing-and-sources.md#t31-内部交付材料核对)。
+- `xtask check`、全新 dev / release 构建、208 项常规宿主测试、单独 AT06、22 项脚本测试、仓库与架构图校验通过。完整基础套件 77 次启动，T12 的 8 个进程中，QMP 记录 4 次来宾关机和 1 次来宾复位。故障后宿主回收单列。
+
+**自动复验矩阵**
+
+以下 24 行均通过[正式矩阵](../mvp-plan.md#16-验收矩阵与需求追踪)中本轮执行的自动检查。图形检查使用来宾键鼠事件、串口、真实帧与独立读盘，实体键鼠和窗口观察未执行。
+
+| 项目 | 证据组 | 实测结果 |
+| --- | --- | --- |
+| AT01 | `base` | 同盘冷启动 10 次，每次换用新 VARS，核对内存图和画面。协议不支持、必要响应缺失与无效 framebuffer 均诊断后停止。 |
+| AT02 | `base` | 跨扇区写入、UTF-8 文件名、flush 与重开后字节一致。独立 FAT 读回通过，使用 writeback，关闭 snapshot。 |
+| AT03 | `host`、`base` | 核对块边界、未对齐修改、只读与写后整盘内容。超时隔离拒绝释放和复用，DATA 外字节未改变。 |
+| AT04 | `base`、`resource-cycles` | 页错误、双重错误、分配失败受控停机。队列溢出有计数，普通非法输入后仍可操作。 |
+| AT05 | `base`、`demo` | 键鼠创建和冲突拒绝，自动列表与原操作详情一致。独立核对 203 个路径，重开保留原内容。 |
+| AT06 | `host-shell`、`shell-equivalence`、`equivalence`、`history` | 宿主、串口、图形端的命令结果与文件副作用一致。覆盖非法命令、缺参、空格路径、满长输入、行编辑与历史。 |
+| AT07 | `base`、`layout`、`directories`、`history` | 核对字形、裁剪、焦点、单/双面板、滚动、模态隔离及错误文字。QMP 实际输入与帧、宿主绘制和独立像素检查通过。 |
+| AT08 | `directories`、`transfers`、`demo` | 双入口创建、复制、改名与删除通过。核对非空拒绝、显式覆盖、取消无修改、正常关机和只读重开。 |
+| AT09 | `host`、`queries` | 验证整数排序、null 置后、稳定顺序与字段选择。未知字段、类型错误或写命令进入管道时，预检拒绝并保留阶段。 |
+| AT10 | `previews` | 6 种预览，覆盖长文本截断、二进制、非法编码与字形占位。只读盘 201 项逐个核对，摘要不变。 |
+| AT11 | `host`、`history`、`queries`、`recovery` | 两端 4 KiB 输入与百条历史，201 项目录，1000/1001 行、1 MiB 字节边界。第 257 条操作触发淘汰，保留 256 条。 |
+| AT12 | `base`、`transfers`、`write-failures`、`status` | 只读、非法路径、缺失对象、冲突、离线与覆盖失败均有具体阶段和副作用。对照盘面验证拒绝与部分修改。 |
+| AT13 | `write-failures`、`transfers` | 真实近满卷从 1 个可用簇降至 0，覆盖中途另注入 I/O 失败。核对目标、接受字节、持久化状态及离线读回。 |
+| AT14 | `base`、`write-failures` | 文件与卷写回、设备 flush 失败未发布成功。shutdown 与 reboot 被拒，保留首错，仍能查询状态。 |
+| AT15 | `base`、`storage-faults` | 主 GPT 损坏仅降级诊断，双表损坏与非法 FAT 拒绝挂载。核对两端查询、拒写及盘面摘要不变。 |
+| AT16 | `host`、`device-timeout`、`copy-progress` | 受控隐藏完成和复位确认。确认复位后离线并清零，无法确认时保留 2 份分配和 2 份共享。复制期间两端查询可响应。 |
+| AT17 | `resource-cycles`、`history` | 同盘 100 轮复制、删除及资源采样，FAT 精确。内存耗尽受控停机，事件溢出、大目录与长输出均已核对。 |
+| AT18 | `m1-measure`、`input-latency` | HPET 采样各 100 次，空闲与复制期 P95 为 14.338 和 29.471 ms，均低于 150 ms。独立重算时序并核对复制成品。 |
+| AT19 | `install`、`installed`、`reinstall`、`reinstalled` | 两次安装按字节读回一致。移除介质，两组分别四次单盘启动，核对工作台、操作与原件、正常关机、重开和近满卷失败。 |
+| AT20 | `source-as-target`、`nonempty`、`wrong-size`、`bad-source`、`interrupt`、`reject-partial`、`reinstall`、`reinstalled` | 四种拒绝均在写入前停止。中断后无成功回执，拒绝从失败盘启动。独立保留失败盘，另取新盘重装后通过 AT19。 |
+| AT21 | `power-cycles`、`installed-cycles` | 开发盘与安装盘各同盘 20 轮正常关机，标记连续、离线文件一致。各另建副本中断复制，正常盘未改变。 |
+| AT22 | `demo`、`recovery` | 跨页定位、显式同步、失效引用重验、33 代变更缺口重查、记录淘汰和跨启动 ForeignBoot 均符合预期。 |
+| AT23 | `repo`、`tests`、`assets`、`check`、`host`、`dev`、`release`、`package`、`prepare`、`negative`、`demo`、`install` | 干净候选离线构建、演示和安装，独立核对 Git 输入、来源声明、固件与镜像。错误清单摘要返回 1，无验收报告。 |
+| AT24 | `status`、`device-timeout` | 正常卷与离线卷核对 system、memory、disks、volumes、inspect。两端查询与实际状态、成功和失败的操作详情一致。 |
+
+**安装、故障与评审边界**
+
+- 首次安装 `target/xtask-17425-1797342797264912000-0/target.raw`，重装 `target/xtask-31727-1797343225730120000-0/target.raw`。各用副本完成 4 次单盘启动、29 帧核对、3 次自然关机与 1 次近满卷故障回收。独立读得 `hello.txt` 与 `archive/kept.txt` 均为原 16 字节。误选源盘、非空、错容量、坏源分别在 identity、blank、identity、source 阶段拒绝，均为 `writes=none`，前后摘要一致。
+- 中断盘 `target/xtask-30636-1797343137895344000-0/target.raw` 仅供诊断。QMP 报告已写 12 MiB 时终止来宾。源盘不变，目标前 1 MiB 一致，末扇区仍为零，无成功回执。原路径拒绝重建，启动入口返回 1，未启动来宾。失败盘 SHA-256 为 `5993d047579411ef0a20bbcc579b3db143569857552579a52a057898c0dd571c`。
+- 开发盘 AT21 见 `target/xtask-13526-1797342630270678000-0/`，安装盘 AT21 见 `target/xtask-40702-1797343401458611000-0/`。后者直接从重装盘的单一可写副本启动。两次隔离中断均在已接受 32768 字节且尚未回复时发生。离线目标长度均为 0，`fsck.fat -n` 均返回 1。两张末轮正常盘和重装原盘摘要不因中断改变。未修复失败盘，不作断电事务保证。
+- AT18 的 `input-latency` 组按来宾 HPET 接收与绘制完成时刻独立复算第 95 个有序样本，负载均值从 5.25 / 5.81 / 5.74 至 3.96 / 5.40 / 5.59。DMA 超时组同时复核 `kernel/src/block_driver.rs` 和 `kernel/src/memory/dma.rs`，未确认停止时拒绝释放。故障限于受控注入。
+- 本候选 171 次启动，含 164 个不同的系统启动 ID 和 7 次 Linux Live。仅 `t06-no-hpet` 关闭 HPET。328 帧工作台记录同时通过独立像素与损坏像素拒绝检查。265 个容器、来宾进程和私有套接字均已回收。保留候选材料约 9.29 GiB。另计首轮及定向修复后，自动批次合计 218 次启动、343 个工具容器，`target/` 总实占约 46.1 GiB。[§2.70 预验](#270-t32-安装后-at21-入口预验)单列。
+- 本机自动范围未发现未解决的 P0 / P1 或需绕行的 P2。旧候选失败已修复并复验。实体键鼠和窗口观察未执行，未用 M1 人工记录替代。T32 与 M5 尚未作最终通过结论。本轮只核对内部使用材料，未作外部发行、真机或其他宿主验收。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
