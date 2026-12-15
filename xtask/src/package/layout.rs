@@ -18,7 +18,7 @@ const TABLE_SECTORS: u64 = ENTRIES as u64 / SECTOR;
 const ESP: [u8; 16] = 0x28732ac1_1ff8_d211_ba4b_00a0c93ec93bu128.to_be_bytes();
 const DATA: [u8; 16] = 0xa2a0d0eb_e5b9_3344_87c0_68b6b72699c7u128.to_be_bytes();
 
-pub(super) fn verify(path: &Path, manifest: &Manifest) -> Result<()> {
+pub(crate) fn verify(path: &Path, manifest: &Manifest) -> Result<()> {
     let size = manifest.number("disk_bytes")?;
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.len() != size {

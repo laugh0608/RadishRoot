@@ -10,6 +10,10 @@ pub enum Action {
     },
     TestHost,
     Image,
+    VerifyInstall {
+        package: std::path::PathBuf,
+        sha256: String,
+    },
     Package {
         test_boot: bool,
     },
@@ -78,7 +82,11 @@ fn select_cases(selected: &str, allowed: &[&'static str]) -> Result<Vec<&'static
 }
 pub fn parse(args: &[String]) -> Result<Options> {
     let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let mut timeout = 120;
+    let mut timeout = if args.first() == Some(&"verify-install") {
+        600
+    } else {
+        120
+    };
     if let Some(i) = args.iter().position(|a| *a == "--timeout-secs") {
         timeout = args
             .get(i + 1)
@@ -92,6 +100,18 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["check"] => Action::Check,
         ["test", "--host"] => Action::TestHost,
         ["image"] => Action::Image,
+        ["verify-install", "--package", dir, "--sha256", sha]
+            if !dir.is_empty()
+                && sha.len() == 64
+                && sha
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) =>
+        {
+            Action::VerifyInstall {
+                package: dir.into(),
+                sha256: (*sha).into(),
+            }
+        }
         ["package"] | ["package", "--test-boot"] => Action::Package {
             test_boot: args.len() == 2,
         },
@@ -164,7 +184,7 @@ pub fn parse(args: &[String]) -> Result<Options> {
         }
         _ => {
             return Err(Error::usage(
-                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | demo [--gui] | help",
+                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | verify-install --package DIR --sha256 HEX | demo [--gui] | help",
             ));
         }
     };
@@ -177,6 +197,32 @@ mod tests {
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
     }
+    #[test]
+    fn install_requires_a_trusted_digest_and_has_no_destination_option() {
+        let sha = "f".repeat(64);
+        let command = format!("verify-install --package target/xtask-1-2-3/package --sha256 {sha}");
+        let install = parse(&args(&command)).unwrap();
+        assert_eq!(install.timeout, 600);
+        assert_eq!(
+            install.action,
+            Action::VerifyInstall {
+                package: "target/xtask-1-2-3/package".into(),
+                sha256: sha.clone()
+            }
+        );
+        for bad in [
+            "verify-install".to_string(),
+            "verify-install --package package".to_string(),
+            command.replace(&sha, "fff"),
+            command.replace(&sha, &"g".repeat(64)),
+            format!("{command} --target disk.raw"),
+            format!("{command} --disk /dev/invalid"),
+            format!("{command} --sha256 {sha}"),
+        ] {
+            assert_eq!(parse(&args(&bad)).unwrap_err().exit, 2);
+        }
+    }
+
     #[test]
     fn arguments_are_explicit() {
         assert_eq!(

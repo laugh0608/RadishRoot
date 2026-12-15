@@ -40,6 +40,41 @@ pub(super) struct BootSpec<'a> {
     pub mode: &'a str,
 }
 
+pub(super) fn platform(
+    command: &mut Command,
+    manifest: &Manifest,
+    gui: bool,
+    hpet: bool,
+) -> Result<()> {
+    command.args([
+        "-machine",
+        &format!(
+            "{},hpet={}",
+            manifest.get("machine")?,
+            if hpet { "on" } else { "off" }
+        ),
+        "-accel",
+        "tcg",
+        "-cpu",
+        "qemu64",
+        "-smp",
+        manifest.get("cpus")?,
+        "-m",
+        manifest.get("memory_mib")?,
+        "-nodefaults",
+        "-display",
+        if gui { "cocoa" } else { "none" },
+        "-monitor",
+        "none",
+        "-nic",
+        "none",
+        "-no-reboot",
+        "-device",
+        "VGA",
+    ]);
+    Ok(())
+}
+
 pub(super) fn machine(
     context: &Context,
     runner: &mut Runner,
@@ -553,34 +588,9 @@ fn boot_configured(
                 .ok_or_else(|| Error::new("qemu-share", "firmware directory"))?,
         );
     }
+    platform(&mut command, manifest, gui, fault != "t06-no-hpet")?;
     command
-        .args([
-            "-machine",
-            &format!(
-                "{},hpet={}",
-                manifest.get("machine")?,
-                if fault == "t06-no-hpet" { "off" } else { "on" }
-            ),
-            "-accel",
-            "tcg",
-            "-cpu",
-            "qemu64",
-            "-smp",
-            manifest.get("cpus")?,
-            "-m",
-            manifest.get("memory_mib")?,
-            "-nodefaults",
-            "-display",
-            if gui { "cocoa" } else { "none" },
-            "-monitor",
-            "none",
-            "-nic",
-            "none",
-            "-no-reboot",
-            "-device",
-            "VGA",
-            "-serial",
-        ])
+        .arg("-serial")
         .arg(if console_socket.is_some() {
             String::from("chardev:console")
         } else {

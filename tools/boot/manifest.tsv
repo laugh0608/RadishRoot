@@ -20,3 +20,8 @@ firmware_code_sha256	33090cc07675baa5190d9f1e84bf5176b33bcbfa9bacac522961150cdb6
 firmware_vars	edk2-i386-vars.fd
 firmware_vars_sha256	5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e
 boot_timeout_seconds	60
+# T29 离线 Live。ISO 不入库，内核与初始内存盘均从该 ISO 提取。
+live_url	https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.0-x86_64.iso
+live_iso_sha256	185c413aa9120a3a44caa6a63f8591fd4780f20a551fd3f9a7c96851f3c83360
+live_kernel_sha256	ee88f39627bb4bf684f1e8bce063070385929f1a82ae2158a513e0f680fe2d14
+live_initramfs_sha256	ca6efa51aa2307bd0cebf5f18a6e32426be9276de482c2435c24334bae652076

@@ -1,5 +1,5 @@
 //! T28 只打包本次新建的系统盘。工作目录保留诊断，成功后才对外给出 package 目录。
-mod layout;
+pub(super) mod layout;
 #[cfg(test)]
 mod tests;
 
@@ -80,12 +80,7 @@ pub(super) fn execute(context: &Context, runner: &mut Runner, test_boot: bool) -
             "limine_version": manifest.get("limine_version")?,
             "efi_sha256": manifest.get("limine_efi_sha256")?,
         },
-        "image": {
-            "file": "system.img", "sha256": hash, "bytes": manifest.number("disk_bytes")?,
-            "format": "raw", "partition_table": "GPT", "sector_bytes": 512,
-            "esp": {"first_lba": manifest.number("esp_start")?, "last_lba": manifest.number("data_start")? - 1},
-            "data": {"first_lba": manifest.number("data_start")?, "last_lba": manifest.number("last_lba")?},
-        },
+        "image": image_metadata(&manifest, &hash)?,
         "boot_test": if test_boot { "passed" } else { "not_run" },
         "boot_target": {
             "qemu_version": manifest.get("qemu_version")?, "machine": manifest.get("machine")?,
@@ -98,6 +93,20 @@ pub(super) fn execute(context: &Context, runner: &mut Runner, test_boot: bool) -
     println!("package={}", runner.dir.join("package").display());
     println!("system.img sha256={hash}");
     Ok(())
+}
+
+// 打包与离线安装共用 v1 盘面描述和清单顺序，不从外部清单拼接文件路径。
+pub(super) fn image_metadata(manifest: &Manifest, hash: &str) -> Result<Value> {
+    Ok(json!({
+        "file": "system.img", "sha256": hash, "bytes": manifest.number("disk_bytes")?,
+        "format": "raw", "partition_table": "GPT", "sector_bytes": 512,
+        "esp": {"first_lba": manifest.number("esp_start")?, "last_lba": manifest.number("data_start")? - 1},
+        "data": {"first_lba": manifest.number("data_start")?, "last_lba": manifest.number("last_lba")?},
+    }))
+}
+
+pub(super) fn checksum_list(sha: &str, manifest_hash: &str, sources_hash: &str) -> String {
+    format!("{sha}  system.img\n{manifest_hash}  manifest.json\n{sources_hash}  sources.sha256\n")
 }
 
 // 初帧的列表请求可能尚未完成，必须在发送第一条命令前看见成功的空目录。
@@ -233,10 +242,10 @@ fn publish(stage: &Path, runner: &mut Runner, metadata: &Value, sources: &str) -
     let image_hash = metadata["image"]["sha256"]
         .as_str()
         .ok_or_else(|| Error::new("package-manifest", "missing image digest"))?;
-    let expected = format!(
-        "{image_hash}  system.img\n{}  manifest.json\n{}  sources.sha256\n",
-        digest(&manifest, runner)?,
-        digest(&inputs, runner)?
+    let expected = checksum_list(
+        image_hash,
+        &digest(&manifest, runner)?,
+        &digest(&inputs, runner)?,
     );
     write_new(&sums, expected.as_bytes())?;
     process::reject_output_symlinks(stage)?;

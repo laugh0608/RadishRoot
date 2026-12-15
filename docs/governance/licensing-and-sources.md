@@ -194,3 +194,23 @@ T03 提交时两份 zerocopy 系列 MIT 文本仍与 registry 原文逐字相同
 字形使用 embedded-graphics 同包的 ASCII 6×10 / 10×20 字体，800×600 以上采用 10×20；保留 [fonts/src/README 与两份 BDF 声明](../../tools/boot/licenses/embedded-graphics-0.8.2-fonts.txt)，含 X.Org 来源、Markus Kuhn 注记与 public domain 声明，未下载独立字体。字体声明与 9 个新增内核许可进入本地 ESP；宿主依赖许可留 tools/host/licenses，不进入 guest。
 
 宿主 GUI 动态复用已安装的 sdl2-compat 2.32.72 / SDL3 3.4.16，只设置本次子进程链接参数；固定安装收据、库路径与 SHA-256 记入 xtask 日志。官方来源为 [sdl2-compat](https://github.com/libsdl-org/sdl2-compat) 与 [SDL](https://github.com/libsdl-org/SDL)，均保留现有 keg 内的 Zlib 许可；本批不复制、打包或分发原生库，未安装 SDL2 Classic、CMake 或全局开发组件。实际可运行范围与未验证面由 current 指向的 T07 验收记录说明。
+
+## T29 Linux Live 来源与许可
+
+本地安装验收选用 [Alpine Linux 官网](https://alpinelinux.org/downloads/)提供的 [3.25.0 virt x86_64 ISO](https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.0-x86_64.iso)。它已有适用于虚拟机的内核、VirtIO 驱动和部署所需的 BusyBox 工具，离线运行不需要软件仓库。按[官方 SHA-256](https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-virt-3.25.0-x86_64.iso.sha256)核对下载，ISO、内核、initramfs 三个摘要锁入[引导清单](../../tools/boot/manifest.tsv)。本次未做 OpenPGP 签名验证。
+
+宿主仅提取 `boot/vmlinuz-virt` 和 `boot/initramfs-virt`，不修改上游原件。在原始 gzip 成员后按 [Linux initramfs 格式](https://www.kernel.org/doc/html/latest/driver-api/early-userspace/buffer-format.html)追加独立 newc 归档，内含项目的[部署脚本](../../tools/boot/live-init.sh)和本次源目标参数。ISO 的 EFI、modloop 和 APK 仓库不随该内存盘加载，Linux 组件不写入 RadishRoot 的 `system.img` 或安装目标。
+
+**实际输入与上游标识。** 版本依据 ISO 内 `apks/x86_64/APKINDEX.tar.gz`、initramfs 文件、内核版本及 [Alpine v3.25.0 的 aports 配方](https://github.com/alpinelinux/aports/tree/v3.25.0/main)。表内许可按包来源记录，版本来自配方时仅用于定位对应源包，不能证明归档内每个文件均采用整个包的许可。
+
+| 组件与来源 | 版本及用途 | 许可标识 |
+| --- | --- | --- |
+| [linux-virt](https://github.com/alpinelinux/aports/blob/v3.25.0/main/linux-lts/APKBUILD) | 7.3.7-r1，内核及模块，运行时版本 7.3.7-1-virt，载入 virtio_blk | [GPL-2.0-only](https://www.kernel.org/doc/html/latest/process/license-rules.html)，各文件保留自身声明 |
+| [mkinitfs](https://github.com/alpinelinux/aports/blob/v3.25.0/main/mkinitfs/APKBUILD) | 3.15.0-r0，原 initramfs 与其中的 init 脚本。本轮用 rdinit 指定项目脚本 | GPL-2.0-only |
+| [BusyBox](https://busybox.net/license.html)、musl | 1.38.0-r9、1.2.6-r7，shell、挂载伪文件系统、整盘校验、写入、刷新和关机 | GPL-2.0-only、MIT |
+| [kmod](https://github.com/alpinelinux/aports/blob/v3.25.0/main/kmod/APKBUILD)、libcrypto3、zlib | 34.4-r0、3.5.10-r0、1.4-r0，模块装载及运行库 | GPL-2.0-or-later、Apache-2.0、Zlib |
+| [zstd](https://github.com/alpinelinux/aports/blob/v3.25.0/main/zstd/APKBUILD)、[xz](https://github.com/alpinelinux/aports/blob/v3.25.0/main/xz/APKBUILD) | 1.6.0-r1、5.8.4-r0，libzstd、liblzma | BSD-3-Clause OR GPL-2.0-or-later；xz 源包列 GPL-2.0-or-later、0BSD、Public-Domain、LGPL-2.1-or-later |
+
+原 initramfs 还包含未由部署脚本直接调用的组件。ISO 索引列出 apk-tools / libapk 3.0.11-r0（GPL-2.0-only）、libssl3 3.5.10-r0（Apache-2.0）、libblkid / libuuid 2.42.4-r3（分别为 LGPL-2.1-or-later、BSD-3-Clause）、libeconf 0.8.8-r0（MIT）。另按同标签配方登记 [cryptsetup](https://github.com/alpinelinux/aports/blob/v3.25.0/main/cryptsetup/APKBUILD) 2.8.8-r0（GPL-2.0-or-later WITH cryptsetup-OpenSSL-exception）、[lvm2](https://github.com/alpinelinux/aports/blob/v3.25.0/main/lvm2/APKBUILD) 2.03.44-r1（GPL-2.0-or-later、LGPL-2.1-or-later、BSD-2-Clause）及 [json-c](https://github.com/alpinelinux/aports/blob/v3.25.0/main/json-c/APKBUILD) 0.19-r1（MIT）的库来源。
+
+本次仅作本地评估。ISO 缓存在忽略目录 `work/t29-live/`，提取物、追加归档与试验盘留在 `target/`，均未随仓库分发。T31 按实际拟交付文件逐件复核模块、库、固件、版权与例外声明、对应源码及构建配置，准备适用的许可文本和来源材料，核对原创内容授权。此次核对未授予外发权限。[运行与证据](../development/environment.md#267-t29-linux-live-安装与目标保护)

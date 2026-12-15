@@ -386,7 +386,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。安装验证 `verify-install` 归 T29，尚未实现。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。T29 通过 [`verify-install`](development/standards.md#t29-离线安装与目标保护) 在 Linux Live 中部署到本轮新建的专用空白盘。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
@@ -1290,13 +1290,19 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ### T29 Linux Live 安装载体与目标保护
 
-- [ ] 状态：未开始
+- [x] 状态：本地验收通过。真实 QEMU 从内存启动 Alpine，写入专用空白盘并通过来宾与宿主读回。反转盘序时拒绝末字节非零的目标。安装后独立启动与完整失败矩阵留给 T30。[T29 安装与保护证据](development/environment.md#267-t29-linux-live-安装与目标保护)
 
 预计 4 人日 · 前置：T28 · 验收关联：AT19、AT20
 
-**交付：**选定 Live 来源、依赖 / 许可清单、目标识别和部署薄包装；实际 verify-install 入口。
+**交付：**Alpine Live 来源与许可清单、目标识别与部署脚本及 `verify-install` 入口。
 
 **通过条件：**只对专用空白规定容量虚拟盘写入；排除源盘 / 启动盘；先验源、再写入、flush、读回比较；安装结果不靠工具退出码单独判断。
+
+**安装契约与失败边界**
+
+- [verify-install](development/standards.md#t29-离线安装与目标保护) 只接受本仓库 T28 产物目录和另行核对的整盘 SHA-256。先核验固定文件、清单、容量和主备 GPT，再用本轮独占的副本。目标由工具新建，不接受宿主设备、既有目标或任意 QEMU 参数。
+- 从[固定 Alpine Linux virt x86_64 介质](governance/licensing-and-sources.md#t29-linux-live-来源与许可)提取内核和 initramfs，在内存中加载部署脚本与本次校验信息。启动介质不作为来宾块设备。无网络，不挂载源、目标文件系统。用不同 VirtIO 序列号、只读属性、容量和全盘空白检查识别目标，不依赖盘序。
+- 写前显示源与目标身份、容量，核对源摘要。来宾整盘写入、刷新并重新读取。退出后宿主独立核对源与目标的完整字节、摘要及 GPT。拒绝、失败、超时、串口证据缺失或读回不符都不得报告成功，保留现场，不自动重试。移除介质后独立启动和完整失败矩阵归 T30。
 
 ### T30 安装失败与独立启动验收
 
