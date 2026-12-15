@@ -36,7 +36,7 @@ fn main() {
 fn execute(options: Options) -> Result<()> {
     if options.action == Action::Help {
         println!(
-            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\npackage [--test-boot]  Build and verify a 1 GiB system.img and checksums in target/xtask-*/package/. Optional headless QEMU boot uses fresh UEFI variables (60s maximum).\nverify-install --package DIR --sha256 HEX  Verify a T28 package and install offline to a NEW dedicated 1 GiB QEMU disk (600s maximum). Supply the independently trusted system.img SHA-256. No target paths accepted.\n  Optional --case source-as-target|nonempty|wrong-size|bad-source|interrupt checks the specified failure on new fixtures only.\nverify-install --installed RUN/target.raw --sha256 HEX  Boot verified installation copies only, check workbench, shutdown, restart and copy failure.\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--workbench-copy-progress|--workbench-storage-faults|--workbench-resource-cycles|--workbench-input-latency|--m1-measure|--link-only|--power-only|--power-cycles|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
+            "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]\nOptional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).\nOutputs: target/xtask-*/; exit: 0 success, 1 failure, 2 usage, 124 timeout.\npackage [--test-boot]  Build and verify a 1 GiB system.img and checksums in target/xtask-*/package/. Optional headless QEMU boot uses fresh UEFI variables (60s maximum).\nverify-install --package DIR --sha256 HEX  Verify a T28 package and install offline to a NEW dedicated 1 GiB QEMU disk (600s maximum). Supply the independently trusted system.img SHA-256. No target paths accepted.\n  Optional --case source-as-target|nonempty|wrong-size|bad-source|interrupt checks the specified failure on new fixtures only.\nverify-install --installed RUN/target.raw --sha256 HEX [--power-cycles]  Boot verified installation copies only. Default: workbench, shutdown, restart and copy failure.\n  --power-cycles runs 20 single-disk shutdown cycles, then interrupts an active copy on a separate clone (AT21, 60s maximum per boot).\nimage | demo | run --serial | test --vm [--storage-only|--fat-only|--service-only|--shell-only|--shell-equivalence|--workbench-only|--workbench-equivalence|--workbench-layout|--workbench-directories|--workbench-transfers|--workbench-previews|--workbench-history|--workbench-queries|--workbench-status|--workbench-write-failures|--workbench-recovery|--workbench-device-timeout|--workbench-copy-progress|--workbench-storage-faults|--workbench-resource-cycles|--workbench-input-latency|--m1-measure|--link-only|--power-only|--power-cycles|--power-cases CASE,...|--runtime-only|--graphics-only|--graphics-cases CASE,...] (headless UEFI).\ndemo --gui (manual Cocoa, capped at 600 seconds per boot).\nui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows)."
         );
         return Ok(());
     }
@@ -183,9 +183,11 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         Action::TestShellEquivalence { vm: false } => {
             vm_shell::at06::host(&context, runner)?;
         }
-        Action::VerifyInstalled { disk, sha256 } => {
-            install::installed::verify(&context, runner, disk, sha256)?
-        }
+        Action::VerifyInstalled {
+            disk,
+            sha256,
+            check,
+        } => install::installed::verify(&context, runner, disk, sha256, *check)?,
         Action::VerifyInstall {
             package,
             sha256,

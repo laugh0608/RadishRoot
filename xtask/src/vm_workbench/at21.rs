@@ -7,7 +7,7 @@ use crate::{
     config::Context,
     error::Result,
     process::Runner,
-    vm::{self, Machine},
+    vm::{self, BootSpec, Machine},
     vm_fat::{self, Expected, FatCheck},
     vm_storage,
 };
@@ -141,14 +141,44 @@ fn check_previous(output: &str, expected: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    Development(&'a Path),
+    Installed(&'a Path),
+}
+
+impl<'a> Source<'a> {
+    fn disk(self) -> &'a Path {
+        match self {
+            Self::Development(path) | Self::Installed(path) => path,
+        }
+    }
+
+    // 安装后只接入工作副本。原安装盘永远不进入 QEMU 参数。
+    fn boot(self, working: &'a Path) -> BootSpec<'a> {
+        let (boot_disk, data_disk) = match self {
+            Self::Development(boot) => (boot, Some(working)),
+            Self::Installed(_) => (working, None),
+        };
+        BootSpec {
+            boot_disk,
+            data_disk,
+            readonly: false,
+            mode: "",
+        }
+    }
+}
+
 pub(crate) fn execute(
     c: &Context,
     r: &mut Runner,
     m: &Manifest,
     machine: &Machine,
-    source: &Path,
+    input: Source<'_>,
 ) -> Result<()> {
+    let source = input.disk();
     let data = vm_storage::clone_sparse(source, r)?;
+    vm_storage::compare_unchanged(source, &data)?;
     let check = |r: &mut Runner, mode, marker: &str| {
         vm_fat::tools_with_files(
             c,
@@ -164,10 +194,11 @@ pub(crate) fn execute(
     };
     let mut previous = "0".repeat(32);
     check(r, "prepare", &previous)?;
+    vm_fat::outside_unchanged(source, &data, m)?;
     let mut seen = BTreeSet::new();
     let mut digest = vm_fat::sha(&data, r)?;
     for cycle in 1..=CYCLES {
-        let output = vm::boot_workbench(r, m, machine, source, &data, false, NORMAL)?;
+        let output = vm::boot_workbench_scenario(r, m, machine, input.boot(&data), NORMAL)?;
         check_previous(&output, &previous)?;
         let boot = boot_id(&output)?;
         if !seen.insert(boot) {
@@ -192,7 +223,7 @@ pub(crate) fn execute(
     if vm_fat::sha(&isolated, r)? != digest {
         return Err(bad("AT21 interruption clone differs from final disk"));
     }
-    let output = vm::boot_workbench(r, m, machine, source, &isolated, false, INTERRUPT)?;
+    let output = vm::boot_workbench_scenario(r, m, machine, input.boot(&isolated), INTERRUPT)?;
     if !seen.insert(boot_id(&output)?) {
         return Err(bad("AT21 interruption reused boot identity"));
     }
@@ -236,6 +267,24 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_installed_scenarios_boot_only_their_own_writable_copy() {
+        let original = Path::new("installation/target.raw");
+        for copy in ["cycles/disk.raw", "interrupt/disk.raw"].map(Path::new) {
+            let spec = Source::Installed(original).boot(copy);
+            assert_eq!(spec.boot_disk, copy);
+            assert!(spec.data_disk.is_none());
+            assert!(!spec.readonly);
+            assert_eq!(spec.mode, "");
+        }
+        let dev = Path::new("development/disk.raw");
+        let data = Path::new("cycles/disk.raw");
+        let spec = Source::Development(dev).boot(data);
+        assert_eq!(spec.boot_disk, dev);
+        assert_eq!(spec.data_disk, Some(data));
+        assert!(!spec.readonly);
+    }
 
     #[test]
     fn previous_marker_requires_both_byte_and_text_views() {

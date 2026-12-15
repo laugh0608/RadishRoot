@@ -11,6 +11,7 @@ pub enum Action {
     TestHost,
     Image,
     VerifyInstalled {
+        check: crate::install::installed::Check,
         disk: std::path::PathBuf,
         sha256: String,
     },
@@ -118,12 +119,23 @@ pub fn parse(args: &[String]) -> Result<Options> {
                 .bytes()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) =>
         {
-            if *kind == "--installed" && options.is_empty() {
+            if *kind == "--installed" {
+                use crate::install::installed::Check;
+                let check = match options {
+                    [] => Check::Workbench,
+                    ["--power-cycles"] => Check::PowerCycles,
+                    _ => {
+                        return Err(Error::usage(
+                            "--installed accepts only optional --power-cycles",
+                        ));
+                    }
+                };
                 Action::VerifyInstalled {
+                    check,
                     disk: dir.into(),
                     sha256: (*sha).into(),
                 }
-            } else if *kind == "--package" {
+            } else {
                 let trial = match options {
                     [] => None,
                     ["--case", name] => Some(crate::install::Trial::parse(name)?),
@@ -134,8 +146,6 @@ pub fn parse(args: &[String]) -> Result<Options> {
                     package: dir.into(),
                     sha256: (*sha).into(),
                 }
-            } else {
-                return Err(Error::usage("--installed accepts no case or target"));
             }
         }
         ["package"] | ["package", "--test-boot"] => Action::Package {
@@ -286,6 +296,39 @@ mod tests {
                 .exit,
             2
         );
+    }
+
+    #[test]
+    fn installed_cycles_require_explicit_selection_and_a_verified_disk_input() {
+        use crate::install::installed::Check;
+        let sha = "f".repeat(64);
+        let disk = "target/xtask-1-2-3/target.raw";
+        let base = format!("verify-install --installed {disk} --sha256 {sha}");
+        for (suffix, check) in [
+            ("", Check::Workbench),
+            (" --power-cycles", Check::PowerCycles),
+        ] {
+            let options = parse(&args(&format!("{base}{suffix} --timeout-secs 60"))).unwrap();
+            assert_eq!(options.timeout, 60);
+            assert_eq!(
+                options.action,
+                Action::VerifyInstalled {
+                    disk: disk.into(),
+                    sha256: sha.clone(),
+                    check
+                }
+            );
+        }
+        for bad in [
+            format!("verify-install --installed {disk} --power-cycles"),
+            format!("verify-install --package pkg --sha256 {sha} --power-cycles"),
+            format!("{base} --power-cycles --power-cycles"),
+            format!("{base} --power-cycles --case interrupt"),
+            format!("{base} --power-cycles --target disk.raw"),
+            format!("{base} --power-cycles 1"),
+        ] {
+            assert_eq!(parse(&args(&bad)).unwrap_err().exit, 2);
+        }
     }
 
     #[test]

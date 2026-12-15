@@ -531,6 +531,20 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 [本地核对证据](environment.md#269-t31-内部交付材料与复验报告) · [许可与装配边界](../governance/licensing-and-sources.md#t31-内部交付材料核对)
 
+### T32 安装后 AT21 同盘关机与隔离中断
+
+仅在已确认 20 轮正常启动和一次隔离中断后执行。取[正常安装](#t29-离线安装与目标保护)的 `installed=` 原盘路径和该候选的独立镜像摘要。此入口不叠加 [AT19 四次启动](#t30-安装失败与独立启动验收)。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask verify-install --installed "$INSTALLED_DISK" --sha256 "$IMAGE_SHA256" --power-cycles --timeout-secs 60
+```
+
+[安装输入核对](../../xtask/src/install/installed.rs)复用成功回执、完整串口、独占普通文件、整盘摘要与 GPT 校验。禁止传入目标、选择安装负例或改变轮数。与[开发盘 AT21](#t25-at21-同盘关机与隔离中断)共用[循环与断言](../../xtask/src/vm_workbench/at21.rs)。每次只接入本轮可写安装盘副本，使用全新 VARS，无开发引导盘、Linux 内核、内存盘或源设备。每次启动最多 60 秒。
+
+1. 在独立副本的 DATA 预置 `source.bin` 和初值为 32 个零字符的 `cycle.txt`。每轮读上次标记，写本次启动 ID 后关机。逐轮核对输入、命令回复、同步、停止设备、来宾关机和自然退出，再由工具容器读回文件并核对 DATA 外字节。20 条 `at21_cycle=` 必须连续。
+2. 从末轮盘另复制整盘。仅在 `cp source.bin replace.bin` 已接受部分字节且尚未返回时终止该隔离来宾。记录截断前最后一帧、SIGKILL、离线目录、复制读回与文件系统检查各自的退出码，独立核对正常盘摘要。此观察不计为正常关机，也不能证明断电一致性。
+3. 所有步骤满足且原安装盘摘要不变才记录 `installed_cycles=verified`。失败时保留运行目录，禁止续接轮次或自动重试。单批 21 次无窗口启动、22 个离线工具容器。最终报告要绑定同一干净候选。
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

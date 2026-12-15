@@ -48,11 +48,18 @@ fn check_receipt(steps: &str, sha: &str, bytes: u64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Check {
+    Workbench,
+    PowerCycles,
+}
+
 pub(crate) fn verify(
     context: &Context,
     runner: &mut Runner,
     input: &Path,
     sha: &str,
+    check: Check,
 ) -> Result<()> {
     let manifest = Manifest::load(&context.root)?;
     let bytes = manifest.number("disk_bytes")?;
@@ -70,17 +77,57 @@ pub(crate) fn verify(
         return Err(invalid("installed disk does not match expected image"));
     }
     package::layout::verify(&original, &manifest)?;
-    let disk = vm_storage::clone_sparse(&original, runner)?;
-    vm_storage::compare_unchanged(&original, &disk)?;
     runner.record(&format!(
         "installed_input={} sha256={sha} boot=single fresh_vars=true",
         original.display()
     ))?;
     let machine = vm::machine(context, runner, &manifest, true)?;
+    let status = match check {
+        Check::PowerCycles => {
+            use vm_workbench::at21;
+            at21::execute(
+                context,
+                runner,
+                &manifest,
+                &machine,
+                at21::Source::Installed(&original),
+            )?;
+            "installed_cycles=verified single_disk=true isolated_interruption=true original=unchanged"
+        }
+        Check::Workbench => {
+            verify_workbench(context, runner, &manifest, &machine, &original, sha)?;
+            "installed_path=verified pristine=true demo=true reopen=true capacity=true original=unchanged"
+        }
+    };
+    if digest(&original, runner)? != sha {
+        return Err(invalid("installation changed during validation"));
+    }
+    runner.record(status)?;
+    match check {
+        Check::PowerCycles => {
+            println!("AT21 installed disk verified: normal cycles and isolated interruption")
+        }
+        Check::Workbench => println!(
+            "Installed disk verified: single-drive boot, workbench, independent FAT, restart, copy failure"
+        ),
+    }
+    Ok(())
+}
+
+fn verify_workbench(
+    context: &Context,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &vm::Machine,
+    original: &Path,
+    sha: &str,
+) -> Result<()> {
+    let disk = vm_storage::clone_sparse(original, runner)?;
+    vm_storage::compare_unchanged(original, &disk)?;
     let output = vm::boot_workbench_scenario(
         runner,
-        &manifest,
-        &machine,
+        manifest,
+        machine,
         BootSpec {
             boot_disk: &disk,
             data_disk: None,
@@ -98,21 +145,13 @@ pub(crate) fn verify(
     vm_workbench::execute_demo(
         context,
         runner,
-        &manifest,
-        &machine,
+        manifest,
+        machine,
         &disk,
         vm_workbench::DemoMode::Installed,
     )?;
-    vm_workbench::write_failures::installed_capacity(context, runner, &manifest, &machine, &disk)?;
-    vm_storage::compare_unchanged(&original, &disk)?;
-    if digest(&original, runner)? != sha {
-        return Err(invalid("installation changed during validation"));
-    }
-    runner.record("installed_path=verified pristine=true demo=true reopen=true capacity=true original=unchanged")?;
-    println!(
-        "Installed disk verified: single-drive boot, workbench, independent FAT, restart, copy failure"
-    );
-    Ok(())
+    vm_workbench::write_failures::installed_capacity(context, runner, manifest, machine, &disk)?;
+    vm_storage::compare_unchanged(original, &disk)
 }
 
 #[cfg(test)]

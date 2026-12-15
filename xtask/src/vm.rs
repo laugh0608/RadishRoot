@@ -218,7 +218,14 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         );
     }
     if *action == Action::TestPowerCycles {
-        return crate::vm_workbench::at21::execute(context, runner, &manifest, &machine, &disk);
+        use crate::vm_workbench::at21;
+        return at21::execute(
+            context,
+            runner,
+            &manifest,
+            &machine,
+            at21::Source::Development(&disk),
+        );
     }
     if *action == Action::TestResourceCycles {
         return crate::vm_workbench::at17::execute(

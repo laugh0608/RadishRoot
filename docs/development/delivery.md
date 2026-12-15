@@ -73,6 +73,12 @@ rr_xtask verify-install --installed "${INSTALLED_DISK:?}" --sha256 "${IMAGE_SHA2
 
 编排自动移除安装输入，分别用原样、正常工作和近满卷副本，执行四次无窗口单盘启动。核对 `installed_path=verified`、正常关机、独立 FAT 读回、同盘重开及隔离失败盘。每次启动最多 60 秒。原盘只用于复制与核对。完整 AT20 另按[五项失败用例与重装步骤](standards.md#t30-安装失败与独立启动验收)执行，写入中断需要单独覆盖该动作的授权。
 
+另行确认 20 轮关机和一次隔离中断后，在同一候选的成功安装原盘上执行以下命令。核对 20 条连续的 `at21_cycle=`、独立中断观察与 `installed_cycles=verified`，详见[安装后 AT21 判据](standards.md#t32-安装后-at21-同盘关机与隔离中断)。失败后保留本轮全部副本与记录，不续接未完成的轮次。
+
+```sh
+rr_xtask verify-install --installed "${INSTALLED_DISK:?}" --sha256 "${IMAGE_SHA256:?}" --power-cycles --timeout-secs 60
+```
+
 ## 4. 在工作台核对文件与操作
 
 安装盘验收使用自动键鼠输入。交互学习可在另行授权的开发盘上执行 `rr_xtask demo --gui --timeout-secs 300`，按[两窗人工清单](standards.md#t13-cocoa-人工演示入口与清单)等待每个取帧提示。无窗口开发演示使用 `rr_xtask demo --timeout-secs 60`。两者均有各自的开发盘身份，不能填作安装盘证据。
