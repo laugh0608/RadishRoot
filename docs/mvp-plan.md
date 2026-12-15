@@ -386,7 +386,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。T29 通过 [`verify-install`](development/standards.md#t29-离线安装与目标保护) 在 Linux Live 中部署到本轮新建的专用空白盘。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。T29 通过 [`verify-install`](development/standards.md#t29-离线安装与目标保护) 在 Linux Live 中部署到本轮新建的专用空白盘。T30 用同一入口核对[安装失败与安装盘独立启动](development/standards.md#t30-安装失败与独立启动验收)。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
@@ -398,7 +398,7 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 首版交付包
 
-交付源码与锁定依赖、system.img、安装介质、QEMU 启动脚本、校验清单、许可证声明、用户操作说明和 acceptance-report。报告记录代码版本、环境、用例结果、日志及截图位置。
+交付源码与锁定依赖、system.img、安装介质、QEMU 启动脚本、校验清单、许可证声明、用户操作说明和 acceptance-report。报告记录代码版本、环境、用例结果、日志及截图位置。内部评估采用[本地装配与交接](development/delivery.md)，由 xtask 编排 QEMU 启动，安装介质留在受控宿主。按[来源与许可清单](governance/licensing-and-sources.md#t31-内部交付材料核对)区分随盘内容和仅本地使用的材料。
 
 镜像生成和安装仅操作任务创建的文件及测试虚拟磁盘。开发用磁盘副本与发布镜像分开保存；重新生成启动镜像不能默默覆盖用户数据盘。
 
@@ -1322,13 +1322,19 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ### T31 整理操作说明与交付来源
 
-- [ ] 状态：未开始
+- [x] 状态：本地验收通过。干净提交的打包与启动记录、构建输入、ESP 读回及许可材料核对通过。已提供内部操作说明和空白复验报告。[交接指南](development/delivery.md) · [T31 核对记录](development/environment.md#269-t31-内部交付材料与复验报告)
 
 预计 2 人日 · 前置：T30 · 验收关联：AT23
 
 **交付：**构建 / 安装 / 使用 / 故障说明、锁定清单、来源与许可、校验文件及候选范围说明。
 
 **通过条件：**复现入口和说明相符；原创与第三方许可满足拟交付方式；产物来源可追溯，未验证结论明确留空；材料交给 T32 独立复验，不预填最终通过。
+
+**交接契约与边界**
+
+- 沿用源代码在受控宿主本地装配和内部评估的交付方式。保留原版许可、锁定依赖和第三方声明。安装介质由锁定的 Alpine 原件与部署脚本在本地组合。工具容器、QEMU、固件和 ISO 不进入系统镜像或仓库。
+- 交接材料从同一轮 `package --test-boot` 的四文件包及成盘读回目录派生，独立核对可信清单摘要、Git 提交、构建输入、依赖与声明。材料缺失、版本或摘要不符、存在本地构建差异或无启动记录时停止，不覆盖旧报告。保持打包、安装和启动的 xtask 契约。
+- 按第 16 节的实际 AT / FR 关系生成空白验收报告，区分自动证据、人工操作、未验项、问题与发布授权。材料核对通过不能替代同一候选的安装后验证或最终评审。
 
 ### T32 完整候选端到端复验与交付审查
 

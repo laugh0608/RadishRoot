@@ -213,4 +213,20 @@ T03 提交时两份 zerocopy 系列 MIT 文本仍与 registry 原文逐字相同
 
 原 initramfs 还包含未由部署脚本直接调用的组件。ISO 索引列出 apk-tools / libapk 3.0.11-r0（GPL-2.0-only）、libssl3 3.5.10-r0（Apache-2.0）、libblkid / libuuid 2.42.4-r3（分别为 LGPL-2.1-or-later、BSD-3-Clause）、libeconf 0.8.8-r0（MIT）。另按同标签配方登记 [cryptsetup](https://github.com/alpinelinux/aports/blob/v3.25.0/main/cryptsetup/APKBUILD) 2.8.8-r0（GPL-2.0-or-later WITH cryptsetup-OpenSSL-exception）、[lvm2](https://github.com/alpinelinux/aports/blob/v3.25.0/main/lvm2/APKBUILD) 2.03.44-r1（GPL-2.0-or-later、LGPL-2.1-or-later、BSD-2-Clause）及 [json-c](https://github.com/alpinelinux/aports/blob/v3.25.0/main/json-c/APKBUILD) 0.19-r1（MIT）的库来源。
 
-本次仅作本地评估。ISO 缓存在忽略目录 `work/t29-live/`，提取物、追加归档与试验盘留在 `target/`，均未随仓库分发。T31 按实际拟交付文件逐件复核模块、库、固件、版权与例外声明、对应源码及构建配置，准备适用的许可文本和来源材料，核对原创内容授权。此次核对未授予外发权限。[运行与证据](../development/environment.md#267-t29-linux-live-安装与目标保护)
+本次仅作本地评估。ISO 缓存在忽略目录 `work/t29-live/`，提取物、追加归档与试验盘留在 `target/`，均未随仓库分发。组件与本地材料的对应关系见[T31 内部交付材料核对](#t31-内部交付材料核对)。此次核对未授予外发权限。[运行与证据](../development/environment.md#267-t29-linux-live-安装与目标保护)
+
+## T31 内部交付材料核对
+
+本轮采用[产品规划](../product-plan.md)所述的本地研究、开发和内部评估方式。材料保留在项目所有者控制的检出、工具缓存和验收目录中。保留[原创许可](../../LICENSE)及完整归属文本。四文件包须连同源码检出与配套材料使用。没有向第三方提供镜像、安装介质、依赖镜像、托管服务或源码镜像。
+
+| 实物 | 本地归属与核对方式 | 位置及边界 |
+| --- | --- | --- |
+| 原创源码、脚本、文档和系统内核 | 保留根 LICENSE、Git 提交、构建输入及内核读回摘要。原创许可只覆盖原创部分 | 源码检出与本地系统盘。ESP 的 `licenses/LICENSE` 属于 Limine，不能代替仓库根 LICENSE |
+| 依赖与字体 | [Cargo.lock](../../Cargo.lock) 锁定 76 个 registry 包和一个 Git 版本。逐项来源与选择的许可见 T02–T07 各表。当前 40 份构建依赖主文本及 Unicode、字体两份补充声明来自 [boot/licenses](../../tools/boot/licenses/embedded-graphics-0.8.2-fonts.txt)，另有 37 份宿主主文本和一份 [SDL 声明](../../tools/host/licenses/sdl2-sys-0.38.0-zlib.txt) | 前 42 份与两份 Limine 声明随盘。后 38 份保留在检出中。目录归类只表示声明存放位置，包含构建期依赖，不推算所有 crate 均链接进内核 |
+| EFI 与引导器 | [Limine 原归档](#t02-已引入的引导组件)的 EFI、LICENSE、3RDPARTY.md 分别核对，保留多项上游声明 | EFI 和两份原文由[制盘脚本](../../tools/boot/build-disk.sh)写入 ESP，并从成盘逐件读回 |
+| Rust、Docker、Debian 制盘工具、QEMU、固件和可选 SDL 环境 | 复用既有[工具登记](#本地开发工具清单)、[固件说明](#本机-qemu-与随包固件)、[工具链归属](#本机-rust-nightly-工具链)和本机完整声明。制盘工具沿用[包清单](../../tools/debian-image/packages.tsv)及[快照配置](../../tools/debian-image/snapshot.sources) | 工具与固件供本机运行，VARS 副本留在运行目录。内核中来自 Rust 的运行库单独保留工具链版权材料，不能由 Cargo 包清单推导其再分发条件 |
+| Alpine、Linux、BusyBox、模块及库 | ISO、原始内核与原始 initramfs 由[引导清单](../../tools/boot/manifest.tsv)锁定。逐件清点见[环境 §2.69](../development/environment.md#269-t31-内部交付材料与复验报告)。上游包、配方、原始许可和例外见[T29 登记](#t29-linux-live-来源与许可) | 仅在宿主本地组装。安装时加载内存中的部署脚本，安装目标只接收系统镜像。归档中的未调用组件仍单独登记 |
+
+[报告生成器](../../scripts/prepare-acceptance.py)生成 `third-party.tsv`，每行是一个声明文件的存放位置、文件名、摘要、来源与归档摘要或提交。对照仓库与原归档保留完整文本。补充声明和主文件分别校验。该索引只覆盖 ESP 与宿主许可目录、两份 Limine 声明；上表另列装配工具、固件、安装介质和原创内容。
+
+**对外分发仍受阻。** 若改变交付对象或方式，先取得原创内容对应的书面授权，再以拟外发的每个文件为准复核版权与许可原文、例外、修改说明、对应源码、补丁、构建配置和取得方式。Linux 的系统调用例外及文件级标识见[内核许可规则](https://www.kernel.org/doc/html/latest/process/license-rules.html)，BusyBox 的对应源码及配置见[上游说明](https://busybox.net/license.html)。模块自报标识、配方链接与缓存摘要均不足以替代这项复核。本轮没有装配供外发的源码归档、固件包或 Live 介质，也没有得到发布许可。

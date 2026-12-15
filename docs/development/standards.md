@@ -525,6 +525,12 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 带 `--case` 返回 0 仅表示预期失败得到证实，记录 `installed=false`。缺少证据、阶段不符或出现意外成功均判失败。保留中断盘和日志，另用不带 `--case` 的 T29 命令新建空白盘重装，再对新 `installed=` 路径复验 AT19。不得复用中断盘或自动重试。[实测与留存材料](environment.md#268-t30-安装失败与独立启动验收)
 
+### T31 内部候选交接
+
+按[内部候选操作与交接](delivery.md)核对环境、运行步骤与故障恢复。交接时保留同一轮四文件包、独立摘要、完整制盘输出和启动记录。由[报告生成器](../../scripts/prepare-acceptance.py)复核输入，在 `target/` 下另建目录，生成声明索引和空白验收表。此步骤使用 Python 3.11+ 标准库与 Git，Git 子命令每次最多 30 秒。参数错误返回 2，核对或输出失败返回 1，失败目录不作有效材料。原有仓库治理检查仍可用 Python 3.10+。
+
+[本地核对证据](environment.md#269-t31-内部交付材料与复验报告) · [许可与装配边界](../governance/licensing-and-sources.md#t31-内部交付材料核对)
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。
