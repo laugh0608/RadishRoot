@@ -334,13 +334,13 @@ FileService 在修改成功或留下部分副作用后发布 ChangeEvent。文�
 
 统一路径层负责绝对 / 相对路径、`.`、`..`、分隔符与卷边界；不得用字符串前缀替代边界判断。FAT 名称长度、非法字符、大小写与碰撞规则以锁定库的实测语义冻结，UI 与终端采用同一校验，不静默改名或转码。M0 验证 UTF-8 名称的写入与独立读回；不支持的名字明确拒绝，原始合法名称不得因显示缺字而损坏。
 
-`write` 首版写入命令中的文本，不是完整编辑器；显式覆盖可能在失败时留下部分结果，不承诺原子替换。`mv` 只支持同目录或同卷的既定重命名能力，跨目录能力须由锁定 FAT 库验证；若库不能可靠实现，则在 M0 冻结为同目录重命名并在帮助中明确，不伪称支持跨卷移动。
+`write` 写入命令中的文本，默认只新建文件。显式覆盖失败时可能留下部分结果。`mv` 与文件区的 `Rename` 支持 DATA 卷内普通文件的同目录及跨目录重命名，目标父目录必须存在，已有目标拒绝覆盖。详见 [T15 复制、重命名与覆盖语义](#t15-复制重命名与覆盖语义)。
 
 ### 终端能力边界
 
 提供命令行插入、退格、光标移动、上下历史、输出滚动，以及结构化结果的文件定位动作。它运行内置命令；第一阶段不承诺终端模拟器兼容性、PTY、ANSI 全集、外部程序或 shell 脚本。
 
-最小命令集为 help、clear、history、system、memory、disks、volumes、ls、cd、pwd、cat、mkdir、write、cp、mv、rm、where、select、sort、operations、inspect、explain、sync、reboot、shutdown。
+`help` 展示[共享注册表](../kernel/src/shell/parser.rs)中的 23 条内置命令，包含 `preview` 和 T20 的四项系统查询及 `inspect`。宿主测试和串口验收都按[独立清单](../kernel/src/shell/tests/help-commands.txt)核对名称与顺序。`where`、`select`、`sort` 只能作为[查询管道](#t19-查询管道契约)的后续阶段使用。
 
 ## 7 存储与电源行为
 
@@ -386,13 +386,21 @@ flush 失败时停止正常关机流程，界面保留错误和已知状态。�
 
 ### 统一入口
 
-统一入口为 `cargo xtask`。T01 已实现 `build --profile dev|release [--fresh]`、`check`、`test --host` 和 `help`；本机有工具链环境覆盖时须显式使用项目 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。T02 已增加开发盘 `image`、`run --serial`、`test --vm`；T07 已增加 `run --gui` 与 `ui --host [--gui]`，T10 增加真实盘宿主工作台与 `--workbench-only`。T13 接入首轮 [`demo`](development/standards.md#t13-m1-自动演示入口)，T24 扩展主路径重放与独立校验。T28 已在同一制盘实现上接入[发行打包和启动验收](development/standards.md#t28-发行打包与单盘启动) `package [--test-boot]`。T29 通过 [`verify-install`](development/standards.md#t29-离线安装与目标保护) 在 Linux Live 中部署到本轮新建的专用空白盘。T30 用同一入口核对[安装失败与安装盘独立启动](development/standards.md#t30-安装失败与独立启动验收)。各入口必须提供实际功能、明确退出码、参数说明、超时和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+构建、运行与虚拟机验收统一由 `cargo xtask` 调度。使用项目锁定的 nightly，实际命令见[开发规范](development/standards.md#t01-本地入口)。各入口须提供明确的参数说明、退出码、时限和输出位置。开发 shell 包装仅转发至同一 xtask 实现。
+
+| 用途 | 入口与证据 |
+| --- | --- |
+| 构建与测试 | `help`、`check`、`build --profile dev`、`build --profile release`（两种构建均可加 `--fresh`）、`test --host`、`test --vm`。基础套件与 `test --vm --workbench-only` 等专项分别记录。 |
+| 开发盘与工作台 | `image`、`run --serial`、`run --gui`、`ui --host [--disk IMAGE] [--gui]`。[`demo`](development/standards.md#t18-自动演示与独立读盘)执行扩展工作流，[`demo --gui`](development/standards.md#t13-cocoa-人工演示入口与清单)执行开发盘两窗人工清单。 |
+| 打包与交接 | [`package [--test-boot]`](development/standards.md#t28-发行打包与单盘启动)复用制盘实现，独立输出四文件包。[交接脚本](development/standards.md#t31-内部候选交接)另行核对同一提交的启动验收包，生成声明索引和空白报告。 |
+| 部署与写前保护 | [`verify-install --package`](development/standards.md#t29-离线安装与目标保护)使用独立镜像摘要，在新建空白盘上安装。显式选择 `--case` 检查单一故障。 |
+| 安装后验收 | [`verify-install --installed`](development/standards.md#t30-安装失败与独立启动验收)默认在已验证安装盘的副本上执行四次独立启动。追加 [`--power-cycles`](development/standards.md#t32-安装后-at21-同盘关机与隔离中断)单独执行 AT21。 |
 
 构建在宿主执行；镜像制作使用锁定的 Linux 工具环境，复用 GPT、mkfs.fat 和文件复制工具。固定工具链、固件、机器配置及依赖，并记录版本和校验值。目标是可重复构建和运行，不在首版承诺镜像逐字节可重现。
 
 ### 安装介质
 
-复用已有 Linux Live 环境及磁盘工具，附带系统 raw 镜像、校验文件和部署包装。首版只处理指定的空白 1 GiB 虚拟磁盘；安装前展示目标容量与标识，拒绝源介质、非空盘和不符合规格的目标。
+宿主从[锁定的 Alpine Linux Live 介质](governance/licensing-and-sources.md#t29-linux-live-来源与许可)提取内核与初始内存盘，在内存中加载部署脚本和本次参数。部署时只接入只读源镜像副本和新建的 1 GiB 空白目标盘。安装前展示目标容量与标识，按序列号、读写属性、容量和摘要核对两盘，拒绝源介质、非空盘和不符合规格的目标。
 
 部署程序验证源镜像，写入整盘，执行写回，再从目标盘读取并校验。任何步骤失败都不能报告安装成功。中断后保留失败磁盘用于诊断，重新创建空白虚拟盘再安装，不自动覆盖已变为非空的目标。完成后移除安装介质，使用新的 UEFI 变量存储验证从目标盘启动，避免依赖安装环境留下的启动项。
 
@@ -1269,7 +1277,7 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 ## 15 M5 安装与 MVP 交付任务
 
-阶段门槛：空白盘安装、移除介质独立启动、全部验收及复现材料。原预算合计 13 人日，分项见 T28–T32。发行打包、安装与故障验收、材料整理及最终复验分别估算。Linux Live 来源与依赖的适用条件、许可核对及等待时间单列，选定载体后再更新安装相关估算。
+阶段门槛：空白盘安装、移除介质独立启动、全部验收及复现材料。原预算合计 13 人日，分项见 T28–T32。发行打包、安装与故障验收、材料整理及最终复验分别估算。Linux Live 来源、依赖与许可核对及等待时间单列，剩余投入按[估算口径](#开发顺序与投入)记录。
 
 ### T28 完整发行镜像与校验清单
 
@@ -1300,7 +1308,7 @@ M4 退出：本阶段全部任务满足各自通过条件，证据记录于当�
 
 **安装契约与失败边界**
 
-- [verify-install](development/standards.md#t29-离线安装与目标保护) 只接受本仓库 T28 产物目录和另行核对的整盘 SHA-256。先核验固定文件、清单、容量和主备 GPT，再用本轮独占的副本。目标由工具新建，不接受宿主设备、既有目标或任意 QEMU 参数。
+- [`verify-install --package`](development/standards.md#t29-离线安装与目标保护) 只接受本仓库 T28 产物目录和另行核对的整盘 SHA-256。先将四个固定文件复制到本轮独占目录，在副本上核验清单、容量和主备 GPT。目标由工具新建，不接受宿主设备、既有目标或任意 QEMU 参数。
 - 从[固定 Alpine Linux virt x86_64 介质](governance/licensing-and-sources.md#t29-linux-live-来源与许可)提取内核和 initramfs，在内存中加载部署脚本与本次校验信息。启动介质不作为来宾块设备。无网络，不挂载源、目标文件系统。用不同 VirtIO 序列号、只读属性、容量和全盘空白检查识别目标，不依赖盘序。
 - 写前显示源与目标身份、容量，核对源摘要。来宾整盘写入、刷新并重新读取。退出后宿主独立核对源与目标的完整字节、摘要及 GPT。拒绝、失败、超时、串口证据缺失或读回不符都不得报告成功，保留现场，不自动重试。移除介质后独立启动和完整失败矩阵归 T30。
 

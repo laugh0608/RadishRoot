@@ -59,13 +59,21 @@ python3 -B scripts/prepare-acceptance.py --package "${PACKAGE_DIR:?}" --checksum
 - 仅在退出 0 并输出 `acceptance=` 时使用该次新建的 `target/acceptance-*/`。其中 `third-party.tsv` 列出随盘和宿主声明，`acceptance-report.md` 记录身份、清单与空白 AT 表。保留原包及同级证据，勿把附加文件写进包。生成器读取已有记录，不重新启动、安装或挂载文件系统。
 - **AT23 对照**。仅将独立记录中清单摘要的首位改成另一位合法小写十六进制字符，作为参数再运行一次。应退出 1，提示 `SHA256SUMS` 不符且没有有效报告。记录正反例、命令、日志与退出码。之后继续使用原始预期值。
 
+### 文档提交后的候选核对
+
+保留原清单和空白表，在副本中填写实测报告。即使后续只提交了文档，生成器也会拒绝 `source.commit` 与当前 HEAD 不同的包。查阅历史证据时，按报告中的提交号核对当时的 MVP 规划摘要。不要把文档提交号回填到既有包或验收记录。
+
+后续补做人工演示时，分别记录实际检出提交和原候选。先核对工作树、两次提交之间的文件差异、锁定环境及制盘读回的 release 内核摘要。只有证据可对应时才把人工观察与原候选并列。若需重新生成交接材料，使用原打包提交及该次完整目录，或在新候选上重新打包、核验并单独建表。
+
 ## 3. 安装并从安装盘独立启动
 
 ```sh
 rr_xtask verify-install --package "${PACKAGE_DIR:?}" --sha256 "${IMAGE_SHA256:?}" --timeout-secs 600
 ```
 
-安装会实际写盘。只读源为 `RR-T29-SOURCE`，目标为本次新建的 1 GiB 全零 `RR-T29-TARGET`。确认日志中的身份、容量与新路径。工具不支持传入目标。必须依次看到来宾源和空白核对、写入、刷新、读回、关机，随后由宿主复核完整字节、摘要和 GPT。只在整体成功后将 `installed=` 后的路径赋给 `INSTALLED_DISK`，保留同目录记录。
+安装会实际写盘。只读源为 `RR-T29-SOURCE`，目标为本次新建的 1 GiB 全零 `RR-T29-TARGET`。确认日志中的身份、容量与新路径。工具不支持传入目标。必须依次看到来宾源和空白核对、写入、刷新、读回、关机，随后由宿主复核完整字节、摘要和 GPT。
+
+成功行形如 `installed=…/target.raw sha256=…`。仅将 `installed=` 与末尾 ` sha256=` 之间的完整路径赋给 `INSTALLED_DISK`。`IMAGE_SHA256` 继续使用打包现场的独立记录。原盘及同目录的 `steps.txt`、`install.log` 一起留在原位，缺少成功回执时停止。
 
 ```sh
 rr_xtask verify-install --installed "${INSTALLED_DISK:?}" --sha256 "${IMAGE_SHA256:?}"
@@ -81,10 +89,10 @@ rr_xtask verify-install --installed "${INSTALLED_DISK:?}" --sha256 "${IMAGE_SHA2
 
 ## 4. 在工作台核对文件与操作
 
-安装盘验收使用自动键鼠输入。交互学习可在另行授权的开发盘上执行 `rr_xtask demo --gui --timeout-secs 300`，按[两窗人工清单](standards.md#t13-cocoa-人工演示入口与清单)等待每个取帧提示。无窗口开发演示使用 `rr_xtask demo --timeout-secs 60`。两者均有各自的开发盘身份，不能填作安装盘证据。
+安装盘验收使用自动键鼠输入。无窗口开发演示 `rr_xtask demo --timeout-secs 60` 与安装盘的扩展工作流共用操作步骤。人工观察另用 `rr_xtask demo --gui --timeout-secs 300`，按[两窗人工清单](standards.md#t13-cocoa-人工演示入口与清单)等待每个取帧提示。两个开发入口各自新建引导盘和 DATA 副本，不能填作安装盘证据。
 
 1. 在终端输入 `write /data/hello.txt "hello RadishRoot"`。文件区自动刷新，选中 `hello.txt`，打开 `Details` 核对两端操作 ID。再次 `write /data/hello.txt again`，应显示 `AlreadyExists`，原内容不变。
-2. [扩展自动工作流](standards.md#t18-自动演示与独立读盘)另有预置的 `archive`。核对新建目录、复制、改名、从结果定位、预览与失效引用。对照离线读回的 `hello.txt` 和 `archive/kept.txt`，两份内容均应为原来的 16 字节。
+2. 仅[扩展自动工作流](standards.md#t18-自动演示与独立读盘)预置 `archive`，核对新建目录、复制、改名、从结果定位、预览与失效引用。对照离线读回的 `hello.txt` 和 `archive/kept.txt`，两份内容均应为原来的 16 字节。Cocoa 人工流程只新增 `hello.txt`，按提示核对详情、焦点和冲突后关机。
 3. 正常使用 `shutdown`，等待来宾退出和独立读盘。重开后用 `ls /data`、`cat /data/hello.txt` 检查内容。上次启动的操作 ID 应返回 `ForeignBoot`。操作详情以本次启动为界。
 
 ## 5. 故障处理与交接
