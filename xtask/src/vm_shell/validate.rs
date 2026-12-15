@@ -79,6 +79,24 @@ fn explanation(r: &Value, record: &Value) -> Result<()> {
         "event order",
     )
 }
+// 与宿主注册表测试共享手写清单，保持与 guest 的生成逻辑独立。
+const HELP_COMMANDS: &str = include_str!("../../../kernel/src/shell/tests/help-commands.txt");
+
+fn check_help(first: &Value, recalled: &Value) -> Result<()> {
+    let commands = first["commands"]
+        .as_array()
+        .ok_or_else(|| bad("help commands"))?;
+    require(
+        first["kind"] == "help"
+            && commands
+                .iter()
+                .map(|entry| entry["name"].as_str())
+                .eq(HELP_COMMANDS.lines().map(Some)),
+        "help command names or order",
+    )?;
+    require(first == recalled, "history changed help output")
+}
+
 pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
     let input = script(mode, id)?;
     validate_default(s, id)?;
@@ -180,35 +198,7 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
         "service summary",
     )?;
     if mode == "t09-write" {
-        require(
-            replies[0]["output"]["kind"] == "help"
-                && replies[0]["output"]["commands"]
-                    .as_array()
-                    .is_some_and(|a| {
-                        a.iter().map(|entry| entry["name"].as_str()).eq([
-                            Some("sync"),
-                            Some("reboot"),
-                            Some("shutdown"),
-                            Some("help"),
-                            Some("history"),
-                            Some("clear"),
-                            Some("cd"),
-                            Some("pwd"),
-                            Some("ls"),
-                            Some("write"),
-                            Some("mkdir"),
-                            Some("rm"),
-                            Some("mv"),
-                            Some("cp"),
-                            Some("cat"),
-                            Some("preview"),
-                            Some("operations"),
-                            Some("explain"),
-                        ])
-                    })
-                && replies[16]["output"] == replies[0]["output"],
-            "editing/history help",
-        )?;
+        check_help(&replies[0]["output"], &replies[16]["output"])?;
         require(
             replies[2]["error"]["kind"] == "parse"
                 && replies[2]["error"]["code"] == "Arguments"
@@ -334,4 +324,30 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn help_rejects_stale_reordered_and_changed_history() {
+        let names: Vec<_> = HELP_COMMANDS
+            .lines()
+            .map(|name| json!({"name": name}))
+            .collect();
+        let first = json!({"kind":"help","commands":names});
+        check_help(&first, &first).unwrap();
+
+        let mut stale = first.clone();
+        stale["commands"].as_array_mut().unwrap().truncate(18);
+        assert!(check_help(&stale, &stale).is_err());
+        let mut reordered = first.clone();
+        reordered["commands"].as_array_mut().unwrap().swap(0, 1);
+        assert!(check_help(&reordered, &reordered).is_err());
+        let mut recalled = first.clone();
+        recalled["commands"][0]["usage"] = json!("changed");
+        assert!(check_help(&first, &recalled).is_err());
+    }
 }

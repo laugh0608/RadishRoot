@@ -157,6 +157,8 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 ### T09 内置命令与行输入入口
 
+修改命令注册表时，同步复核[手写的 help 顺序清单](../../kernel/src/shell/tests/help-commands.txt)。宿主测试逐项比较注册表，串口测试独立核对首次帮助的全部命令名称与顺序，并比较从历史重新执行后的完整回复。清单包含 T20 的四项系统查询和 `inspect`，不从生产注册表自动生成。
+
 ```sh
 env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --shell-only
 ```

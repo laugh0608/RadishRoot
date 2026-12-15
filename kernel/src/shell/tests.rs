@@ -5,6 +5,16 @@ use input::{Action, Input, InputError};
 use parser::{Command, ParseError, parse};
 mod queries;
 mod state_queries;
+
+#[test]
+fn help_registry_matches_the_serial_acceptance_fixture() {
+    let expected = include_str!("tests/help-commands.txt");
+    assert_eq!(
+        parser::COMMANDS.map(|command| command.name).as_slice(),
+        expected.lines().collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn quoted_arguments_and_control_syntax_are_explicit() {
     assert_eq!(
