@@ -498,6 +498,33 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 参数错误返回 2，校验、运行或证据失败返回 1，超时且已回收返回 124。该命令默认每个子进程 600 秒，显式时限仍受来宾上限 600 秒约束。来宾 `FAIL` 记录阶段，`writes=none` 表示未开始写入，`possible` 表示可能已有修改。日志缺失或中断时不假设未写入。保留原盘，重试必须新建专用盘。移除介质后的独立启动由 T30 验收。[T29 实测与限制](environment.md#267-t29-linux-live-安装与目标保护)
 
+### T30 安装失败与独立启动验收
+
+沿用 [T29 的包路径和独立摘要](#t29-离线安装与目标保护)。`INSTALLED_DISK` 取正常安装输出的 `installed=` 路径，保留同目录的 `steps.txt`、`install.log`。先核对本轮专用盘、QEMU、离线 FAT 工具容器与故障注入授权。以下是两个独立入口，每次只运行选定的一项。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask verify-install --installed "$INSTALLED_DISK" --sha256 "$IMAGE_SHA256"
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask verify-install --package "$PACKAGE_DIR" --sha256 "$IMAGE_SHA256" --case "$CASE"
+```
+
+**AT19 独立启动。** [安装盘入口](../../xtask/src/install/installed.rs)只接受本仓库 `target/xtask-*/target.raw` 的独占普通文件。核对安装成功记录、来宾阶段、整盘 SHA-256 和 GPT 后复制。记录用于关联本地运行，可信摘要仍由调用方提供。四次无窗口启动各用全新 UEFI 变量和一张 VirtIO 盘，每次最多 60 秒，无 Linux 内核、初始内存盘、源盘或开发引导盘。
+
+1. 只读启动原样副本。核对空工作台、同步、关机及盘面未变。
+2. 另一副本离线向 DATA 写入固定夹具，复用[扩展文件工作流](#t18-自动演示与独立读盘)。正常关机后用独立工具读盘，再用同盘只读重启，核对结果及盘面。
+3. 第三份副本在 DATA 内构造近满 FAT 卷。用原系统验证复制失败详情与电源保护。宿主收到预期证据后回收来宾，离线检查 FAT、文件与最后一簇。该轮与正常关机分开计。原盘和 DATA 之外的字节必须保持不变。
+
+**AT20 安装失败。** [用例实现](../../xtask/src/install/trials.rs)为每个 `CASE` 单独准备本轮输入与设备映射，使用同一部署脚本，安装来宾上限 600 秒。前四项必须记录指定阶段的 `writes=none`、关机及源与目标摘要未变。入口拒绝外部 `--target`。
+
+| CASE | 故障与判据 |
+| --- | --- |
+| `source-as-target` | 源和目标映射到同一个只读源副本，目标身份检查拒绝。核对实际映射的文件，不另建空白盘。 |
+| `nonempty` | 仅目标末字节非零，全零检查拒绝。 |
+| `wrong-size` | 目标比规定容量少一个扇区，身份检查拒绝。 |
+| `bad-source` | 通过包校验后翻转源副本最后一位，来宾源摘要检查拒绝。 |
+| `interrupt` | 串口进入写入，且 QMP 观察到目标写计数达到 1 MiB、低于整盘容量时，终止本轮安装来宾。必须缺少成功记录、首 MiB 与源相同且非全零、末扇区仍全零，原路径排他创建失败且失败盘摘要不变。 |
+
+带 `--case` 返回 0 仅表示预期失败得到证实，记录 `installed=false`。缺少证据、阶段不符或出现意外成功均判失败。保留中断盘和日志，另用不带 `--case` 的 T29 命令新建空白盘重装，再对新 `installed=` 路径复验 AT19。不得复用中断盘或自动重试。[实测与留存材料](environment.md#268-t30-安装失败与独立启动验收)
+
 ## 5. 视觉与数据材料
 
 采用 RadishX family-ui v26.7.3 的 Workbench 方向，项目映射以 MVP 规划为准。参考规则而非搬运外部截图、品牌或整包 UI。新界面和新交互可选用本机自部署 Penpot（界面或 MCP），也可用可编辑原型。已有设计稿、预览和评审记录原样留在原位置。

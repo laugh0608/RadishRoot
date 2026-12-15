@@ -233,7 +233,12 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     }
     if let Action::Demo { gui } = action {
         return crate::vm_workbench::execute_demo(
-            context, runner, &manifest, &machine, &disk, *gui,
+            context,
+            runner,
+            &manifest,
+            &machine,
+            &disk,
+            crate::vm_workbench::DemoMode::Development { gui: *gui },
         );
     }
     if *action == Action::TestWorkbenchVm {
@@ -425,14 +430,14 @@ pub(super) fn boot_demo(
     runner: &mut Runner,
     manifest: &Manifest,
     machine: &Machine,
-    source: &Path,
+    boot: Option<&Path>,
     data: &Path,
     demo: crate::vm_workbench::DemoBoot,
     gui: bool,
 ) -> Result<String> {
     let spec = BootSpec {
-        boot_disk: source,
-        data_disk: Some(data),
+        boot_disk: boot.unwrap_or(data),
+        data_disk: boot.map(|_| data),
         readonly: matches!(demo, crate::vm_workbench::DemoBoot::Reopen { .. }),
         mode: "",
     };

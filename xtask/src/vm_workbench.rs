@@ -29,8 +29,8 @@ use crate::{
     vm_graphics::read_serial,
 };
 pub use cases::execute;
-pub(super) use demo::DemoBoot;
 pub use demo::execute as execute_demo;
+pub(super) use demo::{DemoBoot, DemoMode};
 pub use link::execute as execute_link;
 pub use power::CASES as POWER_CASES;
 pub(super) use power::READ_ONLY as READ_ONLY_POWER;
@@ -128,6 +128,9 @@ impl Session {
         }
     }
     fn state(&mut self) -> Result<String> {
+        Ok(self.read_frame()?.0)
+    }
+    fn read_frame(&mut self) -> Result<(String, bool)> {
         let fresh = crate::vm_graphics::read_serial_from(&self.serial, self.frame_offset)?;
         if fresh.contains(":FAIL ") {
             return Err(bad("guest failure during workbench input"));
@@ -139,7 +142,12 @@ impl Session {
         if self.frame.is_empty() {
             return Err(bad("no workbench frame"));
         }
-        Ok(self.frame.clone())
+        Ok((
+            self.frame.clone(),
+            fresh
+                .lines()
+                .any(|line| line.starts_with("RR:T11:ITEM query=")),
+        ))
     }
     fn wait(&mut self, predicate: impl Fn(&str) -> Result<bool>) -> Result<String> {
         let deadline = (Instant::now() + Duration::from_secs(3)).min(self.deadline);
@@ -808,6 +816,37 @@ fn validate(output: &str, full: bool, input: InputEvidence) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_progress_counts_only_new_complete_item_lines() {
+        use std::io::Write;
+        let dir = process::unique_directory(
+            &std::env::temp_dir().canonicalize().unwrap(),
+            "rr-locate-test",
+        )
+        .unwrap();
+        let log = dir.join("serial.log");
+        let mut f = fs::File::create_new(&log).unwrap();
+        let mut session = Session::new(&log, &dir, &dir, false, false, "", None);
+        write!(
+            f,
+            "RR:T10:FRAME generation=1 pending=1\nRR:T11:PAGE query=6\nRR:T11:ITEM query=6 name=70"
+        )
+        .unwrap();
+        assert!(!session.read_frame().unwrap().1);
+        writeln!(f, "30").unwrap();
+        let (frame, progress) = session.read_frame().unwrap();
+        assert!(progress);
+        assert!(frame.ends_with("pending=1"));
+        assert!(!session.read_frame().unwrap().1);
+        writeln!(f, "RR:T10:FRAME generation=2 pending=0").unwrap();
+        let (frame, progress) = session.read_frame().unwrap();
+        assert!(!progress);
+        assert!(frame.ends_with("pending=0"));
+        drop(f);
+        fs::remove_file(log).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn keyboard_only_reopen_requires_keys_while_pointer_check_stays_strict() {

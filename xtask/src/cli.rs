@@ -10,7 +10,12 @@ pub enum Action {
     },
     TestHost,
     Image,
+    VerifyInstalled {
+        disk: std::path::PathBuf,
+        sha256: String,
+    },
     VerifyInstall {
+        trial: Option<crate::install::Trial>,
         package: std::path::PathBuf,
         sha256: String,
     },
@@ -100,16 +105,37 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["check"] => Action::Check,
         ["test", "--host"] => Action::TestHost,
         ["image"] => Action::Image,
-        ["verify-install", "--package", dir, "--sha256", sha]
-            if !dir.is_empty()
-                && sha.len() == 64
-                && sha
-                    .bytes()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) =>
+        [
+            "verify-install",
+            kind @ ("--installed" | "--package"),
+            dir,
+            "--sha256",
+            sha,
+            options @ ..,
+        ] if !dir.is_empty()
+            && sha.len() == 64
+            && sha
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) =>
         {
-            Action::VerifyInstall {
-                package: dir.into(),
-                sha256: (*sha).into(),
+            if *kind == "--installed" && options.is_empty() {
+                Action::VerifyInstalled {
+                    disk: dir.into(),
+                    sha256: (*sha).into(),
+                }
+            } else if *kind == "--package" {
+                let trial = match options {
+                    [] => None,
+                    ["--case", name] => Some(crate::install::Trial::parse(name)?),
+                    _ => return Err(Error::usage("invalid install options")),
+                };
+                Action::VerifyInstall {
+                    trial,
+                    package: dir.into(),
+                    sha256: (*sha).into(),
+                }
+            } else {
+                return Err(Error::usage("--installed accepts no case or target"));
             }
         }
         ["package"] | ["package", "--test-boot"] => Action::Package {
@@ -184,7 +210,7 @@ pub fn parse(args: &[String]) -> Result<Options> {
         }
         _ => {
             return Err(Error::usage(
-                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | verify-install --package DIR --sha256 HEX | demo [--gui] | help",
+                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | verify-install (--package DIR | --installed RUN/target.raw) --sha256 HEX | demo [--gui] | help",
             ));
         }
     };
@@ -206,6 +232,7 @@ mod tests {
         assert_eq!(
             install.action,
             Action::VerifyInstall {
+                trial: None,
                 package: "target/xtask-1-2-3/package".into(),
                 sha256: sha.clone()
             }
@@ -221,6 +248,44 @@ mod tests {
         ] {
             assert_eq!(parse(&args(&bad)).unwrap_err().exit, 2);
         }
+    }
+
+    #[test]
+    fn installed_boot_and_failure_trials_cannot_select_a_write_path() {
+        let sha = "1".repeat(64);
+        let boot =
+            format!("verify-install --installed target/xtask-1-2-3/target.raw --sha256 {sha}");
+        let package = format!("verify-install --package target/xtask-1-2-3/package --sha256 {sha}");
+        assert!(matches!(
+            parse(&args(&boot)).unwrap().action,
+            Action::VerifyInstalled { .. }
+        ));
+        for case in [
+            "source-as-target",
+            "nonempty",
+            "wrong-size",
+            "bad-source",
+            "interrupt",
+        ] {
+            let s = format!("{package} --case {case}");
+            assert!(matches!(
+                parse(&args(&s)).unwrap().action,
+                Action::VerifyInstall { trial: Some(_), .. }
+            ));
+            for bad in [
+                format!("{boot} --case {case}"),
+                format!("{s} --case {case}"),
+                format!("{s} --target target.raw"),
+            ] {
+                assert_eq!(parse(&args(&bad)).unwrap_err().exit, 2);
+            }
+        }
+        assert_eq!(
+            parse(&args(&format!("{package} --case other")))
+                .unwrap_err()
+                .exit,
+            2
+        );
     }
 
     #[test]

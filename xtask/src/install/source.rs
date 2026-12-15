@@ -17,27 +17,34 @@ fn invalid(reason: &str) -> Error {
     Error::new("install-source", reason)
 }
 
-fn package_path(root: &Path, input: &Path) -> Result<PathBuf> {
+pub(super) fn run_artifact(root: &Path, input: &Path, name: &str) -> Result<PathBuf> {
     let target = root.join("target");
     let path = root.join(input);
     let dir = path
         .parent()
         .filter(|dir| dir.parent() == Some(&target))
-        .ok_or_else(|| invalid("expected target/xtask-*/package"))?;
+        .ok_or_else(|| invalid("expected an artifact in target/xtask-*"))?;
     let run = dir
         .file_name()
         .and_then(|s| s.to_str())
         .and_then(|s| s.strip_prefix("xtask-"))
         .ok_or_else(|| invalid("unknown run directory"))?;
-    if path.file_name().is_none_or(|name| name != "package")
+    if path.file_name().is_none_or(|n| n != name)
         || run.split('-').count() != 3
         || run
             .split('-')
             .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
     {
-        return Err(invalid("expected target/xtask-*/package"));
+        return Err(invalid("expected an artifact in target/xtask-*"));
     }
-    if path.canonicalize()? != path || fs::read_dir(&path)?.take(5).count() != 4 {
+    if path.canonicalize()? != path {
+        return Err(invalid("artifact must not resolve through symlinks"));
+    }
+    Ok(path)
+}
+fn package_path(root: &Path, input: &Path) -> Result<PathBuf> {
+    let path = run_artifact(root, input, "package")?;
+    if fs::read_dir(&path)?.take(5).count() != 4 {
         return Err(invalid("expected a real four-file package directory"));
     }
     Ok(path)

@@ -1,5 +1,8 @@
 //! T29 only ever writes a freshly reserved disk in this invocation's private run directory.
+pub(super) mod installed;
 mod live;
+mod trials;
+pub(crate) use trials::Trial;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -21,7 +24,7 @@ const TARGET: &str = "RR-T29-TARGET";
 // SHA-256 of 1 GiB of zeros. The disk size is locked by Manifest::load.
 const BLANK: &str = "49bc20df15e412a64472421e13fe86ff1c5165e18b2afccf160d4dc19fe68a14";
 
-fn new_target(path: &Path, bytes: u64) -> Result<()> {
+fn new_target(path: &Path, bytes: u64) -> std::io::Result<()> {
     let f = fs::File::create_new(path)?;
     f.set_len(bytes)?;
     f.sync_all()?;
@@ -46,6 +49,16 @@ fn identities(source: &Path, target: &Path, bytes: u64) -> Result<[(u64, u64); 2
     Ok(ids)
 }
 
+fn write_steps(sha: &str, bytes: u64) -> [String; 5] {
+    [
+        "LIVE boot=ram".to_string(),
+        format!("DISKS source={SOURCE} target={TARGET} bytes={bytes}"),
+        format!("SOURCE sha256={sha}"),
+        format!("BLANK sha256={BLANK}"),
+        format!("WRITE target={TARGET}"),
+    ]
+}
+
 fn validate_log(log: &str, sha: &str, bytes: u64) -> Result<()> {
     let mut records = log.lines().filter_map(|line| {
         if line.ends_with("] reboot: Power down") {
@@ -54,16 +67,11 @@ fn validate_log(log: &str, sha: &str, bytes: u64) -> Result<()> {
             line.strip_prefix("RR:INSTALL:")
         }
     });
-    for expected in [
-        "LIVE boot=ram".to_string(),
-        format!("DISKS source={SOURCE} target={TARGET} bytes={bytes}"),
-        format!("SOURCE sha256={sha}"),
-        format!("BLANK sha256={BLANK}"),
-        format!("WRITE target={TARGET}"),
+    for expected in write_steps(sha, bytes).into_iter().chain([
         "FLUSH".to_string(),
         format!("READBACK sha256={sha}"),
         "power-down".to_string(),
-    ] {
+    ]) {
         let got = records.next();
         if got != Some(&expected) {
             return Err(Error::new(
@@ -83,6 +91,7 @@ pub(super) fn execute(
     runner: &mut Runner,
     input: &Path,
     sha: &str,
+    trial: Option<Trial>,
 ) -> Result<()> {
     let manifest = Manifest::load(&context.root)?;
     let bytes = manifest.number("disk_bytes")?;
@@ -90,6 +99,9 @@ pub(super) fn execute(
     let machine = vm::machine(context, runner, &manifest, false)?;
     live::prepare(&context.root, &manifest, sha, runner)?;
     let target = runner.dir.join("target.raw");
+    if let Some(trial) = trial {
+        return trials::exercise(trial, &manifest, &machine, runner, sha);
+    }
     new_target(&target, bytes)?;
     let ids = identities(&source, &target, bytes)?;
     if digest(&target, runner)? != BLANK {
@@ -105,13 +117,9 @@ pub(super) fn execute(
     println!("{plan}");
     runner.record(&plan)?;
     runner.record(&format!("file_identities={ids:?} target_blank=true"))?;
-    live::launch(&machine, &manifest, runner)?;
+    live::launch(&machine, &manifest, runner, None)?;
     // The guest is gone. Never allow a clean exit or a guest-only digest to stand in for readback.
-    let log = runner.dir.join("install.log");
-    if fs::metadata(&log)?.len() > 2 * 1024 * 1024 {
-        return Err(Error::new("install-guest", "serial log exceeds limit"));
-    }
-    validate_log(&fs::read_to_string(log)?, sha, bytes)?;
+    validate_log(&read_log(runner)?, sha, bytes)?;
     if identities(&source, &target, bytes)? != ids
         || digest(&source, runner)? != sha
         || digest(&target, runner)? != sha
@@ -126,4 +134,12 @@ pub(super) fn execute(
     runner.record("install_verified=bytes+sha256+gpt independent_boot=not_run")?;
     println!("installed={} sha256={sha}", target.display());
     Ok(())
+}
+
+fn read_log(runner: &Runner) -> Result<String> {
+    let log = runner.dir.join("install.log");
+    if fs::metadata(&log)?.len() > 2 * 1024 * 1024 {
+        return Err(Error::new("install-guest", "serial log exceeds limit"));
+    }
+    Ok(fs::read_to_string(log)?)
 }

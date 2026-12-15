@@ -137,3 +137,26 @@ fn ordered_guest_evidence_is_mandatory_even_after_clean_exit() {
         assert!(check(&corrupted).is_err());
     }
 }
+
+#[test]
+fn installed_input_excludes_boot_media_source_and_unverified_runs() {
+    let t = Tree::new();
+    let pkg = t.package();
+    let run = pkg.parent().unwrap();
+    let disk = run.join("target.raw");
+    fs::write(&disk, b"record").unwrap();
+    let check = |path: &Path| source::run_artifact(&t.0, path, "target.raw");
+    assert_eq!(check(&disk).unwrap(), disk);
+    fs::write(run.join("live.initrd"), b"init").unwrap();
+    for wrong in [
+        pkg.join("system.img"),
+        run.join("live.initrd"),
+        pkg.join("target.raw"),
+    ] {
+        assert!(check(&wrong).is_err());
+    }
+    let other = t.0.join("target/xtask-4-5-6");
+    fs::create_dir(&other).unwrap();
+    symlink(&disk, other.join("target.raw")).unwrap();
+    assert!(check(&other.join("target.raw")).is_err());
+}

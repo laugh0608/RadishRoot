@@ -37,10 +37,23 @@ pub(super) fn fixture(complete: bool) -> Vec<Expected> {
 impl Session {
     fn locate_result(&mut self, focus: &str, frame: &str) -> Result<()> {
         self.click(965, 140)?;
-        self.wait(|s| {
-            let f = fields(s)?;
-            Ok(f.get("focus") == Some(&focus) && number(&f, "pending")? == 0)
-        })?;
+        // 鼠标释放已确认。定位还会异步返回一整页目录，只有完整 ITEM 记录才算读盘进展。
+        let mut idle = Instant::now() + Duration::from_secs(3);
+        loop {
+            let (state, progress) = self.read_frame()?;
+            let fields = fields(&state)?;
+            if fields.get("focus") == Some(&focus) && number(&fields, "pending")? == 0 {
+                break;
+            }
+            let now = Instant::now();
+            if now >= self.deadline || now >= idle {
+                return Err(bad(format!("directory locate deadline: {frame}")));
+            }
+            if progress && number(&fields, "pending")? != 0 {
+                idle = now + Duration::from_secs(3);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
         self.snapshot(frame)
     }
 

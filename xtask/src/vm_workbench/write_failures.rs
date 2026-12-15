@@ -194,32 +194,6 @@ pub(crate) fn execute(
 ) -> Result<()> {
     let injected_kernel = build::kernel(context, runner, true, true, true)?;
     for case in &CASES {
-        let data = vm_storage::clone_sparse(source, runner)?;
-        let check = |runner: &mut Runner, mode, observing| {
-            vm_fat::tools_with_files(
-                context,
-                runner,
-                manifest,
-                &data,
-                FatCheck {
-                    mode,
-                    files: fixture(case.name, observing),
-                    directories: vec![],
-                },
-            )
-        };
-        let remaining = if case.name == CAPACITY {
-            check(runner, "prepare-near-full", false)?;
-            let (1, Some(offset)) = free_clusters(&data, manifest)? else {
-                return Err(bad("T21 fixture must have one free cluster"));
-            };
-            Some(offset)
-        } else {
-            check(runner, "prepare", false)?;
-            check(runner, "verify", false)?;
-            None
-        };
-        let before = vm_fat::sha(&data, runner)?;
         let boot = if case.fault.is_empty() {
             source.to_path_buf()
         } else {
@@ -231,64 +205,130 @@ pub(crate) fn execute(
                 case.fault,
             )?
         };
-        vm::boot_workbench_scenario(
+        exercise(
+            context,
             runner,
             manifest,
             machine,
-            BootSpec {
-                boot_disk: &boot,
-                data_disk: Some(&data),
-                readonly: false,
-                mode: case.fault,
-            },
-            case.name,
+            source,
+            Some(&boot),
+            case,
         )?;
-        let after = vm_fat::sha(&data, runner)?;
-        if after == before {
-            return Err(bad("T21 no observed DATA write"));
-        }
-        vm_fat::outside_unchanged(source, &data, manifest)?;
-        let observation = check(runner, case.observe, true)?;
-        let fsck_exit = fs::read_to_string(observation.join("fsck-exit.txt"))?;
-        match case.name {
-            CAPACITY => {
-                if free_clusters(&data, manifest)? != (0, None) {
-                    return Err(bad("T21 did not exhaust the last free cluster"));
-                }
-                let mut file = fs::File::open(&data)?;
-                let offset = remaining.expect("near-full fixture cluster offset");
-                file.seek(SeekFrom::Start(offset))?;
-                let mut payload = [0; SECTOR as usize];
-                file.read_exact(&mut payload)?;
-                if payload.as_slice() != input(512) || fsck_exit.trim() != "1" {
-                    return Err(bad("T21 independent last-cluster bytes or FAT observation"));
-                }
-                runner.record(&format!("t21_capacity_fixture=exhausted free_clusters=1_to_0 confirmed_payload_offset={offset} confirmed_payload_bytes=512"))?;
-            }
-            COPY => {
-                let read_exit = fs::read_to_string(observation.join("observe-copy-exit.txt"))?;
-                if read_exit.trim() != "0"
-                    || fsck_exit.trim() != "1"
-                    || fs::read(observation.join("observed-copy.bin"))? != input(PREVIOUS.len())
-                {
-                    return Err(bad("T21 overwrite fault independent FAT observation"));
-                }
-                runner.record(&format!(
-                    "t21_copy_fixture=old_directory_length_with_replaced_prefix observed_bytes={}",
-                    PREVIOUS.len()
-                ))?;
-            }
-            FILE_SYNC if fsck_exit.trim() != "1" => {
-                return Err(bad("T21 file sync fault FAT observation"));
-            }
-            _ => (),
-        }
-        runner.record(&format!("t21_case={} data_sha256_before={before} data_sha256_after={after} fsck_exit={} host_reaped=true", case.name, fsck_exit.trim()))?;
     }
     runner.record("t21_write_failures=pass first_errors_preserved=true power_blocked=true independent_fat=checked")?;
     println!(
         "T21 write failures: capacity, interrupted overwrite, file sync and final flush verified"
     );
+    Ok(())
+}
+
+pub(crate) fn installed_capacity(
+    context: &Context,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    source: &Path,
+) -> Result<()> {
+    exercise(
+        context,
+        runner,
+        manifest,
+        machine,
+        source,
+        None,
+        case(CAPACITY)?,
+    )
+}
+
+fn exercise(
+    context: &Context,
+    runner: &mut Runner,
+    manifest: &Manifest,
+    machine: &Machine,
+    source: &Path,
+    boot: Option<&Path>,
+    case: &Case,
+) -> Result<()> {
+    let data = vm_storage::clone_sparse(source, runner)?;
+    let check = |runner: &mut Runner, mode, observing| {
+        vm_fat::tools_with_files(
+            context,
+            runner,
+            manifest,
+            &data,
+            FatCheck {
+                mode,
+                files: fixture(case.name, observing),
+                directories: vec![],
+            },
+        )
+    };
+    let remaining = if case.name == CAPACITY {
+        check(runner, "prepare-near-full", false)?;
+        let (1, Some(offset)) = free_clusters(&data, manifest)? else {
+            return Err(bad("T21 fixture must have one free cluster"));
+        };
+        Some(offset)
+    } else {
+        check(runner, "prepare", false)?;
+        check(runner, "verify", false)?;
+        None
+    };
+    vm_fat::outside_unchanged(source, &data, manifest)?;
+    let before = vm_fat::sha(&data, runner)?;
+    vm::boot_workbench_scenario(
+        runner,
+        manifest,
+        machine,
+        BootSpec {
+            boot_disk: boot.unwrap_or(&data),
+            data_disk: boot.map(|_| data.as_path()),
+            readonly: false,
+            mode: case.fault,
+        },
+        case.name,
+    )?;
+    let after = vm_fat::sha(&data, runner)?;
+    if after == before {
+        return Err(bad("T21 no observed DATA write"));
+    }
+    vm_fat::outside_unchanged(source, &data, manifest)?;
+    let observation = check(runner, case.observe, true)?;
+    let fsck_exit = fs::read_to_string(observation.join("fsck-exit.txt"))?;
+    match case.name {
+        CAPACITY => {
+            if free_clusters(&data, manifest)? != (0, None) {
+                return Err(bad("T21 did not exhaust the last free cluster"));
+            }
+            let mut file = fs::File::open(&data)?;
+            let offset = remaining.expect("near-full fixture cluster offset");
+            file.seek(SeekFrom::Start(offset))?;
+            let mut payload = [0; SECTOR as usize];
+            file.read_exact(&mut payload)?;
+            if payload.as_slice() != input(512) || fsck_exit.trim() != "1" {
+                return Err(bad("T21 independent last-cluster bytes or FAT observation"));
+            }
+            runner.record(&format!("t21_capacity_fixture=exhausted free_clusters=1_to_0 confirmed_payload_offset={offset} confirmed_payload_bytes=512"))?;
+        }
+        COPY => {
+            let read_exit = fs::read_to_string(observation.join("observe-copy-exit.txt"))?;
+            if read_exit.trim() != "0"
+                || fsck_exit.trim() != "1"
+                || fs::read(observation.join("observed-copy.bin"))? != input(PREVIOUS.len())
+            {
+                return Err(bad("T21 overwrite fault independent FAT observation"));
+            }
+            runner.record(&format!(
+                "t21_copy_fixture=old_directory_length_with_replaced_prefix observed_bytes={}",
+                PREVIOUS.len()
+            ))?;
+        }
+        FILE_SYNC if fsck_exit.trim() != "1" => {
+            return Err(bad("T21 file sync fault FAT observation"));
+        }
+        _ => (),
+    }
+    runner.record(&format!("t21_case={} data_sha256_before={before} data_sha256_after={after} fsck_exit={} host_reaped=true", case.name, fsck_exit.trim()))?;
     Ok(())
 }
 

@@ -110,7 +110,7 @@ pub(super) fn checksum_list(sha: &str, manifest_hash: &str, sources_hash: &str) 
 }
 
 // 初帧的列表请求可能尚未完成，必须在发送第一条命令前看见成功的空目录。
-fn verify_startup(output: &str) -> Result<()> {
+pub(super) fn verify_startup(output: &str) -> Result<()> {
     for line in output.lines().filter(|s| s.starts_with("RR:T10:FRAME ")) {
         let frame = vm::fields(line)?;
         if vm::number(&frame, "events")? != 0 {

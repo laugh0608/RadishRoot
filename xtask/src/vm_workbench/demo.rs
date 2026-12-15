@@ -15,6 +15,11 @@ const NAME: &str = "hello.txt";
 const TARGET: &str = "/data/hello.txt";
 const PAYLOAD: &str = "hello RadishRoot";
 
+pub enum DemoMode {
+    Development { gui: bool },
+    Installed,
+}
+
 pub enum DemoBoot {
     Create,
     Reopen { old_operation: String },
@@ -38,8 +43,12 @@ pub fn execute(
     manifest: &Manifest,
     machine: &Machine,
     source: &Path,
-    gui: bool,
+    mode: DemoMode,
 ) -> Result<()> {
+    let (boot, gui) = match mode {
+        DemoMode::Development { gui } => (Some(source), gui),
+        DemoMode::Installed => (None, false),
+    };
     let disk = vm_storage::clone_sparse(source, runner)?;
     let check = |runner: &mut Runner, mode, complete| {
         vm_fat::tools_with_files(
@@ -64,6 +73,7 @@ pub fn execute(
     };
     check(runner, "prepare", false)?;
     check(runner, "verify", false)?;
+    vm_fat::outside_unchanged(source, &disk, manifest)?;
     runner.record(&format!(
         "demo_stage=create_and_shutdown manual_cocoa={gui}"
     ))?;
@@ -71,7 +81,7 @@ pub fn execute(
         runner,
         manifest,
         machine,
-        source,
+        boot,
         &disk,
         DemoBoot::Create,
         gui,
@@ -93,7 +103,7 @@ pub fn execute(
         runner,
         manifest,
         machine,
-        source,
+        boot,
         &disk,
         DemoBoot::Reopen { old_operation },
         gui,

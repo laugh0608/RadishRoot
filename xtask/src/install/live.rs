@@ -1,5 +1,5 @@
 //! Use the locked Alpine kernel and initramfs without mounting the ISO or modifying its files.
-use super::{BLANK, SOURCE, TARGET};
+use super::{BLANK, SOURCE, TARGET, Trial, trials};
 use crate::{
     boot_image::Manifest,
     digest,
@@ -79,7 +79,12 @@ pub(super) fn prepare(
     Ok(())
 }
 
-pub(super) fn launch(machine: &Machine, manifest: &Manifest, runner: &mut Runner) -> Result<()> {
+pub(super) fn launch(
+    machine: &Machine,
+    manifest: &Manifest,
+    runner: &mut Runner,
+    trial: Option<Trial>,
+) -> Result<()> {
     let dir = runner.dir.clone();
     let vars = dir.join("vars.fd");
     fs::copy(&machine.vars, &vars)?;
@@ -109,14 +114,22 @@ pub(super) fn launch(machine: &Machine, manifest: &Manifest, runner: &mut Runner
         "-device",
         &format!("virtio-blk-pci,drive=source,serial={SOURCE}"),
         "-drive",
-        "if=none,id=dest,format=raw,cache=writeback,file=target.raw",
+        if trial == Some(Trial::SourceAsTarget) {
+            // 误选同一源文件作为第二个设备时，两处均强制只读。
+            "if=none,id=dest,format=raw,readonly=on,file=input/system.img"
+        } else {
+            "if=none,id=dest,format=raw,cache=writeback,file=target.raw"
+        },
         "-device",
         &format!("virtio-blk-pci,drive=dest,serial={TARGET}"),
     ]);
     let timeout = runner.timeout;
     runner.timeout = timeout.min(Duration::from_secs(600));
-    let result = runner.run(&mut command);
+    let result = if trial == Some(Trial::Interrupt) {
+        trials::interrupt(runner, &mut command, manifest.number("disk_bytes")?)
+    } else {
+        runner.run(&mut command).map(|_| ())
+    };
     runner.timeout = timeout;
-    result?;
-    Ok(())
+    result
 }
