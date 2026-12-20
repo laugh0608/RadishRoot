@@ -58,7 +58,20 @@ class RepositoryChecks(unittest.TestCase):
     def test_root_entry_drift(self):
         with (self.root / 'CLAUDE.md').open('a') as f:
             f.write('\nDrift\n')
-        self.assertIn('AGENTS.md / CLAUDE.md differ', self.errors())
+        self.assertIn('CLAUDE.md must match the @AGENTS.md pointer template', self.errors())
+
+    def test_agents_entry_budget(self):
+        self.assertEqual(checker.MAX_AGENTS_LINES, 300)
+        self.assertEqual(checker.MAX_AGENTS_BYTES, 20480)
+        (self.root / 'AGENTS.md').write_text('# Boundary\n' + 'line\n' * (checker.MAX_AGENTS_LINES - 1))
+        self.assertEqual(self.errors(), [])
+        (self.root / 'AGENTS.md').write_text('# Oversized\n' + 'line\n' * checker.MAX_AGENTS_LINES)
+        self.assertIn(f'AGENTS.md exceeds {checker.MAX_AGENTS_LINES} line limit', self.errors())
+        header = '# ByteBoundary\n'
+        (self.root / 'AGENTS.md').write_text(header + 'a' * (checker.MAX_AGENTS_BYTES - len(header) - 1) + '\n')
+        self.assertEqual(self.errors(), [])
+        (self.root / 'AGENTS.md').write_text(header + 'a' * checker.MAX_AGENTS_BYTES + '\n')
+        self.assertIn(f'AGENTS.md exceeds {checker.MAX_AGENTS_BYTES} byte limit', self.errors())
 
     def test_task_change_requires_fresh_architecture_map(self):
         plan = self.root / 'docs/mvp-plan.md'

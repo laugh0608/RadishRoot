@@ -11,6 +11,9 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+CLAUDE_POINTER = '# Claude Code Entry\n\nSee @AGENTS.md\n'
+MAX_AGENTS_LINES = 300
+MAX_AGENTS_BYTES = 20480
 REQUIRED = (
     'AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'SECURITY.md',
     'CODE_OF_CONDUCT.md', '.editorconfig', '.gitattributes', '.gitignore',
@@ -226,8 +229,13 @@ def check_repository(root, base_ref=None):
                 errors.append(f'{name}: expected JSON-compatible YAML/JSON: {exc}')
         if path.suffix == '.md':
             errors.extend(check_links(root, name, text))
-    if (root / 'AGENTS.md').read_bytes() != (root / 'CLAUDE.md').read_bytes():
-        errors.append('AGENTS.md / CLAUDE.md differ')
+    if (root / 'CLAUDE.md').read_bytes() != CLAUDE_POINTER.encode('utf-8'):
+        errors.append('CLAUDE.md must match the @AGENTS.md pointer template')
+    agents_raw = (root / 'AGENTS.md').read_bytes()
+    if len(agents_raw.decode('utf-8', errors='replace').splitlines()) > MAX_AGENTS_LINES:
+        errors.append(f'AGENTS.md exceeds {MAX_AGENTS_LINES} line limit')
+    if len(agents_raw) > MAX_AGENTS_BYTES:
+        errors.append(f'AGENTS.md exceeds {MAX_AGENTS_BYTES} byte limit')
     try:
         errors.extend(check_contract(root))
     except (KeyError, ValueError, TypeError, IndexError) as exc:
