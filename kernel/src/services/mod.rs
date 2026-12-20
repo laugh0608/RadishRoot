@@ -219,6 +219,15 @@ impl<B: Backend> FileService<B> {
             .find(|record| record.id == id)
             .ok_or(OperationLookupError::Evicted)
     }
+    pub fn next_operation_id(&self) -> Result<OperationId, Code> {
+        if self.next_operation == u64::MAX || self.next_event > u64::MAX - 32 {
+            return Err(Code::IdentityExhausted);
+        }
+        Ok(OperationId {
+            boot: self.boot,
+            sequence: self.next_operation,
+        })
+    }
     fn take_volume_offline(&mut self, failure: Option<OperationId>) {
         match &mut self.volume {
             Ok(volume) if volume.mount_state != MountState::Offline => {
@@ -412,13 +421,7 @@ impl<B: Backend> FileService<B> {
             return Err(Code::Busy);
         }
         // 本后端每请求最多 16 个阶段；预留空间，耗尽时在 IO 前拒绝，不允许回绕。
-        if self.next_operation == u64::MAX || self.next_event > u64::MAX - 32 {
-            return Err(Code::IdentityExhausted);
-        }
-        let id = OperationId {
-            boot: self.boot,
-            sequence: self.next_operation,
-        };
+        let id = self.next_operation_id()?;
         self.next_operation += 1;
         let mut progress = Progress {
             record: OperationRecord {

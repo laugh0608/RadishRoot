@@ -163,7 +163,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --shell-only
 ```
 
-`--shell-only` 与其他分组互斥，复用全套七例：外部串口编辑 / 命令写入、同盘只读重开、只读拒绝、FileSync / VolumeSync / DeviceFlush 失败及损坏 FAT。生成 8 张引导 / 源盘、6 张专用 DATA 副本；单 VM 60 秒。宿主逐字发送并等待实际接收确认，以防 UART 输入队列溢出；未确认不能当成已输入。文件只由 guest 的共享服务创建，宿主按独立预期读回。成功分组不代表完整 77 次 suite 或 M1 通过。
+`--shell-only` 与其他分组互斥。基础七例覆盖外部串口编辑 / 命令写入、同盘只读重开、只读拒绝、FileSync / VolumeSync / DeviceFlush 失败及损坏 FAT，另加一例 A1 `t09-diagnostic`，覆盖诊断导出、显式覆盖、关注操作、独立 JSON 与 FAT 校验。该组生成 9 张引导 / 源盘、7 张专用 DATA 副本；单 VM 60 秒。宿主逐字发送并等待实际接收确认，以防 UART 输入队列溢出；未确认不能当成已输入。文件只由 guest 的共享服务创建，宿主按独立预期读回。成功分组不代表完整 77 次 T32 基础 suite、A1 失败矩阵或 M1 通过。
 
 T09 建立六个基础内置命令，T12 在同一 `kernel::shell::parser::COMMANDS` 增加 sync / reboot / shutdown，T14 增加 cd / pwd / mkdir / rm，T15 增加 mv / cp 并扩展 write。help 和所有入口共用该表。串口与图形终端共用 Command / Reply / Output、4096 字节行编辑器和历史环。每会话独占 101 个 4 KiB 页，保留 100 条完整输入。容量、提交时点与草稿回看见 [T17 输入契约](../mvp-plan.md#t17-命令行与输入历史契约)。引号、转义、分页和 ID 规则见 [T09 实施契约](../mvp-plan.md#t09-实施契约与验证方案)，电源扩展见 [T12 实施契约](../mvp-plan.md#t12-实施契约与验证方案)。`write` 默认创建，显式覆盖按 [T15 实施契约](../mvp-plan.md#t15-实施契约与验证方案)。`cat` 每次 4096 字节并报告 offset / eof，`ls --next` 使用服务校验过的游标。`operations` 与完整 ID 的 `explain` 查询同一记录，解析失败不伪造文件操作。记录缺失和事件淘汰明确返回。
 

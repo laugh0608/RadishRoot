@@ -46,6 +46,7 @@ pub fn run(serial: &mut Serial, device: pci::Device, mode: &str) {
             let expected = match mode {
                 "t09-write" => 20,
                 "t09-at06" => 8,
+                "t09-diagnostic" => 6,
                 "t09-reopen" => 6,
                 _ => 4,
             };

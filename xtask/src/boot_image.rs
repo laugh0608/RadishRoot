@@ -163,6 +163,7 @@ pub(super) fn create_display(
         "t08-bad-fat",
         "t09-write",
         "t09-at06",
+        "t09-diagnostic",
         "t09-reopen",
         "t09-readonly",
         "t09-file-sync",

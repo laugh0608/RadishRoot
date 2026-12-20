@@ -68,5 +68,18 @@ case "$mode" in
     printf '%s\n' "$result" > fsck-exit.txt
     if [ "$mode" = verify ]; then test "$result" = 0; fi
     ;;
+  diagnostic)
+    mdir -b -s -i "$disk" ::/ > paths.txt
+    mcopy -i "$disk" ::/report.json diagnostic-report.json
+    mcopy -i "$disk" ::/focused.json diagnostic-focused.json
+    dd if=/disk/disk.raw of=data.fat bs=4M skip="$offset" count="$length" \
+      iflag=skip_bytes,count_bytes conv=sparse status=none
+    set +e
+    fsck.fat -n data.fat > fsck.txt 2>&1
+    result=$?
+    set -e
+    printf '%s\n' "$result" > fsck-exit.txt
+    test "$result" = 0
+    ;;
   *) exit 2 ;;
 esac

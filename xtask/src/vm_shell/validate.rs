@@ -147,6 +147,7 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     let expected_ops: &[u64] = match mode {
         "t09-write" => &[0, 1, 0, 0, 2, 3, 4, 5, 0, 0, 0, 6, 7, 8, 9, 0, 0, 10, 11, 0],
+        "t09-diagnostic" => &[1, 2, 3, 4, 5, 0],
         "t09-reopen" => &[0, 1, 2, 3, 4, 0],
         _ => &[1, 0, 2, 0],
     };
@@ -168,6 +169,7 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
     }
     let successful: &[usize] = match mode {
         "t09-write" => &[0, 1, 5, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18],
+        "t09-diagnostic" => &[0, 1, 3, 4, 5],
         "t09-reopen" => &[0, 1, 2, 3, 4, 5],
         "t09-readonly" => &[1, 2, 3],
         _ => &[1, 3],
@@ -183,6 +185,7 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
     }
     let (records, generation, state) = match mode {
         "t09-write" => (11, 2, "Ready"),
+        "t09-diagnostic" => (5, 4, "Ready"),
         "t09-reopen" => (4, 0, "Ready"),
         "t09-readonly" => (2, 0, "Ready"),
         "t09-bad-fat" => (2, 0, "Offline"),
@@ -197,7 +200,21 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
             && result.get("state") == Some(&state),
         "service summary",
     )?;
-    if mode == "t09-write" {
+    if mode == "t09-diagnostic" {
+        error(&replies[2], "AlreadyExists", "Create")?;
+        require(
+            replies[1]["output"]["kind"] == "created"
+                && replies[3]["output"]["kind"] == "overwritten"
+                && replies[4]["output"]["kind"] == "created",
+            "diagnostic write results",
+        )?;
+        require(
+            replies[5]["output"]["records"]
+                .as_array()
+                .is_some_and(|records| records.len() == 5),
+            "diagnostic operation records",
+        )?;
+    } else if mode == "t09-write" {
         check_help(&replies[0]["output"], &replies[16]["output"])?;
         require(
             replies[2]["error"]["kind"] == "parse"

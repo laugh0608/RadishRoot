@@ -410,7 +410,7 @@ fn query_preflight_reports_the_same_stage_and_token_on_both_inputs() {
     }
     let table = frame(
         4,
-        r#"{"kind":"table","schema":[{"name":"name","type":"string","nullable":false},{"name":"modifies","type":"bool","nullable":false}],"records":[["sync",true],["reboot",true],["shutdown",true],["write",true],["mkdir",true],["rm",true],["mv",true],["cp",true]],"truncated":false}"#,
+        r#"{"kind":"table","schema":[{"name":"name","type":"string","nullable":false},{"name":"modifies","type":"bool","nullable":false}],"records":[["sync",true],["reboot",true],["shutdown",true],["write",true],["mkdir",true],["rm",true],["mv",true],["cp",true],["diagnose",true]],"truncated":false}"#,
     );
     let line = "help | where modifies == true | select name,modifies";
     assert_eq!(gui(&mut view, &mut files, line), table);

@@ -1,6 +1,6 @@
 # ADR 0003：候选 A 首项采用诊断导出
 
-日期：2026-12-20（Asia/Shanghai）。状态：已接受进入设计与验收冻结；实现尚未开始。
+日期：2026-12-20（Asia/Shanghai）。状态：首轮实现与固定 QEMU / TCG 主路径复核已完成，失败矩阵待做。
 
 ## 背景
 
@@ -11,14 +11,14 @@
 ## 决定
 
 1. A1 以“当前启动的诊断快照导出”为首个候选 A 能力。导出内容来自同一份 FileService、状态查询和操作记录，不建立第二套事实来源。
-2. 终端和工作台共用同一类型化服务入口。UI 不直接访问文件系统，导出文件也由 FileService 创建，不能拼接 shell 命令或绕过写回、权限和失败状态。
+2. 终端和工作台的终端入口共用同一类型化服务入口。UI 不直接访问文件系统，导出文件也由 FileService 创建，不能拼接 shell 命令或绕过写回、权限和失败状态。首轮实现复用工作台已有终端入口，暂不增加专用按钮。
 3. 诊断包只包含状态与操作元数据。范围包括启动身份、版本、运行环境、内存范围、磁盘与卷状态、保留操作记录、阶段事件计数、首错、最后完成阶段、已知副作用和持久化确定性。默认不包含文件正文、原始块数据或未要求的二进制内容。
 4. 导出快照在提交导出操作前采样。导出自身的操作记录不递归写入快照，结果中明确记录导出操作 ID、快照启动身份和记录淘汰计数。
 5. 输出使用版本化 UTF-8 JSON。字段顺序、空值、未知状态、记录不完整和错误对象都有稳定表示。格式正确但目标文件已存在时拒绝，覆盖必须由显式参数触发。
 6. 导出成功不等于所有历史完整。存在被淘汰的操作或事件时，包保留 `complete=false`、淘汰计数和覆盖范围，不能静默补造记录。无法序列化、超过资源预算、卷只读、卷离线或写回失败时返回结构化错误，并保留真实阶段和副作用。
 7. A1 首轮验收固定在现有 QEMU / TCG 和独立 FAT 读盘。真实硬件、其他宿主、网络上传、远程诊断服务、回收站、版本存储、中文输入法和用户态隔离不进入本项。
 
-## 最小接口草案
+## 首轮实现接口
 
 首轮实现沿用共享命令注册表，拟增加一个只读预检加显式写入的命令族：
 
@@ -45,6 +45,19 @@ diagnose export --overwrite <path> <boot-hex:sequence>
 | `events` | 阶段事件覆盖和淘汰计数 | 不补造缺失事件 |
 | `scope` | 过滤范围和采样时刻 | 采样时刻不是持久化证明 |
 
+首轮冻结的顶层顺序为 `schema`、`session`、`memory`、`disks`、`volumes`、`operations`、`events`、`scope`。`schema` 使用 `radishroot.diagnostic` 与整数版本 `1`。`session` 记录 `boot_id`、产品版本、`runtime`、预分配的 `export_operation_id` 和可选的 `focus_operation_id`。`memory` 未配置计量时为 `null`，已配置时按 `MemoryStats.scope` 顺序列出 `total_bytes`、`tracked_bytes` 和 `allocated_bytes`。`disks` 与 `volumes` 保持数组形式，缺失对象为空数组，卷首错使用 `failure_operation_id`。`operations` 与 `events` 都包含 `complete`、`evicted` 和 `records`。`scope` 固定包含当前 `generation`、`contents_included=false` 和 `sampled_before_export=true`。诊断包上限复用 `services::MAX_BYTES`，为 64 KiB。
+
+操作记录沿用 `radishroot.command.v1` 已有的阶段、错误、副作用和持久化字段投影。快照在服务提交导出请求前生成，因此 `export_operation_id` 会写入包，而该次导出记录不会出现在同一包的 `operations.records` 中。
+
+## 首轮实现与宿主验证
+
+- `diagnose export <path>`、显式 `--overwrite` 以及可选关注操作 ID 已加入共享命令注册表。
+- 诊断 JSON 由 `kernel/src/shell/diagnostic.rs` 在 64 KiB 有界缓冲内生成，再通过 `FileService::CreateText` 或 `OverwriteText` 写回。
+- 已覆盖首次导出、未授权覆盖拒绝、显式覆盖、关注操作、ForeignBoot、快照不含文件正文和导出自身不递归进入快照。
+- `cargo +nightly-2026-10-13 xtask test --host` 已通过，包含 63 项 xtask、无窗口 host-runner，以及 146 项 kernel 测试通过、1 项既有 AT06 测试按契约忽略。
+- 固定 QEMU / TCG 的 `t09-diagnostic` 主路径已通过。8 个 T09 场景包含新建、冲突、显式覆盖、关注操作和 `operations`，独立 FAT 工具与独立 JSON 解析均通过，`report.json` 和 `focused.json` 分别为 4839 / 6317 字节，未出现 `hidden-value` 文件正文，DATA 外区域未变。报告正文由独立工具读回，避免把超出串口单行预算的完整 JSON 重复编码进回复。
+- 只读、离线、非法路径、资源上限、历史淘汰、写回失败矩阵和专用工作台动作仍待定向验收，因此暂不把 A1 标为完整候选验收完成。
+
 ## 验收边界
 
 - 终端和工作台对同一请求得到相同 schema、字段、错误码和副作用。
@@ -60,7 +73,6 @@ A1 可以直接复用现有状态和操作记录，先验证诊断材料是否�
 
 ## 后续动作
 
-1. 在实现前冻结 schema、资源预算、路径与覆盖语义。
-2. 在 `kernel` 服务中实现类型化导出请求，接入共享命令注册表和工作台动作。
-3. 增加宿主测试、真实 QEMU 工作流、失败矩阵和独立 FAT / JSON 复核。
-4. 根据 A1 的真实使用反馈决定 A2 的中文显示 / 输入或其他有限范围。
+1. 在固定 QEMU / TCG 中补齐非法路径、只读、离线、资源上限、历史淘汰和失败写回矩阵。
+2. 保持独立 JSON / FAT 校验，补充失败包的 `complete`、淘汰计数和副作用边界核对。
+3. 根据真实 A1 使用反馈决定是否增加工作台专用动作，再决定 A2 的中文显示 / 输入或其他有限范围。

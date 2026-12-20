@@ -109,7 +109,7 @@ fn service_error(w: &mut impl Write, e: &SystemError) -> fmt::Result {
     effect(w, e.partial_effect)?;
     w.write_char('}')
 }
-fn record(w: &mut impl Write, r: &OperationRecord) -> fmt::Result {
+pub(crate) fn record(w: &mut impl Write, r: &OperationRecord) -> fmt::Result {
     w.write_str("{\"operation_id\":")?;
     id(w, r.id)?;
     write!(

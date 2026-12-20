@@ -408,7 +408,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         }
     }
     runner.record(if *action == Action::TestShellVm {
-        "T09 seven console cases complete; real external input and independent FAT; no full suite or shutdown claim"
+        "T09 eight console cases complete; A1 diagnostic export and independent FAT / JSON verified; no full suite or shutdown claim"
     } else if *action == Action::TestServiceVm {
         "T08 seven service cases complete; independent FAT comparison; standalone T02-T07 regressions not run; no guest shutdown claim"
     } else if *action == Action::TestGraphicsVm {

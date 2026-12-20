@@ -153,6 +153,78 @@ fn cp_and_write_require_explicit_overwrite_and_both_return_structured_results() 
 }
 
 #[test]
+fn diagnose_export_snapshots_before_write_and_requires_explicit_overwrite() {
+    use crate::services::{fat::FatBackend, tests::formatted};
+
+    let (mut disk, layout) = formatted();
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    let mut shell = Shell::new();
+    shell
+        .execute("write secret.txt hidden-value", &mut files)
+        .unwrap();
+    let boot = format!("{:032x}", u128::from_be_bytes([1; 16]));
+
+    let first = shell
+        .execute("diagnose export report.json", &mut files)
+        .unwrap();
+    assert!(
+        matches!(first.result, Ok(Output::Created(reference)) if reference.path.as_str() == "/data/report.json")
+    );
+    let export_id = first.operation_id.unwrap();
+    assert_eq!(export_id.sequence, 2);
+    let contents = shell.execute("cat report.json", &mut files).unwrap();
+    let Output::Bytes {
+        bytes, eof: true, ..
+    } = contents.result.unwrap()
+    else {
+        panic!("diagnostic export should be readable");
+    };
+    let json = String::from_utf8(bytes).unwrap();
+    assert!(json.starts_with(r#"{"schema":{"name":"radishroot.diagnostic","version":1}"#));
+    assert!(json.contains(&format!(r#""export_operation_id":"{boot}:2""#)));
+    assert!(json.contains(r#""request_kind":"CreateText""#));
+    assert!(!json.contains("hidden-value"));
+    assert!(json.contains(r#""contents_included":false"#));
+
+    let conflict = shell
+        .execute("diagnose export report.json", &mut files)
+        .unwrap();
+    assert!(matches!(
+        conflict.result,
+        Err(Error::Service(SystemError {
+            code: Code::AlreadyExists,
+            ..
+        }))
+    ));
+    let replaced = shell
+        .execute("diagnose export --overwrite report.json", &mut files)
+        .unwrap();
+    assert!(matches!(replaced.result, Ok(Output::Overwritten(_))));
+
+    let focused = shell
+        .execute(
+            &format!("diagnose export focused.json {boot}:1"),
+            &mut files,
+        )
+        .unwrap();
+    assert!(focused.result.is_ok());
+    let focused_file = shell.execute("cat focused.json", &mut files).unwrap();
+    let Output::Bytes { bytes, .. } = focused_file.result.unwrap() else {
+        panic!("focused diagnostic export should be readable");
+    };
+    let focused_json = String::from_utf8(bytes).unwrap();
+    assert!(focused_json.contains(&format!(r#""focus_operation_id":"{boot}:1""#)));
+
+    let foreign = shell
+        .execute(
+            "diagnose export foreign.json 02020202020202020202020202020202:1",
+            &mut files,
+        )
+        .unwrap();
+    assert_eq!(foreign.result.err(), Some(Error::ForeignBoot));
+}
+
+#[test]
 fn mv_renames_files_across_directories_without_overwriting_fat_aliases() {
     use crate::services::{fat::FatBackend, tests::with_directories};
 

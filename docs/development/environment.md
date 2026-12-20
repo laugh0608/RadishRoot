@@ -1661,6 +1661,20 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 
 **最终结论。** T32 当前候选本地最终交付审查通过，M5 本地验收条件满足。该结论覆盖固定 QEMU / TCG 环境、安装和候选报告中的验证范围，不扩展为真实硬件、其他宿主、远端 CI、合并、推送、发布或部署结论。对外动作仍需单独授权。
 
+### 2.77 候选 A A1 诊断导出主路径真实复核
+
+2026-12-20（Asia/Shanghai），在当前工作区完成 A1 主路径真实复核。执行命令为：
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --shell-only --timeout-secs 600
+```
+
+运行目录为 `target/xtask-27867-1797755352398676000-0/`。该次固定 QEMU 11.1.2、x86_64、TCG、无网络，复用 T09 基础七例并新增 `t09-diagnostic` 第八例。A1 场景依次验证 `diagnose export report.json`、目标冲突、显式 `--overwrite`、关注操作导出和 `operations`，终端与共享 FileService 仍为同一入口。报告正文由 guest 写入后交给独立 FAT / JSON 工具读回，避免把超过串口单行预算的完整 JSON 通过 `cat` 重复编码进回复。报告文件最终由显式覆盖写回，因此 `report.json` 的导出操作 ID 为 `:4`，`focused.json` 的导出操作 ID 为 `:5`，校验器按最终文件状态核对。
+
+**独立复核结果。** Docker 中的独立 FAT 工具对两份文件执行 `fsck.fat` 和原始读回，独立 JSON 解析器核对 schema、启动身份、操作记录、UTF-8 和关注操作。`report.json` 为 4839 字节，`focused.json` 为 6317 字节，两份文件均为有效 UTF-8 JSON，均未出现合成文件正文 `hidden-value`。FAT 检查返回 0，DATA 外区域保持不变，步骤记录为 `diagnostic_json=pass ... independent_json=true contents_excluded=true`。宿主最终记录 `T09 eight console cases complete; A1 diagnostic export and independent FAT / JSON verified`。
+
+**范围与限制。** 本节只证明 A1 新建、冲突、显式覆盖、关注操作、快照不含文件正文、独立 FAT / JSON 和 DATA 外不变的主路径。QEMU 运行器在终端成功后按 shell-only 既有策略回收来宾，不能据此宣称 guest 正常关机。非法路径、只读、离线、资源上限、历史淘汰、写回失败矩阵和专用工作台按钮尚未在本节验证。该次也不是 T32 历史 77 次基础套件的重跑，不扩展为真实硬件、其他宿主、远端 CI、合并、推送、发布或部署结论。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |

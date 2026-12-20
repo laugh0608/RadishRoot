@@ -1,4 +1,5 @@
 //! 内置命令与查询复用共享服务，串口和图形终端消费同一类型结果。
+mod diagnostic;
 pub mod editor;
 pub mod history;
 pub mod input;
@@ -222,6 +223,26 @@ impl Shell {
         let mut operation_id = None;
         let result = (|| {
             let command = command.map_err(Error::Parse)?;
+            let diagnostic_text = if let Command::DiagnoseExport { focus, .. } = &command {
+                if let Some(id) = focus {
+                    files.operation(*id).map_err(|error| match error {
+                        OperationLookupError::ForeignBoot => Error::ForeignBoot,
+                        OperationLookupError::Unavailable => Error::OperationUnavailable {
+                            evicted: files.operations.evicted,
+                        },
+                        OperationLookupError::Evicted => Error::OperationEvicted {
+                            evicted: files.operations.evicted,
+                        },
+                    })?;
+                }
+                let export_operation = files.next_operation_id().map_err(Error::ServiceIdentity)?;
+                Some(
+                    diagnostic::snapshot(files, self.memory_source, *focus, export_operation)
+                        .map_err(|_| Error::ResourceLimit { evicted_results: 0 })?,
+                )
+            } else {
+                None
+            };
             let request = match command {
                 Command::Query(plan) => {
                     return query::execute(
@@ -294,6 +315,18 @@ impl Shell {
                         events,
                         events_evicted: files.events.evicted,
                     });
+                }
+                Command::DiagnoseExport {
+                    ref path,
+                    overwrite,
+                    ..
+                } => {
+                    let text = diagnostic_text.as_deref().expect("diagnostic text");
+                    if overwrite {
+                        Request::OverwriteText { path, text }
+                    } else {
+                        Request::CreateText { path, text }
+                    }
                 }
                 Command::List(ref path) => {
                     if files.active_copy().is_none() {

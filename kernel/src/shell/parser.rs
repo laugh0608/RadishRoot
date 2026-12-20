@@ -52,6 +52,11 @@ pub enum Command {
         destination: String,
         overwrite: bool,
     },
+    DiagnoseExport {
+        path: String,
+        overwrite: bool,
+        focus: Option<OperationId>,
+    },
     Cat {
         path: String,
         offset: u64,
@@ -71,7 +76,7 @@ pub struct CommandSpec {
     pub result: &'static str,
     pub query_source: Option<SourceKind>,
 }
-pub const COMMANDS: [CommandSpec; 23] = [
+pub const COMMANDS: [CommandSpec; 24] = [
     CommandSpec {
         name: "sync",
         usage: "sync",
@@ -183,6 +188,13 @@ pub const COMMANDS: [CommandSpec; 23] = [
         query_source: None,
         modifies: false,
         result: "preview",
+    },
+    CommandSpec {
+        name: "diagnose",
+        usage: "diagnose export [--overwrite] <path> [boot-hex:sequence]",
+        query_source: None,
+        modifies: true,
+        result: "created | overwritten",
     },
     CommandSpec {
         name: "operations",
@@ -331,6 +343,26 @@ pub(super) fn parse_in(line: &str, cwd: &Path) -> Result<Command, ParseError> {
             source: String::from(*source),
             destination: String::from(*destination),
             overwrite: false,
+        },
+        ["diagnose", "export", "--overwrite", path, id] => Command::DiagnoseExport {
+            path: String::from(*path),
+            overwrite: true,
+            focus: Some(identity(id)?),
+        },
+        ["diagnose", "export", "--overwrite", path] => Command::DiagnoseExport {
+            path: String::from(*path),
+            overwrite: true,
+            focus: None,
+        },
+        ["diagnose", "export", path, id] if *path != "--overwrite" => Command::DiagnoseExport {
+            path: String::from(*path),
+            overwrite: false,
+            focus: Some(identity(id)?),
+        },
+        ["diagnose", "export", path] if *path != "--overwrite" => Command::DiagnoseExport {
+            path: String::from(*path),
+            overwrite: false,
+            focus: None,
         },
         ["cat", path] => Command::Cat {
             path: String::from(*path),

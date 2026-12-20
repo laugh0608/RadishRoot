@@ -224,7 +224,7 @@ fn invalid_stages_never_reach_the_service_or_change_the_session_cursor() {
     };
     assert_eq!(table.columns(), [Name, Modifies]);
     let names = [
-        "sync", "reboot", "shutdown", "write", "mkdir", "rm", "mv", "cp",
+        "sync", "reboot", "shutdown", "write", "mkdir", "rm", "mv", "cp", "diagnose",
     ];
     assert_eq!(table.rows().len(), names.len());
     for (row, name) in table.rows().zip(names) {

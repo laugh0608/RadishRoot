@@ -12,6 +12,7 @@ use crate::{
     vm_storage,
 };
 pub use console::Session;
+use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::{Seek, SeekFrom, Write},
@@ -73,6 +74,68 @@ fn tools(
             directories: Vec::new(),
         },
     )?;
+    Ok(())
+}
+fn diagnostic_tools(c: &Context, r: &mut Runner, m: &Manifest, d: &Path) -> Result<()> {
+    let output = vm_fat::tools_with_files(
+        c,
+        r,
+        m,
+        d,
+        FatCheck {
+            mode: "diagnostic",
+            files: Vec::new(),
+            directories: Vec::new(),
+        },
+    )?;
+    let report = fs::read(output.join("diagnostic-report.json"))?;
+    let focused = fs::read(output.join("diagnostic-focused.json"))?;
+    let report_text = std::str::from_utf8(&report)
+        .map_err(|_| Error::new("diagnostic-json", "report is not UTF-8"))?;
+    let focused_text = std::str::from_utf8(&focused)
+        .map_err(|_| Error::new("diagnostic-json", "focused report is not UTF-8"))?;
+    let report_json: Value = serde_json::from_slice(&report)
+        .map_err(|e| Error::new("diagnostic-json", e.to_string()))?;
+    let focused_json: Value = serde_json::from_slice(&focused)
+        .map_err(|e| Error::new("diagnostic-json", e.to_string()))?;
+    let boot = report_json["session"]["boot_id"]
+        .as_str()
+        .ok_or_else(|| Error::new("diagnostic-json", "missing boot id"))?;
+    let required = [
+        "schema",
+        "session",
+        "memory",
+        "disks",
+        "volumes",
+        "operations",
+        "events",
+        "scope",
+    ];
+    if !required.iter().all(|key| report_json.get(*key).is_some())
+        || report_json["schema"]["name"] != "radishroot.diagnostic"
+        || report_json["schema"]["version"] != 1
+        || report_json["session"]["export_operation_id"] != format!("{boot}:4")
+        || report_json["operations"]["records"]
+            .as_array()
+            .is_none_or(|r| r.len() != 3)
+        || report_text.contains("hidden-value")
+    {
+        return Err(Error::new("diagnostic-json", "report contract"));
+    }
+    if focused_json["session"]["export_operation_id"] != format!("{boot}:5")
+        || focused_json["session"]["focus_operation_id"] != format!("{boot}:1")
+        || focused_json["operations"]["records"]
+            .as_array()
+            .is_none_or(|r| r.len() != 4)
+        || focused_text.contains("hidden-value")
+    {
+        return Err(Error::new("diagnostic-json", "focused report contract"));
+    }
+    r.record(&format!(
+        "diagnostic_json=pass report_bytes={} focused_bytes={} utf8=true independent_json=true contents_excluded=true",
+        report.len(),
+        focused.len()
+    ))?;
     Ok(())
 }
 pub(super) fn execute(
@@ -138,6 +201,27 @@ pub(super) fn execute(
         r.record(&format!("shell_case={mode} actual_console_input=pass independent_DATA=checked outside_DATA=unchanged readonly={readonly} disk={}",data.display()))?;
         println!("T09 {mode}: console input, typed records and independent disk checks passed");
     }
+    let data = vm_storage::clone_sparse(source, r)?;
+    tools(c, r, m, &data, "prepare", "")?;
+    let boot = boot_image::create(&c.root, r, m, kernel, "t09-diagnostic")?;
+    vm::boot(
+        r,
+        m,
+        machine,
+        BootSpec {
+            boot_disk: &boot,
+            data_disk: Some(&data),
+            readonly: false,
+            mode: "t09-diagnostic",
+        },
+    )?;
+    diagnostic_tools(c, r, m, &data)?;
+    vm_fat::outside_unchanged(source, &data, m)?;
+    r.record(&format!(
+        "shell_case=t09-diagnostic actual_console_input=pass independent_DATA=checked outside_DATA=unchanged readonly=false disk={}",
+        data.display()
+    ))?;
+    println!("T09 t09-diagnostic: export JSON and independent FAT checks passed");
     Ok(())
 }
 pub(super) fn script(mode: &str, id: [u8; 16]) -> Result<Vec<u8>> {
@@ -172,6 +256,14 @@ pub(super) fn script(mode: &str, id: [u8; 16]) -> Result<Vec<u8>> {
             "cat missing.txt\r".into(),
             "cat seed.txt\r".into(),
             "ls --next\r".into(),
+        ],
+        "t09-diagnostic" => vec![
+            "write secret.txt hidden-value\r".into(),
+            "diagnose export report.json\r".into(),
+            "diagnose export report.json\r".into(),
+            "diagnose export --overwrite report.json\r".into(),
+            format!("diagnose export focused.json {boot}:1\r"),
+            "operations\r".into(),
         ],
         "t09-reopen" => vec![
             "help\r".into(),
