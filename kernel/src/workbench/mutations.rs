@@ -7,11 +7,16 @@ pub(super) enum FileDialog {
     Rename(FileRef),
     Copy(FileRef),
     OverwriteCopy { source: FileRef, target: FileRef },
+    DiagnosticExport,
+    DiagnosticOverwrite { path: String },
 }
 
 impl FileDialog {
     pub(super) fn accepts_path(&self) -> bool {
-        matches!(self, Self::NewDirectory | Self::Rename(_) | Self::Copy(_))
+        matches!(
+            self,
+            Self::NewDirectory | Self::Rename(_) | Self::Copy(_) | Self::DiagnosticExport
+        )
     }
 }
 
@@ -92,8 +97,54 @@ impl View {
                     target: target.clone(),
                 })
             }
+            Some(FileDialog::DiagnosticExport) => {
+                let raw = self.path_editor.text();
+                if raw.trim().is_empty() {
+                    self.notice = Notice::InputInvalid;
+                    self.focus = Focus::DialogInput;
+                    return;
+                }
+                let Ok(path) = self.directory.resolve(raw) else {
+                    self.notice = Notice::InputInvalid;
+                    self.focus = Focus::DialogInput;
+                    return;
+                };
+                self.close_dialog();
+                self.submitted = Some(diagnostic_command(path.as_str(), false));
+                self.schedule(Intent::Command);
+            }
+            Some(FileDialog::DiagnosticOverwrite { path }) => {
+                let command = diagnostic_command(path, true);
+                self.close_dialog();
+                self.submitted = Some(command);
+                self.schedule(Intent::Command);
+            }
             None => (),
         }
+    }
+
+    pub(super) fn offer_diagnostic_overwrite(&mut self) {
+        let Some(result) = self.results.back() else {
+            return;
+        };
+        let Some(arguments) = result.line.strip_prefix("diagnose export ") else {
+            return;
+        };
+        if arguments.starts_with("--overwrite ") {
+            return;
+        }
+        let Some(shell::Error::Service(error)) = result.reply.result.as_ref().err() else {
+            return;
+        };
+        if error.code != Code::AlreadyExists || error.stage != Stage::Create {
+            return;
+        }
+        let Some(path) = error.object.as_ref() else {
+            return;
+        };
+        self.show_dialog(FileDialog::DiagnosticOverwrite {
+            path: String::from(path.as_str()),
+        });
     }
 
     pub(super) fn mutate<B: Backend>(&mut self, files: &mut FileService<B>, request: Request<'_>) {
@@ -229,4 +280,20 @@ impl View {
             ),
         });
     }
+}
+
+fn diagnostic_command(path: &str, overwrite: bool) -> String {
+    let mut command = String::from("diagnose export ");
+    if overwrite {
+        command.push_str("--overwrite ");
+    }
+    command.push('"');
+    for c in path.chars() {
+        if matches!(c, '\\' | '"') {
+            command.push('\\');
+        }
+        command.push(c);
+    }
+    command.push('"');
+    command
 }

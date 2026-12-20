@@ -59,6 +59,7 @@ pub enum Focus {
     DeleteEntry,
     RenameEntry,
     CopyEntry,
+    DiagnosticExport,
     DialogInput,
     DialogCancel,
     DialogConfirm,
@@ -71,7 +72,7 @@ impl Focus {
         )
     }
 }
-const FOCUS: [Focus; 30] = [
+const FOCUS: [Focus; 31] = [
     Focus::Files,
     Focus::Refresh,
     Focus::NextPage,
@@ -99,6 +100,7 @@ const FOCUS: [Focus; 30] = [
     Focus::DeleteEntry,
     Focus::RenameEntry,
     Focus::CopyEntry,
+    Focus::DiagnosticExport,
     Focus::DialogInput,
     Focus::DialogCancel,
     Focus::DialogConfirm,
@@ -109,6 +111,7 @@ pub enum Notice {
     Executing,
     InputReset,
     InputFull,
+    InputInvalid,
     InputUnavailable,
     IdentityExhausted,
 }
@@ -374,6 +377,7 @@ impl View {
             Intent::Command => {
                 self.select_record(0);
                 reported = self.execute_command(files, shell::history::History::snapshot, report);
+                self.offer_diagnostic_overwrite();
             }
             Intent::Details(id, source) => {
                 self.details_from = source;
@@ -507,6 +511,7 @@ impl View {
                     });
                 }
             }
+            Focus::DiagnosticExport => self.show_dialog(FileDialog::DiagnosticExport),
             Focus::DialogInput | Focus::DialogConfirm => self.confirm_dialog(),
             Focus::DialogCancel => self.close_dialog(),
             Focus::NextPage => {

@@ -72,6 +72,7 @@ pub(super) fn draw(s: &mut Surface<'_>, view: &View, l: &Layout) {
         Notice::Executing => "Executing bounded service request...",
         Notice::InputReset => "Input lost: draft cancelled. Release keys before continuing.",
         Notice::InputFull => "Input rejected: line limit. Enter / Esc clears this line.",
+        Notice::InputInvalid => "Input rejected: a diagnostic target path is required.",
         Notice::InputUnavailable => "Input unavailable. See serial diagnostics.",
         Notice::IdentityExhausted => "FAILED: identity exhausted. No further command executed.",
     };

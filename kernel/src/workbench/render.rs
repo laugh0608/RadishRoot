@@ -79,6 +79,10 @@ impl Layout {
                     Focus::NewDirectory,
                     rect(x + 6, mutation_y, cw * 11, mutation_height),
                 ),
+                (
+                    Focus::DiagnosticExport,
+                    rect(x + cw * 31 + 4, mutation_y, cw * 6, mutation_height),
+                ),
             ]);
             if view.selected_entry().is_some() {
                 controls.push((
@@ -397,6 +401,8 @@ fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &Vi
         FileDialog::Rename(_) => "Rename file",
         FileDialog::Copy(_) => "Copy file",
         FileDialog::OverwriteCopy { .. } => "Replace existing file?",
+        FileDialog::DiagnosticExport => "Export diagnostics",
+        FileDialog::DiagnosticOverwrite { .. } => "Replace diagnostic export?",
     };
     label(
         s,
@@ -422,6 +428,16 @@ fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &Vi
             let target = display_path(target.path.as_str(), (columns * 2).saturating_sub(3));
             let _ = write!(text, "From {source}\nTo {target}");
         }
+        FileDialog::DiagnosticExport => {
+            let _ = write!(
+                text,
+                "Path is relative to {}. Existing files require confirmation.",
+                view.directory.as_str()
+            );
+        }
+        FileDialog::DiagnosticOverwrite { path } => {
+            let _ = write!(text, "Target exists:\n{}", display_path(path, columns * 2));
+        }
     }
     lines(
         s,
@@ -444,6 +460,8 @@ fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &Vi
                     FileDialog::Rename(_) => "Rename",
                     FileDialog::Copy(_) => "Copy",
                     FileDialog::OverwriteCopy { .. } => "Replace",
+                    FileDialog::DiagnosticExport => "Export",
+                    FileDialog::DiagnosticOverwrite { .. } => "Replace",
                 },
                 focused,
                 l,
@@ -522,6 +540,7 @@ impl View {
                         | Focus::DeleteEntry
                         | Focus::RenameEntry
                         | Focus::CopyEntry
+                        | Focus::DiagnosticExport
                 ),
             );
             let (x, y, fw, fh) = parts(f);
@@ -822,6 +841,7 @@ impl View {
                 Focus::DeleteEntry => "Delete",
                 Focus::RenameEntry => "Rename",
                 Focus::CopyEntry => "Copy",
+                Focus::DiagnosticExport => "Export",
                 _ => "",
             };
             button(s, *r, name, *focus == self.focus, &l);

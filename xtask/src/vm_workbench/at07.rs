@@ -108,7 +108,20 @@ impl Session {
         ] {
             self.at07_tab(focus)?;
         }
+        self.at07_tab("NewDirectory")?;
+        self.at07_tab("DiagnosticExport")?;
         self.tap("ret")?;
+        self.wait_for_focus("DialogInput")?;
+        self.type_text("../outside.json")?;
+        self.click(650, 440)?;
+        self.wait(|s| {
+            let f = fields(s)?;
+            Ok(f.get("focus") == Some(&"DialogInput")
+                && f.get("notice") == Some(&"InputInvalid")
+                && number(&f, "pending")? == 0)
+        })?;
+        self.tap("esc")?;
+        self.click(970, 16)?;
         self.wait(|s| {
             let f = fields(s)?;
             Ok(number(&f, "single")? == 0 && f.get("focus") == Some(&"Files"))
@@ -194,7 +207,7 @@ pub(super) fn validate(output: &str, snapshots: &[Snapshot]) -> Result<()> {
         (DETAIL, 1, 1, 1, 1, 1, "CloseDetails"),
         (FILES, 1, 0, 0, 1, 2, "Files"),
         (REFRESH, 1, 0, 0, 1, 2, "Refresh"),
-        (DUAL, 0, 0, 0, 1, 2, "Files"),
+        (DUAL, 0, 0, 0, 1, 4, "Files"),
     ];
     if snapshots.len() != expected.len() {
         return Err(bad("AT07 snapshot count"));

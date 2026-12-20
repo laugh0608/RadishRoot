@@ -363,6 +363,99 @@ fn file_mutation_dialogs_share_service_and_delete_requires_current_confirmed_ref
 }
 
 #[test]
+fn diagnostic_export_is_discoverable_and_requires_explicit_overwrite_confirmation() {
+    let (mut disk, layout) = formatted();
+    let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
+    let mut v = view();
+    v.execute_pending(&mut files);
+
+    assert!(v.visible(Focus::DiagnosticExport));
+    v.focus = Focus::NewDirectory;
+    key(&mut v, KeyCode::Tab);
+    assert_eq!(v.focus, Focus::DiagnosticExport);
+    let before = files.operations.iter().count();
+    click(&mut v, Focus::DiagnosticExport, 0);
+    assert_eq!(v.focus, Focus::DialogInput);
+    assert_eq!(files.operations.iter().count(), before);
+    for c in "../outside.json".chars() {
+        v.event(Event::Text(c));
+    }
+    click(&mut v, Focus::DialogConfirm, 0);
+    assert!(matches!(v.dialog, Some(FileDialog::DiagnosticExport)));
+    assert_eq!(v.notice, Notice::InputInvalid);
+    assert_eq!(files.operations.iter().count(), before);
+    click(&mut v, Focus::DialogCancel, 0);
+
+    click(&mut v, Focus::DiagnosticExport, 0);
+    for c in "diagnostics report.json".chars() {
+        v.event(Event::Text(c));
+    }
+    click(&mut v, Focus::DialogConfirm, 0);
+    assert!(v.pending());
+    v.execute_pending(&mut files);
+    settle(&mut v, &mut files);
+    assert!(v.dialog.is_none());
+    assert_eq!(
+        v.results.back().unwrap().line,
+        "diagnose export \"/data/diagnostics report.json\""
+    );
+    assert!(matches!(
+        v.results.back().unwrap().reply.result,
+        Ok(shell::Output::Created(_))
+    ));
+
+    let read = files
+        .execute(
+            &Path::root(),
+            Request::Read {
+                path: "diagnostics report.json",
+                offset: 0,
+                limit: 4096,
+                reference: None,
+            },
+        )
+        .unwrap();
+    let Ok(Output::Read { bytes, .. }) = read.result else {
+        panic!("diagnostic export was not readable");
+    };
+    assert!(core::str::from_utf8(&bytes).unwrap().contains("diagnostic"));
+
+    click(&mut v, Focus::DiagnosticExport, 0);
+    for c in "diagnostics report.json".chars() {
+        v.event(Event::Text(c));
+    }
+    click(&mut v, Focus::DialogConfirm, 0);
+    v.execute_pending(&mut files);
+    assert!(matches!(
+        &v.dialog,
+        Some(FileDialog::DiagnosticOverwrite { path }) if path == "/data/diagnostics report.json"
+    ));
+    let generation = files.generation();
+    click(&mut v, Focus::DialogCancel, 0);
+    assert!(v.dialog.is_none());
+    assert_eq!(files.generation(), generation);
+
+    click(&mut v, Focus::DiagnosticExport, 0);
+    for c in "diagnostics report.json".chars() {
+        v.event(Event::Text(c));
+    }
+    click(&mut v, Focus::DialogConfirm, 0);
+    v.execute_pending(&mut files);
+    assert!(matches!(
+        &v.dialog,
+        Some(FileDialog::DiagnosticOverwrite { path }) if path == "/data/diagnostics report.json"
+    ));
+    click(&mut v, Focus::DialogConfirm, 0);
+    v.execute_pending(&mut files);
+    settle(&mut v, &mut files);
+    assert!(v.dialog.is_none());
+    assert!(matches!(
+        v.results.back().unwrap().reply.result,
+        Ok(shell::Output::Overwritten(_))
+    ));
+}
+
+#[test]
 fn deleting_the_displayed_directory_through_an_alias_leaves_parent_navigation_available() {
     let (mut disk, layout) = with_directories(&["Empty"]);
     let mut files = FileService::new(FatBackend::new(&mut disk, layout), BootId([1; 16])).unwrap();
