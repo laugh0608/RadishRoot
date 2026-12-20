@@ -16,6 +16,7 @@
 | [许可与来源](governance/licensing-and-sources.md) | 原创许可边界、第三方和家族参考材料，含 [T29 Linux Live 来源与许可](governance/licensing-and-sources.md#t29-linux-live-来源与许可) |
 | [ADR 0001](adr/0001-product-and-mvp-boundary.md) | 命名、纵向开发顺序及范围决定的理由与后果 |
 | [ADR 0002](adr/0002-repository-foundation.md) | 通用治理提炼、兄弟项目参考与本项目适配决定 |
+| [ADR 0003](adr/0003-diagnostic-export-candidate-a.md) | 候选 A 首项诊断导出的范围、契约与验收边界 |
 | [Ruleset 启用手册](../.github/rulesets/README.md) | 远端配置顺序、检查来源绑定、读回与失败恢复 |
 | [安全报告](../SECURITY.md)、[行为规范](../CODE_OF_CONDUCT.md) | 私密漏洞报告与协作行为边界 |
 | [2026 年 10 月开发日志](devlogs/2026-10.md) | 10 月完成内容、验证事实和交接记录 |
