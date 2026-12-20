@@ -1631,6 +1631,12 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 
 **人工窗口边界。** 当前提交尝试两次运行 `demo --gui --timeout-secs 600`，运行目录分别为 `target/xtask-48569-1797742344319184000-0/` 和 `target/xtask-50818-1797742440049860000-0/`。宿主 CUA 原生窗口接口未发现新建的 `RadishRoot-QEMU` 窗口，xtask 随后因宿主权限无法回收 QEMU 进程组而以 `reap` 失败结束。两次均未进入人工检查点，不能计作当前候选的 Cocoa 通过证据。此前 `target/xtask-79165-1797737471307705000-0/` 的实体键鼠成功证据仍有效，但对应 `2e57e8f` 文档基线，不能回填为 `9615439` 的同候选人工证据。当前候选自动、安装和交接证据已刷新，M5 仍保持进行中，等待可用的 Cocoa 窗口环境后再补当前提交人工观察。
 
+### 2.74 T32 当前 HEAD 交接包刷新
+
+2026-12-20（Asia/Shanghai），在干净工作树的当前 HEAD `3093a40bf560ee661c4c40f827426b0a05feae7f` 上重新运行 `cargo +nightly-2026-10-13 xtask package --test-boot`。运行目录为 `target/xtask-71634-1797743729939253000-0/`，包内 `manifest.json` 记录 `source.commit=3093a40bf560ee661c4c40f827426b0a05feae7f`、`source.dirty=false`。`SHA256SUMS` 摘要为 `74dd7b9ba09feb73a48ce4f84c44b9eac1e98c7d3b04ab0d413fdd9e90cd2839`，`system.img` 摘要为 `198278de17ccb0cdfb82e24b8a43d4d182ae846b79e75d0585b1e4ad96b08ed8`。交接生成器成功生成 `target/acceptance-3tzf57s0/`，含 `acceptance-report.md` 和 `third-party.tsv`。
+
+本轮只重新生成当前 HEAD 的启动验收包和交接材料。`a150acc`、`3093a40` 均为文档提交，未改变运行时代码。完整 AT01–AT24 自动矩阵、安装后回归和旧交接材料仍绑定 `9615439`，保留在[当前候选自动复核](#273-t32-当前提交候选自动复核与交接刷新)及其运行目录中。本节不把两个提交的包、人工观察或自动报告拼成同一候选结论。当前提交 Cocoa 窗口复验仍因宿主 CUA / QEMU 回收失败未进入检查点。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
