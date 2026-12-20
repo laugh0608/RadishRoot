@@ -41,7 +41,7 @@ const CREATE: &[Checkpoint] = &[
         results: 1,
         details: 0,
         focus: "Input",
-        next: "Enter: write /data/hello.txt again. After AlreadyExists, click Details in the terminal and wait.",
+        next: "Enter: write /data/hello.txt \"hello RadishRoot\" again. After AlreadyExists, click Details in the terminal and wait.",
     },
     Checkpoint {
         name: "demo-conflict-details",

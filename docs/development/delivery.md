@@ -91,7 +91,7 @@ rr_xtask verify-install --installed "${INSTALLED_DISK:?}" --sha256 "${IMAGE_SHA2
 
 安装盘验收使用自动键鼠输入。无窗口开发演示 `rr_xtask demo --timeout-secs 60` 与安装盘的扩展工作流共用操作步骤。人工观察另用 `rr_xtask demo --gui --timeout-secs 300`，按[两窗人工清单](standards.md#t13-cocoa-人工演示入口与清单)等待每个取帧提示。两个开发入口各自新建引导盘和 DATA 副本，不能填作安装盘证据。
 
-1. 在终端输入 `write /data/hello.txt "hello RadishRoot"`。文件区自动刷新，选中 `hello.txt`，打开 `Details` 核对两端操作 ID。再次 `write /data/hello.txt again`，应显示 `AlreadyExists`，原内容不变。
+1. 在终端输入 `write /data/hello.txt "hello RadishRoot"`。文件区自动刷新，选中 `hello.txt`，打开 `Details` 核对两端操作 ID。再次输入完整命令 `write /data/hello.txt "hello RadishRoot"`，应显示 `AlreadyExists`，原内容不变。
 2. 仅[扩展自动工作流](standards.md#t18-自动演示与独立读盘)预置 `archive`，核对新建目录、复制、改名、从结果定位、预览与失效引用。对照离线读回的 `hello.txt` 和 `archive/kept.txt`，两份内容均应为原来的 16 字节。Cocoa 人工流程只新增 `hello.txt`，按提示核对详情、焦点和冲突后关机。
 3. 正常使用 `shutdown`，等待来宾退出和独立读盘。重开后用 `ls /data`、`cat /data/hello.txt` 检查内容。上次启动的操作 ID 应返回 `ForeignBoot`。操作详情以本次启动为界。
 

@@ -1609,6 +1609,18 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 - 本候选 171 次启动，含 164 个不同的系统启动 ID 和 7 次 Linux Live。仅 `t06-no-hpet` 关闭 HPET。328 帧工作台记录同时通过独立像素与损坏像素拒绝检查。265 个容器、来宾进程和私有套接字均已回收。保留候选材料约 9.29 GiB。另计首轮及定向修复后，自动批次合计 218 次启动、343 个工具容器，`target/` 总实占约 46.1 GiB。[§2.70 预验](#270-t32-安装后-at21-入口预验)单列。
 - 本机自动范围未发现未解决的 P0 / P1 或需绕行的 P2。旧候选失败已修复并复验。实体键鼠和窗口观察未执行，未用 M1 人工记录替代。T32 与 M5 尚未作最终通过结论。本轮只核对内部使用材料，未作外部发行、真机或其他宿主验收。
 
+### 2.72 T32 Cocoa 两窗实体键鼠复验
+
+2026-12-20（Asia/Shanghai），在当前 `dev` 文档基线 `2e57e8f5f053fb3c0276ababcff04a3ed369d96c` 上执行 `cargo +nightly-2026-10-13 xtask demo --gui --timeout-secs 600`。运行前 `git status --short --branch -uall` 干净，`git diff --name-status ecae002 HEAD` 仅含文档。自动批次的实际内核候选仍为 `ecae002`，本轮只是文档提交后的人工窗口复验，未接入安装盘。构建出的普通 release 内核 SHA-256 为 `3a1fa5fdb211e9be7da1651a83fb1df2ea36333d5ad0c4ffe49c1a277724281e`。
+
+**运行与检查点。** 成功运行目录为 `target/xtask-79165-1797737471307705000-0/`，`steps.txt` 末尾为 `result=success (scope recorded by action)`。首窗启动 ID 为 `d566b17f0d511c165298aed733f76492`，次窗启动 ID 为 `38a508a42d46ba3edce848799bb1aa47`。首窗由实体键盘输入完整的 `write /data/hello.txt "hello RadishRoot"`，文件列表出现 16 字节 `hello.txt`，写回阶段显示 `SUCCEEDED` 和 `All writeback stages confirmed.`。实体鼠标打开文件区详情，核对原写入 ID 和 `Persistence: confirmed`，Tab 将焦点移到 `Up`，Shift+Tab 返回 `Close` 后 Enter 关闭详情。再次输入同一完整命令，终端返回 `AlreadyExists`、`Last completed: Mount` 与 `Cause: Fat(AlreadyExists)`，实体鼠标打开冲突详情，Esc 关闭后以 `shutdown` 正常关机。
+
+次窗以只读方式打开同一 DATA。实体键盘执行 `ls /data` 与 `cat /data/hello.txt`，独立画面显示 16 字节文本 `hello RadishRoot` 及十六进制 `68656c6c6f20526164697368526f6f74`。宿主预填 `explain d566b17f0d511c165298aed733f76492`，实体键盘用 Shift 产生冒号并追加 `3` 后回车，串口返回 `ForeignBoot`。最后执行 `shutdown`，两窗均自然退出，QMP 记录 `power_exit=natural qmp_guest_reason=verified`。
+
+**独立读盘与留存。** `fat_independent=pass paths=2 bytes=exact fsck_exit=0`，次窗只读重开保持 `readonly_reopen=unchanged`。首窗五份人工检查点帧和次窗四份检查点帧、对应 `.steps`、串口、QMP、VARS、DATA 与独立 FAT 输出均留在上述运行目录。QMP / COM 私有套接字由 xtask 移除，子进程退出码均为 0。此前三次尝试分别因 CUA 合成引号、坐标点击未进入 guest 和超时停止，均保留在 `target/xtask-48645-1797735473566045000-0/`、`target/xtask-51617-1797735605612639000-0/`、`target/xtask-57558-1797735997653395000-0/`，不计入通过结论。
+
+**边界。** 本轮证明了当前候选的实体键盘、实体鼠标、焦点切换、冲突拒绝、只读重开、旧操作隔离及正常关机路径。它不替代 AT01–AT24 自动矩阵、安装后循环、真实硬件、其他宿主或外发发布审查。人工运行之后发现交接手册和运行提示把第二次写入简写成无 payload 命令，实际解析器要求完整 payload，已在本批同步修正 `xtask/src/vm_workbench/demo/manual.rs`、`docs/development/standards.md` 与 `docs/development/delivery.md`，并需对该文本改动做本地静态复核。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
