@@ -1629,13 +1629,27 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 
 **安装与失败矩阵。** 当前包完成新建专用盘安装，运行目录为 `target/xtask-17389-1797741507096427000-0/`，返回 `installed=... sha256=477717...`。移除介质后的独立启动和工作流在 `target/xtask-18490-1797741602873591000-0/` 通过。开发盘 `target/xtask-9795-1797741326253603000-0/` 与安装盘 `target/xtask-27652-1797741701570405000-0/` 均完成 20 次正常关机及隔离中断。`source-as-target`、`nonempty`、`wrong-size`、`bad-source` 和 `interrupt` 五项安装用例分别保留在 `target/xtask-32660-1797741859491583000-0/`、`target/xtask-33172-1797741877902088000-0/`、`target/xtask-34464-1797741952360491000-0/`、`target/xtask-35046-1797741967580362000-0/` 和 `target/xtask-32659-1797742009478318000-0/`，均得到预期失败。中断后重新安装目录为 `target/xtask-37758-1797742084731323000-0/`，重装后的独立启动在 `target/xtask-39029-1797742185122630000-0/` 通过。
 
-**人工窗口边界。** 当前提交尝试两次运行 `demo --gui --timeout-secs 600`，运行目录分别为 `target/xtask-48569-1797742344319184000-0/` 和 `target/xtask-50818-1797742440049860000-0/`。宿主 CUA 原生窗口接口未发现新建的 `RadishRoot-QEMU` 窗口，xtask 随后因宿主权限无法回收 QEMU 进程组而以 `reap` 失败结束。两次均未进入人工检查点，不能计作当前候选的 Cocoa 通过证据。此前 `target/xtask-79165-1797737471307705000-0/` 的实体键鼠成功证据仍有效，但对应 `2e57e8f` 文档基线，不能回填为 `9615439` 的同候选人工证据。当前候选自动、安装和交接证据已刷新，M5 仍保持进行中，等待可用的 Cocoa 窗口环境后再补当前提交人工观察。
+**人工窗口边界。** 当前提交在材料生成时尝试两次运行 `demo --gui --timeout-secs 600`，运行目录分别为 `target/xtask-48569-1797742344319184000-0/` 和 `target/xtask-50818-1797742440049860000-0/`。宿主 CUA 原生窗口接口未发现新建的 `RadishRoot-QEMU` 窗口，xtask 随后因宿主权限无法回收 QEMU 进程组而以 `reap` 失败结束。两次均未进入人工检查点，不能计作当前候选的 Cocoa 通过证据。此前 `target/xtask-79165-1797737471307705000-0/` 的实体键鼠成功证据仍有效，但对应 `2e57e8f` 文档基线，不能回填为 `9615439` 的同候选人工证据。后续人工输入续做见[第 2.75 节](#275-t32-当前候选-cocoa-原生窗口复验续做)。
 
 ### 2.74 T32 当前候选交接包刷新
 
 2026-12-20（Asia/Shanghai），在干净工作树的候选 `3093a40bf560ee661c4c40f827426b0a05feae7f` 上运行 `cargo +nightly-2026-10-13 xtask package --test-boot`。运行目录为 `target/xtask-71634-1797743729939253000-0/`，包内 `manifest.json` 记录 `source.commit=3093a40bf560ee661c4c40f827426b0a05feae7f`、`source.dirty=false`。`SHA256SUMS` 摘要为 `74dd7b9ba09feb73a48ce4f84c44b9eac1e98c7d3b04ab0d413fdd9e90cd2839`，`system.img` 摘要为 `198278de17ccb0cdfb82e24b8a43d4d182ae846b79e75d0585b1e4ad96b08ed8`。交接生成器成功生成 `target/acceptance-3tzf57s0/`，含 `acceptance-report.md` 和 `third-party.tsv`。
 
-本轮只重新生成候选 `3093a40` 的启动验收包和交接材料。`a150acc`、`3093a40` 未改变运行时代码，后续 `d2c30d6` 只记录本节材料。完整 AT01–AT24 自动矩阵、安装后回归和旧交接材料仍绑定 `9615439`，保留在[当前候选自动复核](#273-t32-当前提交候选自动复核与交接刷新)及其运行目录中。本节不把两个候选的包、人工观察或自动报告拼成同一候选结论。当前提交 Cocoa 窗口复验仍因宿主 CUA / QEMU 回收失败未进入检查点。
+本轮只重新生成候选 `3093a40` 的启动验收包和交接材料。`a150acc`、`3093a40` 未改变运行时代码，后续 `d2c30d6` 只记录本节材料。完整 AT01–AT24 自动矩阵、安装后回归和旧交接材料仍绑定 `9615439`，保留在[当前候选自动复核](#273-t32-当前提交候选自动复核与交接刷新)及其运行目录中。本节不把两个候选的包、人工观察或自动报告拼成同一候选结论。本节生成时当前提交 Cocoa 窗口仍未进入检查点，后续同候选实体输入证据见[第 2.75 节](#275-t32-当前候选-cocoa-原生窗口复验续做)。
+
+### 2.75 T32 当前候选 Cocoa 原生窗口复验续做
+
+2026-12-20（Asia/Shanghai），为保持自动矩阵和人工窗口的候选身份，在隔离临时副本 `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/` 固定到 `961543931378544e38516786f8e68750ca58dca5` 运行 `cargo +nightly-2026-10-13 xtask demo --gui --timeout-secs 600`。副本通过 `work` 符号链接复用既有本地资源，未改动工作区候选文件。
+
+**首轮。** `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-35637-1797749101962052000-0/` 中 QEMU Cocoa 窗口实际出现。坐标点击后尝试释放鼠标的组合键被 guest 接收为输入，串口先记录 `RR:T10:STEP reset`，随后状态变为 `InputUnavailable`。运行器经任务私有 QMP 结束进程，末尾为 `result=failure kind=qmp exit=1 detail=missing or wrong guest SHUTDOWN event`。该轮没有进入人工检查点，不能计为 Cocoa 通过。
+
+**第二轮。** `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-42623-1797749347635531000-0/` 中 QEMU Cocoa 窗口正常显示工作台，普通字符、坐标点击和鼠标按钮事件均能到达 guest。尝试 `shift+r`、`shift+apostrophe` 和 `Caps_Lock` 后，输入轨迹仍为无 Shift 修饰位的 `key other ... 0`，大写字母退化为小写，未产生人工清单要求的 `text 34` 双引号 Shift 证据。无法输入精确的 `write /data/hello.txt "hello RadishRoot"`，因此未提交命令、未进入 `demo-automatic-file` 检查点。运行器最终以 `result=failure kind=timeout exit=124` 在 600017 ms 后停止 QEMU，未产生 guest 正常关机事件。
+
+**实体输入续做。** 在用户接管实体键盘后，运行 `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-54377-1797750242605482000-0/` 完成了首窗全部人工动作，但因重复打开原写入 `Details`，记录包含 3 次详情而合同要求总计 2 次，运行器以 `demo conflict lost refusal, original ID or side effects` 拒绝该轮。该轮揭示的是操作次数问题，不改变产品路径结论。
+
+随后在同一隔离副本、同一候选上重跑，运行目录为 `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-58060-1797750569490371000-0/`。实体键盘和鼠标完成首窗精确写入、原写入详情、Tab 聚焦 `Up`、Shift+Tab 后 Enter 关闭、`AlreadyExists` 冲突及冲突详情。第二窗用同一 DATA 只读重开，列表显示 `hello.txt`，`cat /data/hello.txt` 读回 16 字节 `hello RadishRoot`，实体键盘追加 `:3` 查询当前启动的旧操作并得到 `Operation belongs to a different boot.`，随后正常关机。运行器最终报告 `result=success`，并通过 `independent FAT` 精确读回、`readonly_reopen=unchanged` 和 `power_exit=natural qmp_guest_reason=verified`。首窗五份、次窗四份检查点的 `.steps`、PPM、串口、QMP、DATA 和独立读盘输出均已保留在该目录。
+
+**结论与边界。** 当前候选 `9615439` 的 Cocoa 原生窗口人工检查点、两窗独立读盘和同一 DATA 只读重开已通过，候选身份与自动矩阵保持一致。旧基线 `2e57e8f` 的实体键鼠证据仍单列，不能与本轮拼接。该证据不替代 AT01–AT24 自动矩阵、安装后循环、真实硬件、其他宿主或外发发布审查，M5 继续等待最终交付审查。
 
 ## 3. 安装影响与清理边界
 
