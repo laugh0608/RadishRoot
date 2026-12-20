@@ -258,6 +258,8 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 按 [AT07 工作台复验契约](../mvp-plan.md#t13-at07-工作台交互复验) 单次启动无窗口 QEMU。使用一张只读专用盘，采集双面板、终端铺满、操作详情、文件区铺满、键盘刷新和恢复双面板六帧。QMP 发送鼠标和 Tab / Enter 事件，guest 核对实际接收与焦点。核对只读错误及同一操作的详情，使用 guest 输入记录在宿主重放并逐像素对照，再独立核对关键像素、stride 和格式。启动前后比较整盘摘要。额度单独确认，运行无需实体键鼠。
 
+候选 A A2 另以 `xtask test --vm --workbench-layout --timeout-secs 600` 验证 `Export` / `DiagnosticExport` 入口、Tab / Enter、路径对话框与卷外路径前置拒绝。完整写回、结构化回复核对和独立 FAT / JSON 读回仍按 [ADR 0004](../adr/0004-diagnostic-workbench-action-candidate-a2.md) 待补。
+
 ### T13 M1 空闲输入与内存测量入口
 
 ```bash

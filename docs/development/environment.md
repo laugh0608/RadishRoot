@@ -1708,6 +1708,18 @@ env RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --diagnostic
 
 这些是可发现性和恢复引导的受控观察项，不是用户满意度结论。A2 暂冻结为待确认的“工作台可发现诊断导出动作”候选，是否实现要等真实项目工作流反馈后决定。候选范围只复用现有 Shell / FileService，暂不加入第二套导出协议，也不扩展中文输入、回收站、版本或候选 B / C。
 
+### 2.80 候选 A A2 工作台动作入口与前置拒绝复验
+
+2026-12-20（Asia/Shanghai），在 A2 本地主机回归完成后执行固定 QEMU / TCG 工作台布局复验：
+
+```sh
+env RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-layout --timeout-secs 600
+```
+
+最终成功运行目录为 `target/xtask-17517-1797767955477529000-0/`。运行环境为 QEMU 11.1.2、x86_64、TCG、1 vCPU、512 MiB、`-nic none`，DATA 盘按本项只读边界检查。AT07 通过 Tab 到达 `DiagnosticExport`，打开路径对话框，输入 `../outside.json` 后在服务操作前得到 `InputInvalid`，随后退出对话框并回到双面板布局。步骤记录为 `at07_workbench=pass keyboard_pointer=verified host_pixels=exact independent_pixels=pass disk_sha256=unchanged`。
+
+本节只证明工作台动作可发现、路径对话框可达和卷外路径在服务前拒绝。运行器在既定终点停止来宾，不能据此宣称正常关机或 A2 可写导出。A2 可写来宾导出成功、冲突、取消、显式覆盖，结构化回复核对以及独立 FAT / JSON 读回和 DATA 外边界核对仍待下一轮完成。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |
