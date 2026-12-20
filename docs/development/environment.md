@@ -1649,7 +1649,17 @@ T27 达到本地验收门槛，M4 本地收口。FR01 的安装部署及 FR12 �
 
 随后在同一隔离副本、同一候选上重跑，运行目录为 `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-58060-1797750569490371000-0/`。实体键盘和鼠标完成首窗精确写入、原写入详情、Tab 聚焦 `Up`、Shift+Tab 后 Enter 关闭、`AlreadyExists` 冲突及冲突详情。第二窗用同一 DATA 只读重开，列表显示 `hello.txt`，`cat /data/hello.txt` 读回 16 字节 `hello RadishRoot`，实体键盘追加 `:3` 查询当前启动的旧操作并得到 `Operation belongs to a different boot.`，随后正常关机。运行器最终报告 `result=success`，并通过 `independent FAT` 精确读回、`readonly_reopen=unchanged` 和 `power_exit=natural qmp_guest_reason=verified`。首窗五份、次窗四份检查点的 `.steps`、PPM、串口、QMP、DATA 和独立读盘输出均已保留在该目录。
 
-**结论与边界。** 当前候选 `9615439` 的 Cocoa 原生窗口人工检查点、两窗独立读盘和同一 DATA 只读重开已通过，候选身份与自动矩阵保持一致。旧基线 `2e57e8f` 的实体键鼠证据仍单列，不能与本轮拼接。该证据不替代 AT01–AT24 自动矩阵、安装后循环、真实硬件、其他宿主或外发发布审查，M5 继续等待最终交付审查。
+**结论与边界。** 当前候选 `9615439` 的 Cocoa 原生窗口人工检查点、两窗独立读盘和同一 DATA 只读重开已通过，候选身份与自动矩阵保持一致。旧基线 `2e57e8f` 的实体键鼠证据仍单列，不能与本轮拼接。该证据不替代 AT01–AT24 自动矩阵、安装后循环、真实硬件、其他宿主或外发发布审查，最终审查结论见第 2.76 节。
+
+### 2.76 T32 当前候选最终交付审查
+
+2026-12-20（Asia/Shanghai），在候选 `961543931378544e38516786f8e68750ca58dca5` 的自动、安装、失败矩阵、安装后 AT21 和 Cocoa 原生窗口证据齐备后，按 [T32 契约](../mvp-plan.md#t32-完整候选端到端复验与交付审查)逐项完成最终交付审查。填写后的候选报告副本保存在 `target/acceptance-b0c74x4e-final/acceptance-report.md`，原始交接表 `target/acceptance-b0c74x4e/acceptance-report.md` 保持空白，未被覆盖。
+
+**逐项结论。** AT01–AT24 共 24 项均有候选绑定的通过证据。自动证据引用第 2.73 节的当前候选运行目录，安装与失败用例引用同节的专用目录，安装后 AT21 同时覆盖开发盘和安装盘的 20 轮正常关机与隔离中断，人工项引用第 2.75 节的实体键鼠运行目录 `/private/tmp/radishroot-cocoa-9615439-rass3K/repo/target/xtask-58060-1797750569490371000-0/`。报告逐项保留 AT 编号、FR 关联、证据入口和结论，不把旧基线 `2e57e8f` 或候选 `3093a40` 的材料并入本候选。
+
+**人工与失败边界。** 首轮实体输入因重复打开 `Details` 超出清单合同而被运行器拒绝，已在报告中记录且不计入通过结论。随后同一候选的重跑完成精确写入、原写入详情、焦点切换、`AlreadyExists` 冲突、冲突详情、只读重开、16 字节独立 FAT 读回、当前启动隔离查询和自然关机，运行器报告 `result=success`、`independent_FAT=exact`、`readonly_reopen=unchanged`。未发现未解决的 P0 / P1。
+
+**最终结论。** T32 当前候选本地最终交付审查通过，M5 本地验收条件满足。该结论覆盖固定 QEMU / TCG 环境、安装和候选报告中的验证范围，不扩展为真实硬件、其他宿主、远端 CI、合并、推送、发布或部署结论。对外动作仍需单独授权。
 
 ## 3. 安装影响与清理边界
 
