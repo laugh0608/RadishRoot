@@ -1675,6 +1675,29 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-
 
 **范围与限制。** 本节只证明 A1 新建、冲突、显式覆盖、关注操作、快照不含文件正文、独立 FAT / JSON 和 DATA 外不变的主路径。QEMU 运行器在终端成功后按 shell-only 既有策略回收来宾，不能据此宣称 guest 正常关机。非法路径、只读、离线、资源上限、历史淘汰、写回失败矩阵和专用工作台按钮尚未在本节验证。该次也不是 T32 历史 77 次基础套件的重跑，不扩展为真实硬件、其他宿主、远端 CI、合并、推送、发布或部署结论。
 
+### 2.78 候选 A A1 诊断导出失败矩阵真实复核
+
+2026-12-20（Asia/Shanghai），在主路径复核后执行 A1 六类失败矩阵：
+
+```sh
+env RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --diagnostic-failures
+```
+
+最终成功运行目录为 `target/xtask-59783-1797765152295942000-0/`。固定 QEMU 11.1.2、x86_64、TCG、1 vCPU、512 MiB、`-nic none`，每个场景使用任务专用 DATA 副本。运行器对来宾串口协议、独立 FAT 工具、JSON 回复和副本前后摘要分别验收，六个场景均返回 `validation=pass`：
+
+| 场景 | 来宾失败事实 | 独立盘面证据 |
+| --- | --- | --- |
+| 非法路径 | `InvalidPath` / `Validate`，没有 backend 写入 | 目录保持 seed 文件，`paths` 与 `fsck.fat -n` 均成功，未出现 `report.json` |
+| 只读 | `ReadOnly` / `Validate`，没有 backend 写入 | 只读副本保持 seed 文件，FAT 检查成功，未出现 `report.json` |
+| 离线 | `Corrupt` / `Mount`，卷状态为 `Offline` | `mdir` 与 `fsck.fat -n` 均非零，未把损坏卷当成可读成功 |
+| 资源上限 | 快照在导出写入前返回 `ResourceLimit` | guest 预填 160 条非法操作且 `disk_writes=0`，单条导出命令失败，DATA 摘要不变 |
+| 历史淘汰 | 快照在导出写入前返回 `ResourceLimit`，随后 `operations` 保留 256 条记录并报告淘汰 | guest 预填 257 条非法操作且 `disk_writes=0`，导出与查询均无磁盘写入，DATA 摘要不变 |
+| 写回失败 | `Io` / `FileSync`，`created=true`、`written_bytes=980`、`persistence_confirmed=false` | `write-failure.json` 目录项保留部分写入，`report.json` 不存在，`fsck.fat -n` 非零；该损坏结果按失败事实记录，不伪报导出成功 |
+
+资源上限和历史淘汰使用 guest 内预填的有限非法操作夹具，避免把串口逐条回放耗时误计为产品行为，同时仍由真实 `FileService` 记录、诊断快照和 FAT 工具复核。前五类拒绝场景的 DATA 副本摘要保持不变，写回失败只允许预期的部分写入变化；所有场景均核对 DATA 外区域未改变。矩阵证据只覆盖固定 QEMU / TCG、独立 FAT 与结构化 JSON 回复验证和任务专用虚拟盘，不扩展为真实硬件、其他宿主或发布结论。
+
+宿主静态与回归门禁在本轮前后均通过：`python3 scripts/check-repo.py`、23 项脚本测试、`cargo +nightly-2026-10-13 xtask check`、63 项 xtask 宿主测试及 146 项 kernel 测试通过，1 项既有 AT06 测试按契约忽略。未执行推送、合并、远端 CI、发布或部署。
+
 ## 3. 安装影响与清理边界
 
 | 动作 | 写入与资源影响 | 恢复 / 清理方式 |

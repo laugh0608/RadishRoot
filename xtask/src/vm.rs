@@ -134,6 +134,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
                     | Action::TestLinkVm
                     | Action::TestPowerVm
                     | Action::TestPowerCases(_)
+                    | Action::TestDiagnosticVm
                     | Action::TestShellEquivalence { vm: true }
             ),
     )?;
@@ -160,11 +161,20 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     let need_host_view = !shell_equivalence
         && !matches!(
             action,
-            Action::TestStorageVm | Action::TestFatVm | Action::TestServiceVm | Action::TestShellVm
+            Action::TestStorageVm
+                | Action::TestFatVm
+                | Action::TestServiceVm
+                | Action::TestShellVm
+                | Action::TestDiagnosticVm
         );
     let machine = machine(context, runner, &manifest, need_host_view)?;
     if shell_equivalence {
         return crate::vm_shell::at06::execute(context, runner, &manifest, &machine, &disk);
+    }
+    if *action == Action::TestDiagnosticVm {
+        return crate::vm_shell::execute_diagnostic_failures(
+            context, runner, &manifest, &machine, &kernel, &disk,
+        );
     }
     if *action == Action::TestWorkbenchEquivalence {
         return crate::vm_workbench::at06::execute(context, runner, &manifest, &machine, &disk);
@@ -297,9 +307,11 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     }
     let repetitions = match action {
         Action::TestVm => 10,
-        Action::TestStorageVm | Action::TestFatVm | Action::TestServiceVm | Action::TestShellVm => {
-            0
-        }
+        Action::TestStorageVm
+        | Action::TestFatVm
+        | Action::TestServiceVm
+        | Action::TestShellVm
+        | Action::TestDiagnosticVm => 0,
         _ => 1,
     };
     for number in 1..=repetitions {
@@ -327,6 +339,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             | Action::TestFatVm
             | Action::TestServiceVm
             | Action::TestShellVm
+            | Action::TestDiagnosticVm
             | Action::TestRuntimeVm
             | Action::TestGraphicsVm
     ) {
@@ -346,6 +359,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
                     | Action::TestFatVm
                     | Action::TestServiceVm
                     | Action::TestShellVm
+                    | Action::TestDiagnosticVm
                     | Action::TestRuntimeVm
                     | Action::TestGraphicsVm
             ) {

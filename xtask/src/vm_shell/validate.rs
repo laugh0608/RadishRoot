@@ -145,6 +145,9 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
         .filter_map(|l| l.strip_prefix("RR:CONSOLE:REPLY "))
         .map(|s| serde_json::from_str::<Value>(s).map_err(|_| bad("reply JSON")))
         .collect::<Result<Vec<_>>>()?;
+    if mode.starts_with("t09-diagnostic-") {
+        return validate_diagnostic_failure(s, mode, id, &replies, &stop);
+    }
     let expected_ops: &[u64] = match mode {
         "t09-write" => &[0, 1, 0, 0, 2, 3, 4, 5, 0, 0, 0, 6, 7, 8, 9, 0, 0, 10, 11, 0],
         "t09-diagnostic" => &[1, 2, 3, 4, 5, 0],
@@ -341,6 +344,170 @@ pub fn validate(s: &str, mode: &str, id: [u8; 16]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn validate_diagnostic_failure(
+    s: &str,
+    mode: &str,
+    id: [u8; 16],
+    replies: &[Value],
+    stop: &std::collections::BTreeMap<&str, &str>,
+) -> Result<()> {
+    let prefix = format!("{:032x}:", u128::from_be_bytes(id));
+    let check_reply = |index: usize, operation: Option<u64>| -> Result<()> {
+        let reply = replies
+            .get(index)
+            .ok_or_else(|| bad("diagnostic reply index"))?;
+        require(
+            reply["schema"] == "radishroot.command.v1" && reply["command_id"] == index + 1,
+            "diagnostic reply schema/id",
+        )?;
+        match operation {
+            Some(sequence) => require(
+                reply["operation_id"] == format!("{prefix}{sequence}"),
+                "diagnostic operation id",
+            ),
+            None => require(
+                reply["operation_id"].is_null(),
+                "diagnostic absent operation id",
+            ),
+        }
+    };
+    match mode {
+        "t09-diagnostic-invalid-path"
+        | "t09-diagnostic-readonly"
+        | "t09-diagnostic-offline"
+        | "t09-diagnostic-write-failure" => {
+            require(replies.len() == 3, "diagnostic failure reply count")?;
+            check_reply(0, Some(1))?;
+            check_reply(1, None)?;
+            check_reply(2, None)?;
+            let (code, stage) = match mode {
+                "t09-diagnostic-invalid-path" => ("InvalidPath", "Validate"),
+                "t09-diagnostic-readonly" => ("ReadOnly", "Validate"),
+                "t09-diagnostic-offline" => ("Corrupt", "Mount"),
+                _ => ("Io", "FileSync"),
+            };
+            error(&replies[0], code, stage)?;
+            let ops = replies[2]["output"]["records"]
+                .as_array()
+                .ok_or_else(|| bad("diagnostic failure operations"))?;
+            require(
+                replies[2]["output"]["kind"] == "operations"
+                    && ops.len() == 1
+                    && replies[2]["output"]["evicted"] == 0,
+                "diagnostic failure operation snapshot",
+            )?;
+            explanation(&replies[1], &ops[0])?;
+            require(
+                ops[0]["error"] == replies[0]["error"]["detail"]
+                    && ops[0]["stage"] == stage
+                    && ops[0]["status"] == "Failed",
+                "diagnostic failure record",
+            )?;
+            let effect = &ops[0]["partial_effect"];
+            if mode == "t09-diagnostic-write-failure" {
+                require(
+                    effect["created"] == true
+                        && effect["written_bytes"].as_u64().is_some_and(|n| n > 0)
+                        && effect["may_have_changed"] == true
+                        && effect["persistence_confirmed"] == false,
+                    "diagnostic write failure partial effect",
+                )?;
+            } else {
+                require(
+                    effect["created"] == false
+                        && effect["written_bytes"] == 0
+                        && effect["may_have_changed"] == false
+                        && effect["persistence_confirmed"] == false,
+                    "diagnostic rejection has no side effect",
+                )?;
+            }
+            let (records, generation, state) = if mode == "t09-diagnostic-write-failure" {
+                (1, 1, "Offline")
+            } else if mode == "t09-diagnostic-offline" {
+                (1, 0, "Offline")
+            } else {
+                (1, 0, "Unchecked")
+            };
+            let result = fields(one(s, "RR:T09:RESULT ")?)?;
+            require(
+                number(&result, "commands")? == 3
+                    && number(&result, "records")? == records
+                    && number(&result, "generation")? == generation
+                    && number(&result, "changes")? == generation
+                    && result.get("state") == Some(&state),
+                "diagnostic failure service summary",
+            )?;
+            require(
+                if mode == "t09-diagnostic-write-failure" {
+                    number(stop, "flushes")? > 0
+                } else {
+                    true
+                },
+                "diagnostic failure stop evidence",
+            )
+        }
+        "t09-diagnostic-budget" => {
+            require(replies.len() == 1, "diagnostic budget reply count")?;
+            check_reply(0, None)?;
+            require(
+                replies[0]["ok"] == false && replies[0]["error"]["kind"] == "ResourceLimit",
+                "diagnostic budget rejection",
+            )?;
+            let fixture = fields(one(s, "RR:T09:FIXTURE ")?)?;
+            require(
+                number(&fixture, "invalid_operations")? == 160
+                    && number(&fixture, "disk_writes")? == 0,
+                "diagnostic budget fixture",
+            )?;
+            let result = fields(one(s, "RR:T09:RESULT ")?)?;
+            require(
+                number(&result, "commands")? == 1
+                    && number(&result, "records")? == 160
+                    && number(&result, "generation")? == 0
+                    && number(&result, "changes")? == 0
+                    && result.get("state") == Some(&"Unchecked"),
+                "diagnostic budget service summary",
+            )
+        }
+        "t09-diagnostic-eviction" => {
+            require(replies.len() == 2, "diagnostic eviction reply count")?;
+            check_reply(0, None)?;
+            require(
+                replies[0]["ok"] == false && replies[0]["error"]["kind"] == "ResourceLimit",
+                "diagnostic eviction rejection",
+            )?;
+            check_reply(1, None)?;
+            let records = replies[1]["output"]["records"]
+                .as_array()
+                .ok_or_else(|| bad("diagnostic eviction records"))?;
+            require(
+                replies[1]["output"]["kind"] == "operations"
+                    && records.len() == 256
+                    && replies[1]["output"]["evicted"]
+                        .as_u64()
+                        .is_some_and(|n| n >= 1),
+                "diagnostic eviction operation snapshot",
+            )?;
+            let fixture = fields(one(s, "RR:T09:FIXTURE ")?)?;
+            require(
+                number(&fixture, "invalid_operations")? == 257
+                    && number(&fixture, "disk_writes")? == 0,
+                "diagnostic eviction fixture",
+            )?;
+            let result = fields(one(s, "RR:T09:RESULT ")?)?;
+            require(
+                number(&result, "commands")? == 2
+                    && number(&result, "records")? == 256
+                    && number(&result, "generation")? == 0
+                    && number(&result, "changes")? == 0
+                    && result.get("state") == Some(&"Unchecked"),
+                "diagnostic eviction service summary",
+            )
+        }
+        _ => Err(bad("unknown diagnostic failure mode")),
+    }
 }
 
 #[cfg(test)]

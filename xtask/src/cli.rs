@@ -33,6 +33,7 @@ pub enum Action {
     TestFatVm,
     TestServiceVm,
     TestShellVm,
+    TestDiagnosticVm,
     TestShellEquivalence {
         vm: bool,
     },
@@ -161,6 +162,7 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["test", "--vm", "--fat-only"] => Action::TestFatVm,
         ["test", "--vm", "--service-only"] => Action::TestServiceVm,
         ["test", "--vm", "--shell-only"] => Action::TestShellVm,
+        ["test", "--vm", "--diagnostic-failures"] => Action::TestDiagnosticVm,
         ["test", target @ ("--host" | "--vm"), "--shell-equivalence"] => {
             Action::TestShellEquivalence {
                 vm: *target == "--vm",
