@@ -65,6 +65,10 @@ pub enum Action {
         gui: bool,
         disk: Option<std::path::PathBuf>,
     },
+    Prune {
+        keep: usize,
+        dry_run: bool,
+    },
 }
 #[derive(Debug)]
 pub struct Options {
@@ -220,9 +224,37 @@ pub fn parse(args: &[String]) -> Result<Options> {
                 fresh: args.len() == 4,
             }
         }
+        ["prune", rest @ ..] => {
+            let mut keep = 5usize;
+            let mut dry_run = false;
+            let mut seen_keep = false;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--dry-run" if !dry_run => {
+                        dry_run = true;
+                        i += 1;
+                    }
+                    "--keep" if !seen_keep => {
+                        let Some(val) = rest.get(i + 1) else {
+                            return Err(Error::usage("--keep requires 0..=1000"));
+                        };
+                        keep = val
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|n| *n <= 1000)
+                            .ok_or_else(|| Error::usage("--keep requires 0..=1000"))?;
+                        seen_keep = true;
+                        i += 2;
+                    }
+                    _ => return Err(Error::usage("prune accepts [--keep N] [--dry-run]")),
+                }
+            }
+            Action::Prune { keep, dry_run }
+        }
         _ => {
             return Err(Error::usage(
-                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | verify-install (--package DIR | --installed RUN/target.raw) --sha256 HEX | demo [--gui] | help",
+                "expected check | build --profile dev|release [--fresh] | test --host | image | package [--test-boot] | verify-install (--package DIR | --installed RUN/target.raw) --sha256 HEX | demo [--gui] | prune [--keep N] [--dry-run] | help",
             ));
         }
     };
@@ -422,5 +454,27 @@ mod tests {
             .exit,
             2
         );
+        assert_eq!(
+            parse(&args("prune")).unwrap().action,
+            Action::Prune {
+                keep: 5,
+                dry_run: false
+            }
+        );
+        assert_eq!(
+            parse(&args("prune --keep 3 --dry-run")).unwrap().action,
+            Action::Prune {
+                keep: 3,
+                dry_run: true
+            }
+        );
+        for bad in [
+            "prune --keep",
+            "prune --keep 1001",
+            "prune --dry-run --dry-run",
+            "prune --keep 1 --keep 2",
+        ] {
+            assert_eq!(parse(&args(bad)).unwrap_err().exit, 2, "{bad}");
+        }
     }
 }
