@@ -55,6 +55,34 @@ class RepositoryChecks(unittest.TestCase):
         (self.root / 'SECURITY.md').unlink()
         self.assertTrue(any('missing required file' in e for e in self.errors()))
 
+    def test_docs_standards_and_frontmatter_rules(self):
+        (self.root / 'docs/legacy-no-frontmatter.md').write_text('# Legacy\n\n---\n\nBody.\n')
+        (self.root / 'docs/unclosed-frontmatter.md').write_text('---\nmaintenance: invalid\n')
+        (self.root / 'docs/valid-frontmatter.md').write_text(
+            '---\nmaintenance: living\nstatus: partial\nstatusNote: waiting on review\nauthority: reference\n---\n\n# Valid\n'
+        )
+        (self.root / 'non-docs-frontmatter.md').write_text('---\nmaintenance: invalid\n---\n\n# Ignored outside docs\n')
+        self.assertEqual(self.errors(), [])
+
+        invalid_cases = (
+            ('---\nmaintenance: draft\n---\n\n# Bad\n', 'invalid frontmatter maintenance'),
+            ('---\nstatus: pending\n---\n\n# Bad\n', 'invalid frontmatter status'),
+            ('---\nstatus: partial\n---\n\n# Bad\n', 'requires a non-empty statusNote'),
+            ('---\nstatus: blocked\nstatusNote: ""\n---\n\n# Bad\n', 'requires a non-empty statusNote'),
+            ('---\nstatusNote: orphan note\n---\n\n# Bad\n', 'statusNote requires status'),
+            ('---\nstatus: open\nstatusNote: ""\n---\n\n# Bad\n', 'statusNote must not be empty'),
+            ('---\nauthority: official\n---\n\n# Bad\n', 'invalid frontmatter authority'),
+        )
+        for content, expected in invalid_cases:
+            with self.subTest(expected=expected, content=content):
+                (self.root / 'docs/bad-frontmatter.md').write_text(content)
+                errors = self.errors()
+                self.assertTrue(any(expected in e for e in errors), errors)
+
+        (self.root / 'docs/bad-frontmatter.md').unlink()
+        (self.root / 'docs/STANDARDS.md').unlink()
+        self.assertIn('missing required file: docs/STANDARDS.md', self.errors())
+
     def test_root_entry_drift(self):
         with (self.root / 'CLAUDE.md').open('a') as f:
             f.write('\nDrift\n')

@@ -17,7 +17,7 @@ MAX_AGENTS_BYTES = 20480
 REQUIRED = (
     'AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'SECURITY.md',
     'CODE_OF_CONDUCT.md', '.editorconfig', '.gitattributes', '.gitignore',
-    'docs/README.md', 'docs/status/current.md', 'docs/product-plan.md',
+    'docs/README.md', 'docs/STANDARDS.md', 'docs/status/current.md', 'docs/product-plan.md',
     'docs/mvp-plan.md', 'docs/development/standards.md',
     'docs/architecture/architecture-map.html', 'scripts/sync-architecture-map.py',
     'docs/governance/agent-collaboration.md',
@@ -35,6 +35,9 @@ REQUIRED = (
 )
 BINARY = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.woff2', '.zip'}
 COMMIT = re.compile(r'^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([\w./-]+\))?!?: \S.*$')
+VALID_FRONTMATTER_MAINTENANCE = {'frozen', 'living', 'normative'}
+VALID_FRONTMATTER_STATUS = {'open', 'partial', 'done', 'blocked', 'closed'}
+FRONTMATTER_STATUS_REQUIRING_NOTE = {'partial', 'blocked'}
 
 
 def git(root, *args):
@@ -106,6 +109,66 @@ def check_links(root, name, text):
             errors.append(f'{name}: link leaves repository: {target}')
         elif not resolved.exists():
             errors.append(f'{name}: missing link: {target}')
+    return errors
+
+
+def parse_frontmatter(text):
+    normalized = text.replace('\r\n', '\n')
+    if not normalized.startswith('---\n'):
+        return None
+    lines = normalized.split('\n')
+    end_index = None
+    for index in range(1, len(lines)):
+        if lines[index] == '---':
+            end_index = index
+            break
+    if end_index is None:
+        return None
+    fields = {}
+    for raw_line in lines[1:end_index]:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if ':' not in raw_line or raw_line[0].isspace():
+            continue
+        key, value = raw_line.split(':', 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1].strip()
+        fields[key] = value
+    return fields
+
+
+def check_frontmatter(name, text):
+    fields = parse_frontmatter(text)
+    if fields is None:
+        return []
+    errors = []
+    if 'maintenance' in fields and fields['maintenance'] not in VALID_FRONTMATTER_MAINTENANCE:
+        errors.append(
+            f"{name}: invalid frontmatter maintenance {fields['maintenance']!r}; "
+            f"expected one of {', '.join(sorted(VALID_FRONTMATTER_MAINTENANCE))}"
+        )
+    if 'status' in fields and fields['status'] not in VALID_FRONTMATTER_STATUS:
+        errors.append(
+            f"{name}: invalid frontmatter status {fields['status']!r}; "
+            f"expected one of {', '.join(sorted(VALID_FRONTMATTER_STATUS))}"
+        )
+    if fields.get('status') in FRONTMATTER_STATUS_REQUIRING_NOTE and not fields.get('statusNote'):
+        errors.append(
+            f"{name}: frontmatter status {fields['status']!r} requires a non-empty statusNote"
+        )
+    if 'statusNote' in fields:
+        if 'status' not in fields:
+            errors.append(f'{name}: frontmatter statusNote requires status')
+        if not fields['statusNote']:
+            errors.append(f'{name}: frontmatter statusNote must not be empty')
+    if 'authority' in fields and fields['authority'] != 'reference':
+        errors.append(
+            f"{name}: invalid frontmatter authority {fields['authority']!r}; "
+            "expected 'reference'"
+        )
     return errors
 
 
@@ -229,6 +292,8 @@ def check_repository(root, base_ref=None):
                 errors.append(f'{name}: expected JSON-compatible YAML/JSON: {exc}')
         if path.suffix == '.md':
             errors.extend(check_links(root, name, text))
+            if name.startswith('docs/'):
+                errors.extend(check_frontmatter(name, text))
     if (root / 'CLAUDE.md').read_bytes() != CLAUDE_POINTER.encode('utf-8'):
         errors.append('CLAUDE.md must match the @AGENTS.md pointer template')
     agents_raw = (root / 'AGENTS.md').read_bytes()

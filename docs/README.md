@@ -13,6 +13,7 @@
 | [开发环境清单](development/environment.md) | 本机工具证据、精确安装候选、工具镜像构建入口与分层验证方法，含 [T28 镜像与启动证据](development/environment.md#266-t28-发行镜像与单盘启动验收)、[T29 安装与拒绝证据](development/environment.md#267-t29-linux-live-安装与目标保护)、[T30 独立启动、中断与重装](development/environment.md#268-t30-安装失败与独立启动验收)、[T31 交接核对](development/environment.md#269-t31-内部交付材料与复验报告)、[T32 安装后 AT21 预验](development/environment.md#270-t32-安装后-at21-入口预验)、[T32 同候选自动复验](development/environment.md#271-t32-同候选自动复验) |
 | [协作规则](governance/agent-collaboration.md) | 授权、工作区、执行、资源清理与交接 |
 | [仓库治理](governance/repository-governance.md) | Git、PR、回流与 CI 原则；不代表远端配置已经生效 |
+| [STANDARDS.md](STANDARDS.md) | 文档编写标准、元数据与 A/B/C 同步 |
 | [许可与来源](governance/licensing-and-sources.md) | 原创许可边界、第三方和家族参考材料，含 [T29 Linux Live 来源与许可](governance/licensing-and-sources.md#t29-linux-live-来源与许可) |
 | [ADR 0001](adr/0001-product-and-mvp-boundary.md) | 命名、纵向开发顺序及范围决定的理由与后果 |
 | [ADR 0002](adr/0002-repository-foundation.md) | 通用治理提炼、兄弟项目参考与本项目适配决定 |

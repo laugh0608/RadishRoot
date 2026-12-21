@@ -25,6 +25,7 @@
 | 许可、第三方材料与家族参考 | [许可与来源](docs/governance/licensing-and-sources.md) |
 | 安全报告与协作行为 | [安全报告](SECURITY.md)、[行为规范](CODE_OF_CONDUCT.md) |
 | 文档职责、索引与历史入口 | [文档导航](docs/README.md) |
+| 文档编写标准、元数据与 A/B/C 同步 | [docs/STANDARDS.md](docs/STANDARDS.md) |
 
 ## 协作与推进规则
 
