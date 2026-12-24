@@ -208,7 +208,7 @@ def check_contract(root):
     need('set(needs) == {"repo-hygiene", "rust-checks"} and all(job.get("result") == "success" for job in needs.values())' in step['run'], 'aggregate success-only contract drift')
     component = jobs['repo-hygiene']
     need(component['name'] == 'Repo Hygiene', 'component name drift')
-    checkout, assets, check, tests = component['steps']
+    checkout, assets, sizes, check, tests = component['steps']
     need(assets == {
         'name': 'Check binary asset policy',
         'if': "github.event_name == 'pull_request'",
@@ -217,6 +217,14 @@ def check_contract(root):
                 'RADISH_ASSET_HEAD': '${{ github.event.pull_request.head.sha }}'},
         'run': 'bash .radish-assets/check.sh --range "$RADISH_ASSET_BASE" "$RADISH_ASSET_HEAD"',
     }, 'binary asset range or PR condition drift')
+    need(sizes == {
+        'name': 'Check repository size policy',
+        'if': "github.event_name == 'pull_request'",
+        'shell': 'bash',
+        'env': {'RADISH_SIZE_BASE': '${{ github.event.pull_request.base.sha }}',
+                'RADISH_SIZE_HEAD': '${{ github.event.pull_request.head.sha }}'},
+        'run': 'bash .radish-size/check.sh --range "$RADISH_SIZE_BASE" "$RADISH_SIZE_HEAD"',
+    }, 'repository size range or PR condition drift')
     need(checkout['uses'] == 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683', 'checkout pin drift')
     need(checkout['with'] == {'fetch-depth': 0, 'persist-credentials': False}, 'candidate checkout/credentials drift')
     need(check['env'] == {'BASE_SHA': '${{ github.event.pull_request.base.sha }}'}, 'PR base binding drift')
@@ -234,7 +242,7 @@ def check_contract(root):
         need(type(job['timeout-minutes']) is int and job['timeout-minutes'] == timeouts.get(name), 'job timeout missing/invalid')
         need(not any(k in job for k in ('continue-on-error', 'permissions', 'environment')), 'job bypass/permissions/deployment drift')
         for step in job['steps']:
-            need('continue-on-error' not in step and ('if' not in step or step is assets),
+            need('continue-on-error' not in step and ('if' not in step or step in (assets, sizes)),
                  'step can skip/ignore failure')
     need('if' not in component, 'component can be skipped')
     need(json.loads((root / '.github/ISSUE_TEMPLATE/config.yml').read_text()) == {'blank_issues_enabled': False}, 'issue routing drift')
