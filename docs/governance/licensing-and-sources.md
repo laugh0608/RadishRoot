@@ -1,3 +1,7 @@
+---
+maintenance: normative
+---
+
 # 许可与来源策略
 
 ## 原创内容
@@ -130,7 +134,7 @@ T03 提交时两份 zerocopy 系列 MIT 文本仍与 registry 原文逐字相同
 
 关闭默认 feature，仅启用 alloc / lfn / unicode；不启用 std、chrono 或默认日志等级。复用既有 bitflags 2.13.2 与 log 0.4.34，保留全部 30 个 registry 包版本和 checksum；合计 31 个外部包、32 份许可文本。no_std 使用库内 IO traits，无新增 core_io / byteorder。v0.3.6 的 no_std 路线涉及不同 IO 依赖，因此本批选用精确 commit，不跟随 master，也未宣称已验证 v0.3.6 的工具链兼容性。
 
-来源、commit、feature 及原始 / 复制许可摘要保存于 `evidence/t05-preflight-20261025-4bacb57/fatfs-identity.json`；Cargo.lock 固定 Git 来源，真实编译 / 运行结果与候选冻结状态以 current 指向的 T05 证据为准。Git commit 固定不等于对所有 FAT 用法的安全或兼容承诺；当前仅验证项目 DATA 接口及合成材料。
+来源、commit、feature 及原始 / 复制许可摘要保存于 `evidence/t05-preflight-20261025-4bacb57/fatfs-identity.json`；Cargo.lock 固定 Git 来源，真实编译 / 运行结果与候选冻结状态以[环境历史记录](../records/README.md)中的 T05 证据为准。Git commit 固定不等于对所有 FAT 用法的安全或兼容承诺；当前仅验证项目 DATA 接口及合成材料。
 
 ## T07 图形、输入与宿主依赖
 
@@ -213,7 +217,7 @@ T03 提交时两份 zerocopy 系列 MIT 文本仍与 registry 原文逐字相同
 
 原 initramfs 还包含未由部署脚本直接调用的组件。ISO 索引列出 apk-tools / libapk 3.0.11-r0（GPL-2.0-only）、libssl3 3.5.10-r0（Apache-2.0）、libblkid / libuuid 2.42.4-r3（分别为 LGPL-2.1-or-later、BSD-3-Clause）、libeconf 0.8.8-r0（MIT）。另按同标签配方登记 [cryptsetup](https://github.com/alpinelinux/aports/blob/v3.25.0/main/cryptsetup/APKBUILD) 2.8.8-r0（GPL-2.0-or-later WITH cryptsetup-OpenSSL-exception）、[lvm2](https://github.com/alpinelinux/aports/blob/v3.25.0/main/lvm2/APKBUILD) 2.03.44-r1（GPL-2.0-or-later、LGPL-2.1-or-later、BSD-2-Clause）及 [json-c](https://github.com/alpinelinux/aports/blob/v3.25.0/main/json-c/APKBUILD) 0.19-r1（MIT）的库来源。
 
-本次仅作本地评估。ISO 缓存在忽略目录 `work/t29-live/`，提取物、追加归档与试验盘留在 `target/`，均未随仓库分发。组件与本地材料的对应关系见[T31 内部交付材料核对](#t31-内部交付材料核对)。此次核对未授予外发权限。[运行与证据](../development/environment.md#267-t29-linux-live-安装与目标保护)
+本次仅作本地评估。ISO 缓存在忽略目录 `work/t29-live/`，提取物、追加归档与试验盘留在 `target/`，均未随仓库分发。组件与本地材料的对应关系见[T31 内部交付材料核对](#t31-内部交付材料核对)。此次核对未授予外发权限。[运行与证据](../records/acceptance/m5.md#267-t29-linux-live-安装与目标保护)
 
 ## T31 内部交付材料核对
 
@@ -225,7 +229,7 @@ T03 提交时两份 zerocopy 系列 MIT 文本仍与 registry 原文逐字相同
 | 依赖与字体 | [Cargo.lock](../../Cargo.lock) 锁定 76 个 registry 包和一个 Git 版本。逐项来源与选择的许可见 T02–T07 各表。当前 40 份构建依赖主文本及 Unicode、字体两份补充声明来自 [boot/licenses](../../tools/boot/licenses/embedded-graphics-0.8.2-fonts.txt)，另有 37 份宿主主文本和一份 [SDL 声明](../../tools/host/licenses/sdl2-sys-0.38.0-zlib.txt) | 前 42 份与两份 Limine 声明随盘。后 38 份保留在检出中。目录归类只表示声明存放位置，包含构建期依赖，不推算所有 crate 均链接进内核 |
 | EFI 与引导器 | [Limine 原归档](#t02-已引入的引导组件)的 EFI、LICENSE、3RDPARTY.md 分别核对，保留多项上游声明 | EFI 和两份原文由[制盘脚本](../../tools/boot/build-disk.sh)写入 ESP，并从成盘逐件读回 |
 | Rust、Docker、Debian 制盘工具、QEMU、固件和可选 SDL 环境 | 复用既有[工具登记](#本地开发工具清单)、[固件说明](#本机-qemu-与随包固件)、[工具链归属](#本机-rust-nightly-工具链)和本机完整声明。制盘工具沿用[包清单](../../tools/debian-image/packages.tsv)及[快照配置](../../tools/debian-image/snapshot.sources) | 工具与固件供本机运行，VARS 副本留在运行目录。内核中来自 Rust 的运行库单独保留工具链版权材料，不能由 Cargo 包清单推导其再分发条件 |
-| Alpine、Linux、BusyBox、模块及库 | ISO、原始内核与原始 initramfs 由[引导清单](../../tools/boot/manifest.tsv)锁定。逐件清点见[环境 §2.69](../development/environment.md#269-t31-内部交付材料与复验报告)。上游包、配方、原始许可和例外见[T29 登记](#t29-linux-live-来源与许可) | 仅在宿主本地组装。安装时加载内存中的部署脚本，安装目标只接收系统镜像。归档中的未调用组件仍单独登记 |
+| Alpine、Linux、BusyBox、模块及库 | ISO、原始内核与原始 initramfs 由[引导清单](../../tools/boot/manifest.tsv)锁定。逐件清点见[环境 §2.69](../records/acceptance/m5.md#269-t31-内部交付材料与复验报告)。上游包、配方、原始许可和例外见[T29 登记](#t29-linux-live-来源与许可) | 仅在宿主本地组装。安装时加载内存中的部署脚本，安装目标只接收系统镜像。归档中的未调用组件仍单独登记 |
 
 [报告生成器](../../scripts/prepare-acceptance.py)生成 `third-party.tsv`，每行是一个声明文件的存放位置、文件名、摘要、来源与归档摘要或提交。对照仓库与原归档保留完整文本。补充声明和主文件分别校验。该索引只覆盖 ESP 与宿主许可目录、两份 Limine 声明；上表另列装配工具、固件、安装介质和原创内容。
 

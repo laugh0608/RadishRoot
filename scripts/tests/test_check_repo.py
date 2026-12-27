@@ -9,11 +9,70 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import quote
 
 SOURCE = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('check_repo', SOURCE / 'scripts/check-repo.py')
-checker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(checker)
+if str(SOURCE) not in sys.path:
+    sys.path.insert(0, str(SOURCE))
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, SOURCE / 'scripts' / (name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+checker = load_script('check-repo')
+sync = load_script('sync-architecture-map')
+
+
+class PlanChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = sync.PLAN.read_text(encoding='utf-8')
+        html = sync.MAP.read_text(encoding='utf-8')
+        cls.nodes = json.loads(sync.script_block(html, 'architecture')[1])['nodes']
+
+    def expect_failure(self, pattern, substitution, message):
+        plan, count = re.subn(pattern, substitution, self.plan, count=1, flags=re.M)
+        self.assertEqual(count, 1)
+        with self.assertRaisesRegex(ValueError, message):
+            sync.task_snapshot(plan, self.nodes)
+
+    def test_task_ownership_and_target(self):
+        self.expect_failure(r'\[T01\]\(', '[T02](', '重复归属')
+        self.expect_failure(r'\[T02\]\(#[^)]+\)', '[T02](#capability-map)', 'T02 任务契约链接错绑')
+        self.expect_failure(r'^### T32 [\s\S]+?(?=^## )', '', '任务正文须唯一覆盖')
+
+    def test_contract_links_follow_task_and_domain(self):
+        self.expect_failure(r'topics/kernel-devices\.md#t02\)', 'topics/kernel-devices.md#t03)', 'T02 通过条件')
+        self.expect_failure(r'topics/kernel-devices\.md#t02\)', 'topics/storage-files.md#t02)', 'T02 通过条件')
+
+    def test_prerequisites_form_a_dag(self):
+        self.expect_failure('前置：无 ·', '前置：T02 ·', '前置任务成环')
+        self.expect_failure('前置：无 ·', '前置：T33 ·', '前置任务未知')
+        self.expect_failure('前置：T01 ·', '前置：T01、T01 ·', '前置任务未知或重复')
+
+    def test_topic_rollups_follow_task_sections(self):
+        self.expect_failure(r'(\[T02\]\([^)]+\) \| )M0', r'\1M1', '子专题阶段与任务不符')
+        self.expect_failure(r'(\[T02\]\([^)]+\) \| M0 \| )AT01', r'\1AT02', '子专题验收关联与任务不符')
+        self.expect_failure('验收关联：AT01–AT24', '验收关联：AT01–AT25', '编号未知')
+        self.expect_failure('验收关联：AT01–AT24', '验收关联：AT24–AT01', '范围倒置')
+
+    def test_mvp_scope_matrix_and_reverse_index(self):
+        self.expect_failure(r'^\| FR01 \| [^|]+ \| [^|]+ \|$', '', '需求定义与覆盖索引')
+        self.expect_failure(r'^\| AT01<br>FR01 ', '| AT01<br>FR02 ', '覆盖索引与验收矩阵不符')
+        self.expect_failure(r'^\| AT01<br>FR01 ', '| AT01<br>FR01、', '需求列格式错误')
+        self.expect_failure(r'^\| FR01 \| AT01、', '| FR01 | AT02、', '覆盖索引与验收矩阵不符')
+        self.expect_failure(r'^\| AT01<br>', '| AT02<br>', '验收矩阵编号重复')
+        self.expect_failure(r'^\| AT01<br>.*$', '', '验收矩阵须包含')
+
+    def test_new_bidirectional_relation_is_allowed(self):
+        plan = self.plan.replace('AT01<br>FR01 ', 'AT01<br>FR01 FR02 ')
+        plan = plan.replace('| FR02 | AT02、', '| FR02 | AT01、AT02、')
+        self.assertNotEqual(plan, self.plan)
+        sync.task_snapshot(plan, self.nodes)
 
 
 class RepositoryChecks(unittest.TestCase):
@@ -103,7 +162,7 @@ class RepositoryChecks(unittest.TestCase):
 
     def test_task_change_requires_fresh_architecture_map(self):
         plan = self.root / 'docs/mvp-plan.md'
-        changed, count = re.subn(r'(^### T\d+ [^\n]+\n\n)- \[[ x]\] [^\n]+',
+        changed, count = re.subn(r'(^### T\d+ [^\n]+\n\n)- \[[ x]\] [^[]+',
                                  r'\1- [ ] 状态：暂停。合成测试状态。', plan.read_text(),
                                  count=1, flags=re.M)
         self.assertEqual(count, 1)
@@ -112,6 +171,14 @@ class RepositoryChecks(unittest.TestCase):
         subprocess.run([sys.executable, self.root / 'scripts/sync-architecture-map.py', '--write'],
                        check=True, capture_output=True)
         self.assertEqual(self.errors(), [])
+
+    def test_contract_cannot_link_back_to_another_valid_task(self):
+        page = self.root / 'docs/topics/kernel-devices.md'
+        text = page.read_text()
+        links = re.findall(r'\[任务、前置与证据\]\(([^)]+)\)', text)
+        self.assertGreaterEqual(len(links), 2)
+        page.write_text(text.replace(links[0], links[1], 1))
+        self.assertTrue(any('专题契约回链错绑' in error for error in self.errors()))
 
     def test_asset_check_condition_cannot_skip_pull_requests(self):
         def change(workflow):
@@ -130,6 +197,23 @@ class RepositoryChecks(unittest.TestCase):
         errors = self.errors()
         self.assertTrue(any('missing link' in e for e in errors))
         self.assertTrue(any('leaves repository' in e for e in errors))
+
+    def test_markdown_fragments_include_same_page_and_reference_links(self):
+        peer = self.root / 'two words.md'
+        peer.write_text('## AT 摘要 / 标题\n## AT 摘要 / 标题\n<a id="manual"></a>\n'
+                        '   ~~~~md\n## 假标题\n   ~~~\n<a id="fake"></a>\n~~~~~\n')
+        page = self.root / 'test-anchors.md'
+        page.write_text('## 自身\n[self](#自身) [peer](two%20words.md#at-摘要--标题-1)\n'
+                        '[a]: <two words.md#manual>\n[escaped](two%20words.md#' + quote('at-摘要--标题') + ')\n'
+                        '`[code](#missing)` [external](https://example.invalid/#missing)\n'
+                        '```md\n[ignored](missing.md#ignored)\n```\n')
+        self.assertEqual(self.errors(), [])
+        with page.open('a') as out:
+            out.write('[local](#missing)\n[test]: two%20words.md#假标题\n'
+                      '[missing](two%20words.md#fake)\n')
+        errors = self.errors()
+        for target in ('#missing', 'two%20words.md#假标题', 'two%20words.md#fake'):
+            self.assertIn(f'test-anchors.md: missing Markdown anchor: {target}', errors)
 
     def test_ignored_outputs_and_symlinks(self):
         (self.root / '.env').write_bytes(b'private local content\xff')

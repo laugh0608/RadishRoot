@@ -194,7 +194,7 @@ def prepare(root, arg, anchor):
     plan = regular(root / 'docs/mvp-plan.md', 2 ** 21).read_bytes()
     report = f"""# RadishRoot 内部候选验收报告
 
-此表仅登记交接输入。空白项尚无验收结论。每项按 docs/mvp-plan.md 第 16 节填写，保留失败与复跑记录。
+此表仅登记交接输入。空白项尚无验收结论。每项按 docs/mvp-plan.md 第 16–17 节填写，保留失败与复跑记录。
 
 ## 候选身份
 

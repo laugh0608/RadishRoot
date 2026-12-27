@@ -350,9 +350,9 @@ fn full_history_snapshots_fit_the_budget_and_only_project_visible_rows() {
     );
 
     // 通过实际的 fallible reserve 产生错误，覆盖腾位后分配失败的路径。
-    view.submitted = Some(String::from("history"));
     let error = view
         .execute_command(
+            Submission::Terminal(String::from("history")),
             &mut files,
             |_| Err(Vec::<u8>::new().try_reserve_exact(usize::MAX).unwrap_err()),
             json,

@@ -1,6 +1,6 @@
 # 参与开发
 
-先阅读 [AGENTS.md](AGENTS.md)、[当前状态](docs/status/current.md)和任务对应的 [MVP 规划](docs/mvp-plan.md)。产品与实施状态严格区分；未经实施授权，不因文档中存在任务而自动创建代码或安装依赖。
+先阅读 [AGENTS.md](AGENTS.md)、[当前状态](docs/status/current.md)和任务对应的[能力专题](docs/README.md#能力专题)与 [MVP](docs/mvp-plan.md) 或[候选计划](docs/planning/candidate-a.md)。产品与实施状态严格区分；未经实施授权，不因文档中存在任务而自动创建代码或安装依赖。
 
 1. 查看工作区与现有修改，确定一项可完整验证的任务。
 2. 按[开发规范](docs/development/standards.md)实现真实主路径与必要失败路径，更新最近正式来源。

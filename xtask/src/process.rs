@@ -95,9 +95,28 @@ enum VmExit {
     Interrupted,
 }
 
+/// 本次运行中已启动的来宾进程和新制备的盘，重开同一盘只增加进程数。
+#[derive(Default)]
+pub(super) struct VmResources {
+    pub starts: usize,
+    pub boot_images: usize,
+    pub data_clones: usize,
+}
+
+impl std::fmt::Display for VmResources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} VM starts; boot_or_source_images={} data_clones={}",
+            self.starts, self.boot_images, self.data_clones
+        )
+    }
+}
+
 pub struct Runner {
     pub dir: PathBuf,
     pub timeout: Duration,
+    pub(super) vm: VmResources,
     sequence: usize,
     report: File,
 }
@@ -108,6 +127,7 @@ impl Runner {
         Ok(Self {
             dir,
             timeout,
+            vm: VmResources::default(),
             sequence: 0,
             report,
         })
@@ -184,6 +204,10 @@ impl Runner {
         let mut child = command
             .spawn()
             .map_err(|e| Error::new("spawn", e.to_string()))?;
+        // 只计带来宾串口的运行，排除工具进程和 qemu --version 等探测。
+        if serial.is_some() {
+            self.vm.starts += 1;
+        }
         let pid = child.id();
         self.record(&format!("{prefix} started_pid={pid}"))?;
         // The child creates its own process group before exec. Only this group is signalled.
@@ -404,6 +428,14 @@ mod tests {
         r.timeout = Duration::from_secs(2);
         let serial = r.dir.join("serial.log");
         fs::write(&serial, "").unwrap();
+        r.run(&mut Command::new("/usr/bin/true")).unwrap();
+        assert_eq!(
+            r.boot(&mut Command::new(r.dir.join("absent")), &serial, false)
+                .unwrap_err()
+                .kind,
+            "spawn"
+        );
+        assert_eq!(r.vm.starts, 0);
         let output = r
             .boot(
                 Command::new("/bin/sh")
@@ -418,6 +450,7 @@ mod tests {
             )
             .unwrap();
         assert!(output.contains("READY"));
+        assert_eq!(r.vm.starts, 1);
         fs::write(&serial, "").unwrap();
         assert_eq!(
             r.boot(
@@ -440,6 +473,7 @@ mod tests {
             .exit,
             124
         );
+        assert_eq!(r.vm.starts, 3);
         fs::remove_dir_all(&r.dir).unwrap();
     }
     #[test]

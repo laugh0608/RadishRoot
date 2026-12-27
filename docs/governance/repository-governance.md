@@ -1,3 +1,7 @@
+---
+maintenance: normative
+---
+
 # 仓库治理
 
 本文定义长期 Git / PR / CI 策略；理由见 [ADR 0002](../adr/0002-repository-foundation.md)，实际启用情况见[当前状态](../status/current.md)。本地声明、检查执行和远端强制是不同事实。
@@ -8,7 +12,7 @@
 
 | 资产 | 职责 |
 | --- | --- |
-| AGENTS / CLAUDE、协作专题 | 启动约束与任务 / 资源边界；两根入口逐字一致 |
+| AGENTS / CLAUDE、协作专题 | 启动约束与任务 / 资源边界；AGENTS 为正文，CLAUDE 为固定三行指针 |
 | CONTRIBUTING、CODE_OF_CONDUCT、SECURITY | 贡献入口、行为边界与私密安全报告 |
 | .editorconfig / .gitattributes / .gitignore | 编码、换行、二进制与生成物边界 |
 | .github 的 PR / Issue 模板 | 目标、复现、证据、风险与回流责任 |
@@ -26,7 +30,7 @@
 | `master` | 目标 GitHub 默认分支和稳定主线，只接受阶段晋级 PR 或必要 hotfix PR |
 | 主题分支 | 用户要求、外部贡献、并行写入或确有隔离收益时建立，通常 PR 到 dev |
 
-主题可用 feature/、fix/、docs/、chore/、experiment/、hotfix/；Agent 使用自身前缀仍遵守同样路由，不自动创建分支或 worktree。日常贡献显式选择 dev 为 PR base；默认分支为 master 不表示日常向它开发。
+主题可用 feature/、fix/、docs/、chore/、experiment/、hotfix/；Agent 隔离或并行时统一使用 `agent/<topic>`，不自动创建分支或 worktree。日常贡献显式选择 dev 为 PR base；默认分支为 master 不表示日常向它开发。
 
 提交使用用户身份、Conventional Commits 和中文说明，例如 `docs(governance): 完善主线回流规则`。类型限 feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert，允许可选 scope 和 `!`。真正的多父 merge commit 不强制改写标题；单父提交不能以伪装 `Merge ...` 绕过。新 revert 提交标题使用 `revert: ...`。
 
@@ -62,11 +66,13 @@ master 目标保护：禁止删除 / 强推、必须 PR、解决讨论、严格�
 
 本地：`python3 scripts/check-repo.py`；回归：`python3 -B -m unittest discover -s scripts/tests -v`。Python 3.10+ 标准库即可，不联网、不安装依赖、不运行 VM。PR 额外传 `--base-ref <base SHA>`，检查 merge-base 到 HEAD 的提交标题与完整 diff。无 Git 指定 base、非法 ref 或 Git 失败都报错。
 
-检查覆盖必需文件、根入口一致、UTF-8 / BOM / LF / 末尾换行 / 尾随空白、JSON、Markdown 本地文件链接、路径 / 单文件体积、workflow 与 Ruleset 契约。有 Git 时枚举已跟踪及未忽略未跟踪文件，检查工作区 / 暂存区 diff 空白；强制跟踪的忽略产物仍拒绝。无 Git 时明确报告文件模式，按本地忽略边界扫描，不冒称提交或分支验证通过。
+检查覆盖必需文件、根入口指针、UTF-8 / BOM / LF / 末尾换行 / 尾随空白、JSON、Markdown 本地文件链接、路径 / 单文件体积、workflow 与 Ruleset 契约。有 Git 时枚举已跟踪及未忽略未跟踪文件，检查工作区 / 暂存区 diff 空白；强制跟踪的忽略产物仍拒绝。无 Git 时明确报告文件模式，按本地忽略边界扫描，不冒称提交或分支验证通过。
 
-默认相对路径上限 180 字符、单文件 10 MiB。小型合成 fixture 确需例外时在任务中说明并调整具体规则，不用 force add 绕过。秘密扫描不在文本检查能力内；链接只检查目标文件存在及不越出仓库，不验证网页、锚点或完整 Markdown 语法。暂存内容业务正确性仍须提交前 staged diff 审查。
+默认相对路径上限 180 字符、单文件 10 MiB。小型合成 fixture 确需例外时在任务中说明并调整具体规则，不用 force add 绕过。秘密扫描不在文本检查能力内；链接检查覆盖仓库内目标文件、路径边界和本地 Markdown 章节锚点，不验证网页或完整 Markdown 语法。暂存内容业务正确性仍须提交前 staged diff 审查。
 
 Rust 工程已接入真实 fmt / check / clippy / tests、no_std 目标链接；存储 / DMA / 电源接真实 guest 与独立读盘；UI 和安装补交互与介质移除证据。实现新增时同步扩展验证，不能长期用文档 CI 代表内核质量。
+
+`.githooks/pre-commit` 与 PR 另执行[资产](../../.radish-assets/policy.tsv)和[四维体量](../../.radish-size/check.sh)检查。体量按文件类别与采用基线处理，存量超出维度只能持平或下降。`check-repo.py` 校验工作流配置和文档关联，不能替代对实际提交差异的两项检查。启用本地钩子及检查命令见[开发规范](../development/standards.md#二进制资产门禁)。
 
 ## 6. 同步与首次引导
 
@@ -74,7 +80,7 @@ Rust 工程已接入真实 fmt / check / clippy / tests、no_std 目标链接；
 | --- | --- |
 | 分支 / 合并策略 | 本文、ADR、PR 模板、Ruleset 声明与说明 |
 | required context / 组件 / 权限 | workflow、检查器及回归、Ruleset、本文 |
-| 协作规则 | 专题，必要时两份根入口 |
+| 协作规则 | 协作专题，必要时更新 AGENTS 并核对 CLAUDE 指针 |
 | 许可 / 安全报告 | 许可策略、CONTRIBUTING、SECURITY、实际报告入口 |
 | 范围 / 格式 / 平台 | 产品 / MVP 或最近专题及验收 |
 | 当前能力 / 远端启用 | current 与月度 devlog |

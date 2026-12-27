@@ -315,6 +315,7 @@ pub(super) fn create_display(
             "container and host disk.raw SHA-256 differ",
         ));
     }
+    runner.vm.boot_images += 1;
     println!("image={}", disk.display());
     Ok(disk)
 }

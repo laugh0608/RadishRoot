@@ -172,9 +172,10 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         return crate::vm_shell::at06::execute(context, runner, &manifest, &machine, &disk);
     }
     if *action == Action::TestDiagnosticVm {
-        return crate::vm_shell::execute_diagnostic_failures(
+        crate::vm_shell::execute_diagnostic_failures(
             context, runner, &manifest, &machine, &kernel, &disk,
-        );
+        )?;
+        return runner.record(&format!("A1 diagnostic failures: {}", runner.vm));
     }
     if *action == Action::TestWorkbenchEquivalence {
         return crate::vm_workbench::at06::execute(context, runner, &manifest, &machine, &disk);
@@ -421,9 +422,16 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             )?;
         }
     }
-    runner.record(if *action == Action::TestShellVm {
-        "T09 eight console cases complete; A1 diagnostic export and independent FAT / JSON verified; no full suite or shutdown claim"
-    } else if *action == Action::TestServiceVm {
+    if *action == Action::TestVm {
+        return runner.record(&full_suite_summary(&runner.vm));
+    }
+    if *action == Action::TestShellVm {
+        return runner.record(&format!(
+            "T09 console cases complete: {}; A1 diagnostic export and independent FAT / JSON verified; no full suite or shutdown claim",
+            runner.vm
+        ));
+    }
+    runner.record(if *action == Action::TestServiceVm {
         "T08 seven service cases complete; independent FAT comparison; standalone T02-T07 regressions not run; no guest shutdown claim"
     } else if *action == Action::TestGraphicsVm {
         "T10 normal graphics interaction and T07 nine check cases complete; standalone T02-T06 regressions not run; host termination is not guest shutdown"
@@ -433,12 +441,17 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
         "T05 FAT cases complete; T02/T03/T04 standalone regressions not run; host termination is not guest shutdown"
     } else if *action == Action::TestStorageVm {
         "T04 storage cases complete; T02/T03 standalone regressions not run; host termination is not guest shutdown"
-    } else if *action == Action::TestVm {
-        "T02-T12 complete: 77 VM starts; T12 power exits require guest QMP causes and natural exit, other host terminations are not guest shutdown"
     } else {
         "one normal read-only boot complete; standalone fault suites not run; no guest shutdown claim"
     })
 }
+
+fn full_suite_summary(usage: &process::VmResources) -> String {
+    format!(
+        "T02-T12 complete: {usage}; T12 power exits require guest QMP causes and natural exit, other host terminations are not guest shutdown"
+    )
+}
+
 pub(super) fn boot(
     runner: &mut Runner,
     manifest: &Manifest,
@@ -1060,7 +1073,36 @@ fn validate_size(output: &str, fault: &str, size: (u64, u64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const GOOD: &str = "firmware output\nRR:T02:ENTER\nRR:T02:MEM index=0 base=0x1000 length=0x1000 kind=0\nRR:T02:MEM index=1 base=0x2000 length=0x1000 kind=6\nRR:T02:MEM index=2 base=0xe0000000 length=0x300000 kind=7\nRR:T02:KERNEL physical=0x2000 length=0x1000 virtual=0xffffffff80000000\nRR:T02:FB physical=0xe0000000 width=1024 height=768 pitch=4096 bpp=32\nRR:T02:MEMORY entries=3 usable=4096 reclaim=none\nRR:T02:READY revision=6\n";
+    #[test]
+    fn full_summary_tracks_the_extra_diagnostic_boot_and_its_two_disks() {
+        // 旧候选的资源数加上一例 t09-diagnostic，仅验证摘要，不代表执行过来宾。
+        let mut usage = process::VmResources {
+            starts: 77,
+            boot_images: 68,
+            data_clones: 37,
+        };
+        assert!(full_suite_summary(&usage).starts_with(
+            "T02-T12 complete: 77 VM starts; boot_or_source_images=68 data_clones=37;"
+        ));
+        usage.starts += 1;
+        usage.boot_images += 1;
+        usage.data_clones += 1;
+        assert!(full_suite_summary(&usage).starts_with(
+            "T02-T12 complete: 78 VM starts; boot_or_source_images=69 data_clones=38;"
+        ));
+    }
+
+    const GOOD: &str = concat!(
+        "firmware output\n",
+        "RR:T02:ENTER\n",
+        "RR:T02:MEM index=0 base=0x1000 length=0x1000 kind=0\n",
+        "RR:T02:MEM index=1 base=0x2000 length=0x1000 kind=6\n",
+        "RR:T02:MEM index=2 base=0xe0000000 length=0x300000 kind=7\n",
+        "RR:T02:KERNEL physical=0x2000 length=0x1000 virtual=0xffffffff80000000\n",
+        "RR:T02:FB physical=0xe0000000 width=1024 height=768 pitch=4096 bpp=32\n",
+        "RR:T02:MEMORY entries=3 usable=4096 reclaim=none\n",
+        "RR:T02:READY revision=6\n",
+    );
     #[test]
     fn validates_facts_and_rejects_false_success() {
         assert!(validate(GOOD, "").is_ok());

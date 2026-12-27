@@ -1,5 +1,39 @@
 use crate::error::{Error, Result};
 
+pub const HELP: &str = "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]
+Optional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).
+Outputs: target/xtask-*/ except help and prune. Exit: 0 success, 1 failure, 2 usage, 124 timeout.
+
+prune [--keep N] [--dry-run]  DELETES old target/xtask-* directories unless --dry-run is set.
+  Preview first with --dry-run. Check for active runs and preserve required evidence before deletion.
+  Keeps the newest N by directory modification time (default 5, range 0..1000).
+  Also keeps full run names found in readable UTF-8 .md, .txt, .json, .log, .sh or .py files
+  under docs/ or evidence/ (symlinks skipped). HTML and target/acceptance-* reports are not scanned.
+
+package [--test-boot]  Build and verify a 1 GiB system.img and checksums in target/xtask-*/package/.
+  Optional headless QEMU boot uses fresh UEFI variables (60s maximum).
+verify-install --package DIR --sha256 HEX  Verify a T28 package and install offline to a NEW
+  dedicated 1 GiB QEMU disk (600s maximum). Supply the independently trusted system.img SHA-256.
+  No target paths accepted. Optional --case source-as-target|nonempty|wrong-size|bad-source|interrupt
+  checks the specified failure on new fixtures only.
+verify-install --installed RUN/target.raw --sha256 HEX [--power-cycles]  Boot verified installation
+  copies only. Default: workbench, shutdown, restart and copy failure.
+  --power-cycles runs 20 single-disk shutdown cycles, then interrupts an active copy on a separate
+  clone (AT21, 60s maximum per boot).
+
+image | demo | run --serial | test --vm [one group below] (headless UEFI)
+  --storage-only | --fat-only | --service-only | --shell-only | --diagnostic-failures
+  --shell-equivalence | --workbench-only | --workbench-equivalence | --workbench-layout
+  --workbench-directories | --workbench-transfers | --workbench-previews | --workbench-history
+  --workbench-queries | --workbench-status | --workbench-write-failures | --workbench-recovery
+  --workbench-device-timeout | --workbench-copy-progress | --workbench-storage-faults
+  --workbench-resource-cycles | --workbench-input-latency | --m1-measure | --link-only
+  --power-only | --power-cycles | --power-cases CASE,... | --runtime-only | --graphics-only
+  --graphics-cases CASE,...
+demo --gui (manual Cocoa, capped at 600 seconds per boot).
+ui --host [--disk IMAGE] [--gui] | run --gui (bounded native windows).
+";
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Help,

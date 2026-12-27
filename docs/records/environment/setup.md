@@ -1,0 +1,458 @@
+---
+maintenance: frozen
+---
+
+# 工具盘点、安装历史与验证方法
+
+当时的候选、失败、未验范围和授权以原记录为准。历史“当前”“下一步”仅指记录时点，不能作为新批次授权。现行工具要求见[环境清单](../../development/environment.md)。
+
+[原件可达性](../evidence.md) · [记录索引](../README.md) · [后续各章对照](../../development/environment.md#历史章节索引)
+
+盘点日期：2026-10-14；工具文件操作、正常 Homebrew 方案及安装后核验：2026-10-19；T01–T06 验证与 M0 收口：2026-10-25（Asia/Shanghai）；对应 MVP 文档 2.0。本文维护环境事实、精确候选和验证方法；任务进度、下一步和授权停止线只看[当前状态](../../status/current.md)。本机盘点与上游元数据核对不代表安装、编译或运行成功；QEMU 与指定 Rust nightly 均已由用户安装，实际核验范围见第 2.8–2.17 节。
+
+## 1. 本机实测
+
+检查范围为 PATH、Rust 已安装工具链、Homebrew Cellar、UTM / OrbStack 应用包、现有 Docker 服务及本仓库。未全盘搜索，未读取个人磁盘或进入现有容器；“未发现”仅指上述范围。工具路径用 `~` 表示当前用户目录，不能将本机绝对路径写死到项目构建配置。
+
+| 项目 | 版本 / 路径与证据 | 适用性与缺口 |
+| --- | --- | --- |
+| 宿主 | Darwin arm64；macOS 27.0.1，build 26A434 | x86_64 guest 按规划使用 TCG；未测 CPU / 内存性能 |
+| Rust 1 | `1.96.0-aarch64-apple-darwin`；rustc `ac68faa20`，Cargo 1.96.0，LLVM 22.1.2 | 有 rustfmt、Clippy、rust-src；已装宿主、iOS、iOS simulator、Android ARM64 target，缺 `x86_64-unknown-none` |
+| Rust 2 | `1.97.1-aarch64-apple-darwin`；rustc `8bab26f4f`，Cargo 1.97.1，LLVM 22.1.6 | 有 rustfmt、Clippy；只有宿主 target，缺 rust-src 和裸机 target |
+| Rust nightly | `nightly-2026-10-13-aarch64-apple-darwin`；rustc / Cargo 1.101.0-nightly，LLVM 23.1.3 | 七项所需组件和裸机 target 已安装，安装后核验见第 2.9 节；T01 本地编译与链接已通过，见第 2.10 节 |
+| 工具链选择 | 默认和 `RUSTUP_TOOLCHAIN` 仍选择 1.96.0；显式 `+nightly-2026-10-13` 查询正确进入 nightly | 三套工具链并存；项目命令及子进程必须选择指定 nightly，不能只依赖 rust-toolchain.toml |
+| ELF 链接器 | 两套稳定版的 rust-lld 为 LLD 22.1.2 / 22.1.6；新 nightly 自带 LLD 23.1.3，GNU 模式版本查询通过 | nightly 链接器加载同一工具链的 libLLVM；T01 两种 profile 真实链接已通过，无须增加完整 LLVM 安装 |
+| 本机 C 工具链 | Apple clang 21.0.0，默认 target `arm64-apple-darwin27.0.0` | 默认宿主配置不能视为 x86_64 裸机 C 工具链 |
+| 独立 QEMU CLI | `/opt/homebrew/bin/qemu-system-x86_64`、`qemu-img` 均为 11.1.2，原生 arm64；版本 / 能力枚举与动态链接核验通过 | 工具核验见第 2.8 节；T02 已建立真实 guest 串口入口，验证见第 2.11 节 |
+| UTM | `/Applications/UTM.app` 4.7.5；内置 QEMU 与 qemu-img 动态库含 10.0.2 版本字符串 | `file` 确认是 Mach-O shared library，并非可直接运行的 CLI；版本来自静态字符串，未执行 guest |
+| UTM 固件 | `Contents/Resources/qemu/edk2-x86_64-code.fd` 与 `edk2-i386-vars.fd` | 配对 JSON 声明 x86_64、pc-q35-*；没有启动证据，不能把 ARM 固件代入 |
+| Linux 服务 | OrbStack 2.2.4；Docker context 为 orbstack，CLI / server 均为 29.8.2，服务为 linux / aarch64 | 初次盘点只读 API 成功；已完成固定 Debian 的 apt / sqv 验证，并构建本地工具镜像；五包仅装在派生镜像，任务容器均已清理 |
+| 镜像 / 引导工具 | PATH 未发现 sgdisk、gdisk、mkfs.fat、fsck.fat、mformat、mcopy、mdir、xorriso、limine | 宿主搜索不是全机不存在的断言；基础镜像未含五包；派生工具镜像已安装五个精确版本并通过 7 个 CLI 命令，见第 2.6 节；Limine 12.9.4 资产已按第 2.11 节引入 |
+| 系统辅助工具 | hdiutil、diskutil、newfs_msdos、fsck_msdos、file、shasum 存在 | 不用这些存在性证据替代规划中的固定 Linux GPT/FAT 工具环境 |
+
+Rust 可执行文件位于 `~/.rustup/toolchains/<toolchain>/bin/`；本轮直接调用已安装二进制及 rustup 的 installed 查询，未执行工具链安装或更新。官方说明 `x86_64-unknown-none` 有预编译组件，支持 no_std，使用 alloc 需提供 allocator；目标本身不强制 nightly。项目仍沿用固定日期 nightly 方向，具体依赖功能通过实际编译确认。[Rust target 说明](https://doc.rust-lang.org/rustc/platform-support/x86_64-unknown-none.html)
+
+UTM 的固件 JSON 保留上游构建机路径，不能原样复用。以下 SHA-256 是本机文件实测，仅用于识别此次盘点样本，不代表项目选择了这些固件：
+
+| UTM 文件 | 字节数 | SHA-256 |
+| --- | --- | --- |
+| edk2-x86_64-code.fd | 3653632 | `d23e35c96cbf47468e5c7c2ce82cfa0c825d4e916bb6bacbf3d8d81556350fe3` |
+| edk2-i386-vars.fd | 328704 | `a5c722949ba13c60b08c1ad3507ef751424941781f66d529f5f1feded8320ccb` |
+
+## 2. 精确候选与已验证工具环境
+
+以下记录候选与实际验证范围：Debian 工具镜像已完成第 2.6 节的安装 / 可运行性核验，QEMU 已由用户按正常 Homebrew 方案安装并完成第 2.8 节核验，指定 Rust nightly 已安装并完成第 2.9 节工具核验；它们都不是已冻结的产品依赖。版本号、包修订和架构一并核对；安装时如果来源内容变化、指定版本不可用或校验不符，应报告差异并调整方案，不能自动切换 latest。Rust / Debian 元数据于 2026-10-14 核对；正常 Homebrew QEMU 候选于 2026-10-19 重新核对并执行 dry-run。
+
+| 层次 | 精确候选 | 来源与核对结果 |
+| --- | --- | --- |
+| Rust | `nightly-2026-10-13-aarch64-apple-darwin`，rustc `1.101.0-nightly (e9bbadf68 2026-10-12)` | 官方日期 manifest 已读取；安装后七项组件身份相符，rustc 实际版本与候选一致；T01 本地项目编译证据见第 2.10 节 |
+| Rust 安装集 | minimal profile + rust-src、rustfmt、clippy；target 为 `x86_64-unknown-none` | 已安装宿主及裸机两个 target，使用自带 rust-lld；本次安装集不包含额外 llvm-tools、GDB 或交叉 GCC |
+| QEMU | Homebrew `qemu 11.1.2`，formula revision 0、bottle rebuild 0，`arm64_golden_gate` | 官方 formula API 提供匹配 macOS 27 ARM64 的 bottle；已装版本与收据匹配，来源身份及哈希见下表及第 2.8 节 |
+| x86_64 UEFI | 上述 QEMU 11.1.2 包内的 `edk2-x86_64-code.fd` + `edk2-i386-vars.fd` | QEMU 对应 tag 的 README 标明固件源为 `edk2-stable202302`；已按安装包文件、descriptor 与实测哈希核对，见第 2.8 节；第 2.11 节已取得启动证据，不借用 UTM 文件 |
+| Linux 基础环境 | `debian:trixie-20261005-slim`，`linux/arm64/v8` | registry index → ARM64 manifest 映射与响应哈希已核对，见第 2.1 节；已按该 digest 拉取并执行第 2.5 节验证 |
+| GPT | Debian trixie ARM64 `gdisk=1.0.10-2+b1` | 提供 sgdisk；不能误用该包 amd64 的 `1.0.10-2` 修订 |
+| FAT 格式 / 检查 | Debian trixie ARM64 `dosfstools=4.2-1.2` | 提供 mkfs.fat、fsck.fat |
+| FAT 文件访问 | Debian trixie ARM64 `mtools=4.0.48-1` | 提供 mcopy、mdir 等，可操作普通镜像文件 |
+
+Rust manifest：[固定日期清单](https://static.rust-lang.org/dist/2026-10-13/channel-rust-nightly.toml)。安装前网页工具未能读取该资源，后经只读 HTTPS 文本请求成功解析；2026-10-19 重核清单与同源 SHA 一致。工具链后由用户安装，本轮不重新下载归档。
+
+QEMU：[formula API](https://formulae.brew.sh/api/formula/qemu.json)、[formula 源码](https://github.com/Homebrew/homebrew-core/blob/master/Formula/q/qemu.rb)、[固定 release 的固件来源](https://github.com/qemu/qemu/blob/v11.1.2/pc-bios/README)、[x86_64 配对 descriptor](https://github.com/qemu/qemu/blob/v11.1.2/pc-bios/descriptors/60-edk2-x86_64.json)。仅用包版本不能推断固件已兼容；安装后文件哈希已记录于第 2.8 节，实际启动结果仍未取得。
+
+Linux：[Official Images 标签声明](https://github.com/docker-library/official-images/blob/master/library/debian)、[ARM64 构建产物索引](https://github.com/debuerreotype/docker-debian-artifacts/blob/dist-arm64v8/trixie/slim/oci/index.json)、[gdisk](https://packages.debian.org/trixie/gdisk)、[dosfstools](https://packages.debian.org/trixie/dosfstools)、[mtools](https://packages.debian.org/trixie/mtools)。基础镜像标签不锁定后续 apt 软件源；正式工具镜像须同时记录软件源快照、完整 dpkg 清单和最终镜像 digest，不能仅靠这三项顶层版本宣称传递依赖已经锁定。
+
+| 对象 | 元数据提供的 SHA-256 / digest |
+| --- | --- |
+| Rust 宿主完整发行归档（供识别，不表示 minimal 会下载整个归档） | `b3344b44dd3af7a6864c1156a07b40610cda3b6eaa9bbecb89cb7f91e9c3e2d3` |
+| Rust 裸机 target 的 xz 归档 | `316173a4802efa9e6a87e37e9678019a66ef5da7b1e51d85b0e83f8bd74583d0` |
+| QEMU 11.1.2 source tar.xz | `731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016` |
+| QEMU arm64_golden_gate bottle | `a399faaf2f8fb45d3b1f35704041a9104f7f717e9fda1b12d4deac9e919d0d33` |
+| Debian ARM64 构建产物 manifest | `sha256:a2ca65377c251208de42e1a2722cb949211236c161b634f6f3663754e2d06850` |
+
+表内 Rust 哈希来自官方文本元数据；工具链后由用户安装，本轮核对已装 manifest、CLI 与文件，不声称独立复验了原始发行归档。QEMU 后由用户安装，本轮只核对已装文件 / 收据 / SBOM，不声称重新下载并校验了原始 bottle 归档。Debian 日期标签映射已补齐，并已按下述 ARM64 digest 拉取与运行任务验证容器；具体运行证据见第 2.5 节，不把原先的元数据核对本身当成执行证明。
+
+QEMU formula 原文现已取得并计算内容哈希，与 API 的 `df8fe626603a12e042c0b33141343a3c36f059990addff1be4db4479fabe3561` 一致；固定来源见第 2.3 节。普通 `brew install qemu` 会随 formula 变化，不能视为永久精确安装命令。
+
+### 2.1 Debian registry 映射与工具包影响
+
+通过 Docker Hub 的匿名 registry 读取日期标签 index，再按平台 descriptor 读取 ARM64 manifest；两份响应均重新计算 SHA-256，与 registry 标识 / descriptor 一致。映射核对时只读取 JSON 元数据；后续经明确授权拉取镜像层并运行验证，见第 2.5 节。
+
+| 证据 | 精确值 |
+| --- | --- |
+| 标签 | `docker.io/library/debian:trixie-20261005-slim` |
+| 多平台 index | `sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f` |
+| 选定平台 | `linux/arm64/v8` |
+| 选定 manifest / 后续拉取身份 | `docker.io/library/debian@sha256:a2ca65377c251208de42e1a2722cb949211236c161b634f6f3663754e2d06850` |
+| 上游构建来源 revision | `cf1f4a45447842b45e9952e0f018ae734a7341c7` |
+| layer 元数据 | 30,200,282 字节；`sha256:bbeda6b4abb749f743f4547ef5a28070a14de8caef211daa5afb78d5b5fa21ba`；Docker 按固定 manifest 拉取完成 |
+
+来源为 [registry 日期标签](https://registry-1.docker.io/v2/library/debian/manifests/trixie-20261005-slim)与 [ARM64 构建包清单](https://github.com/debuerreotype/docker-debian-artifacts/blob/cf1f4a45447842b45e9952e0f018ae734a7341c7/trixie/slim/rootfs.manifest)。registry 查询需要匿名 pull scope token，token 不写入文档或日志。
+
+对照基础包清单与已验证的 `20261005T000000Z` trixie main ARM64 Packages 索引，按 `--no-install-recommends` 推导以下五包新增；基础 libc6、libgcc-s1、libstdc++6、libtinfo6、libuuid1 等已满足这些包的必需版本。此元数据推导先由第 2.5 节的实际 apt 模拟求解确认，再由第 2.6 节的独立工具镜像构建完成实际安装；原基础镜像没有被修改。构建的版本 / 架构 / 大小 / 包体哈希输入以 [packages.tsv](../../../tools/debian-image/packages.tsv) 为准，下表为对应说明。
+
+| 新增包 | 精确版本 | 包下载字节 | Installed-Size（KiB） | 包 SHA-256 |
+| --- | --- | --- | --- | --- |
+| gdisk | 1.0.10-2+b1 | 216476 | 1089 | `b6b48390e63bff9d18b32be3270910fab83f8c14117d49ada13cba8a2a75c7e9` |
+| dosfstools | 4.2-1.2 | 130564 | 374 | `7ec5c86659561b5e1b412227e0e3fab9dc17e4214274cb1b4cb3b5c5f8c288e9` |
+| mtools | 4.0.48-1 | 192396 | 504 | `296cf0a6b06433520effc30542a695307f4abf0d377f94d8a22dc8bd1dd4785f` |
+| libncursesw6 | 6.5+20250216-2 | 124048 | 568 | `72121aeb08be2d915da321ddfae74f62a0764286f336279b2c2609ba07496d6d` |
+| libpopt0 | 1.19+dfsg-2 | 42808 | 257 | `b58ba178effc24280c4c6be3cf2c93a34607e18ad76b2f74b2de818136699076` |
+
+五包合计 706,292 字节下载、2,792 KiB 安装大小；不含基础镜像、包索引、缓存和容器存储开销。groff-base、libgpm2 属 recommends，floppyd 属 suggests，不纳入该安装集。五包在快照 main 索引中的版本、架构、大小和 SHA-256 均与上表一致；其快照 `.deb` 路径逐项 HEAD 返回 200，Content-Length 与表内一致。早期 HEAD 仅证明路径可用；第 2.6 节已实际下载全部五个 `.deb`，逐项核对字节数、SHA-256 和包身份后才安装。
+
+#### 快照签名与索引证据
+
+基础镜像默认使用移动的 trixie / trixie-updates / trixie-security 源。选择上游 [snapshot 源模板](https://github.com/debuerreotype/docker-debian-artifacts/blob/cf1f4a45447842b45e9952e0f018ae734a7341c7/trixie/slim/rootfs.debian-sources-snapshot)的 `20261005T000000Z`；main / updates 使用 `archive/debian`，security 使用 `archive/debian-security`。固定基础镜像 digest 不能代替此软件源冻结。
+
+本机未发现 gpg / gpgv；没有为核验安装它们。临时核验程序按 OpenPGP v4 格式解析实际的 RSA 签名，用已有 Python cryptography 验证 RSA PKCS#1 v1.5；校验主钥指纹、签名子钥绑定、子钥交叉认证与子钥到期时间，再验证三个 InRelease 的规范化正文。另用已有 OpenSSL 3.6.4 的 `dgst -sha256 -verify` 对提取的三个签名独立调用复核，均返回 `Verified OK`。正文改动和签名位翻转的负向样本均被拒绝。未执行下载的 formula 或安装脚本。
+
+信任锚来自 Debian 官方 HTTPS 公钥文件，主钥 / 子钥指纹同时对照 [FTP master 公钥页](https://ftp-master.debian.org/keys.html)和 [2025 年公钥公告](https://lists.debian.org/debian-devel-announce/2025/04/msg00001.html)。这项早期证据是固定签名的密码学复核，**本身不等于 apt / sqv 的策略验证**，也没有建立离线预置信任锚或核验所有并列签名。后续已在固定镜像内使用 debian-archive-keyring 2025.1、apt 3.0.3、sqv 1.3.0-3+b2 完成实际验证，见第 2.5 节；早期临时解析程序没有进入 APT 信任路径。
+
+| 公钥用途 | 主钥指纹 | 已验证签名子钥指纹 | 公钥文件 SHA-256 |
+| --- | --- | --- | --- |
+| trixie / updates | `04B54C3CDCA79751B16BC6B5225629DF75B188BD` | `B8E5F13176D2A7A75220028078DBA3BC47EF2265` | [archive-key-13.asc](https://ftp-master.debian.org/keys/archive-key-13.asc)：`6f1d277429dd7ffedcc6f8688a7ad9a458859b1139ffa026d1eeaadcbffb0da7` |
+| trixie-security | `5E04A1E3223A19A20706E20F9904613D4CCE68C6` | `89C87ACEA5DD6B8E6A7068808E9F831205B4BA95` | [archive-key-13-security.asc](https://ftp-master.debian.org/keys/archive-key-13-security.asc)：`844c07d242db37f283afab9d5531270a0550841e90f9f1a9c3bd599722b808b7` |
+
+两个子钥的绑定签名分别声明到期于 2035-03-28 12:50:29 / 12:51:41 UTC；所读公钥文件未含主钥或子钥撤销签名。每个 InRelease 只需此处相应的一个已核验 Debian 13 签名建立本次证据，其他并列签名不记作通过。
+
+| 快照 suite / InRelease 来源 | InRelease 字节 / SHA-256 | main/binary-arm64/Packages.xz 字节 / SHA-256 |
+| --- | --- | --- |
+| [trixie](https://snapshot.debian.org/archive/debian/20261005T000000Z/dists/trixie/InRelease) | 140421 / `0584fba32e13e0ab8285fb16c27adea1ec03a73669c18702821094fd6ca86675` | 9614192 / `be16b37b2f740f066ea93d35d56f04f94d63693e5a3eb421b052bf86fae75bcd` |
+| [trixie-updates](https://snapshot.debian.org/archive/debian/20261005T000000Z/dists/trixie-updates/InRelease) | 47340 / `ef1bab53128b164c03c968625d0f2e8841e3e754ff358ab010ccc2c7dbf6124a` | 4424 / `fe771d58d4af39dbb94142d6f3ce578d340c6b1364c172d9e87f2287bdc4994b` |
+| [trixie-security](https://snapshot.debian.org/archive/debian-security/20261005T000000Z/dists/trixie-security/InRelease) | 43409 / `1a25f10a8e266ba293823ac2c52325b7333e49dddbc2ef74de71f8d7c6d6b7f8` | 264940 / `0a6cb15941f175daed3a39cb59228207d856749ab866e591b7e02e9bce8e1726` |
+
+三个压缩索引均按已签名 Release 的 SHA256 段校验字节数和哈希；解压后的 Packages 也分别匹配 Release 声明的 `f97011263173eaccb1a215a28a6ec7ba1f6e5cebd8bb68e8fa0475b1d4021161`、`860a644dcb3ccd96a058f6c7717488f3d88ed42b0a53a6eac3ced6adf88e853b`、`7366882e60e70662a059c63b836d30ac140560de046080c2ae6dfeff1deae4fd`。main 索引与前轮当前源恰好相同，但本轮证据已来自固定快照及其签名，不再依赖移动源内容不变的假设。
+
+trixie Release 的 Date 为 2026-09-12 07:55:41 UTC，没有 Valid-Until；updates / security 的 Date 分别为 2026-10-04 20:10:33 / 22:05:35 UTC，Valid-Until 分别为 2026-10-11 的同一时刻，核对当日已过期。签名正确不代表有效期检查通过。后续历史重现须仅对这组固定 snapshot 源设置 `Check-Valid-Until: no`，保留明确的 Signed-By、签名与包哈希校验；不全局禁用检查，不使用 trusted=yes / AllowInsecureRepositories，也不静默切回移动源。[snapshot 使用说明](https://snapshot.debian.org/#usage)、[APT 源配置](https://manpages.debian.org/trixie/apt/sources.list.5.en.html)
+
+五个新增包没有声明 Pre-Depends、Conflicts 或 Breaks；必需 Depends 逐项检查后，已有 libc6 2.41-12+deb13u4、libgcc-s1 / libstdc++6 / gcc-14-base 14.2.0-19、libtinfo6 6.5+20250216-2、libuuid1 2.41.5-0+deb13u1 满足版本限制，包括 libncursesw6 对 libtinfo6 的精确等号要求。新增包所需的这些基础依赖递归仍由既有基础集合满足。updates 没有这五包，security 也未提供它们的其他候选；元数据结论为新增五包、无需因这五包升级基础库；第 2.5 节的实际 apt 模拟事务已得到同样结果。
+
+固定基础包清单 SHA-256 为 `d36f1afce31468d16ff66da178751c73bfd5347271f8411015f8b937cd3b1132`。其中没有 ca-certificates，不能把宿主 HTTPS 查询成功推成容器 HTTPS 已可用；实际构建须遵循已审阅源模板的传输方式与签名校验，若改用需要新增 CA 包的方式，应重新记录依赖影响。新增包须纳入安装清单与授权范围。
+
+### 2.2 正常 Homebrew QEMU 安装基线与预演
+
+2026-10-19 按用户要求改用现有 `/opt/homebrew/bin/brew` 与官方 `homebrew/core`，安装到共享 `/opt/homebrew`。不再实施专用 `/opt/rrt01`、固定 tap 或第二套 Homebrew / portable Ruby；此前方案仅保留在月度日志与 Git 历史。本次安装基线为 **11.1.2（revision 0、bottle rebuild 0）**，运行依赖跟随本次官方 formula 解析，包含 **libssh 0.12.2_1 → openssl@4 4.0.3**。这不是原 OpenSSL 3 固定集合，也不是永久冻结的安装锁。
+
+先核对本机 Homebrew 提交 `b3625f73d3e3574c5789ee32eb7b06627b788ec4`、所需目录和已有 portable Ruby 4.0.6_2，再实际执行 `/opt/homebrew/bin/brew install --formula --dry-run --no-ask qemu`，退出 0。命令级设置 `HOMEBREW_NO_AUTO_UPDATE=1`、`HOMEBREW_NO_ANALYTICS=1`、`HOMEBREW_NO_INSTALL_CLEANUP=1`，缓存 / 日志 / 临时目录放在本任务忽略目录；保留官方 API 解析及既有依赖检查，不改 HOME 或全局配置。预演下载了 API / bottle manifest 文本元数据，没有下载软件归档或执行安装。
+
+实际计划为 **QEMU 本体 + 22 项新增依赖、4 项依赖升级、3 项既有依赖复用**，共 30 项。30 份官方 API 与本机 `brew info --json=v2` 的版本、依赖及目标 bottle 身份一致，运行图为 30 节点 / 39 条引用。下表记录安装前状态与预演；安装后的 30 项活动版本均与候选相符，实测见第 2.8 节。“复用”不表示既有 keg 与当前 bottle 字节相同或已通过全部功能兼容验证。
+
+| 包 | 安装前 → 候选版本（含 formula revision） | 预演动作 | bottle rebuild / SHA-256 |
+| --- | --- | --- | --- |
+| ca-certificates | 2026-08-13 → 2026-09-25 | 升级 | 0 / `81804ad8a70a7a8d2a0a964d106765ff88716b310decaeffb4b4895a3252186a` |
+| capstone | 未安装 → 5.0.9 | 新增 | 0 / `6b31fe379681e2c0778e30b3516cdfc2cfdff6424f666463643f1507039daf0b` |
+| dtc | 未安装 → 1.8.1 | 新增 | 0 / `92ee4960b1643f3ba722d3d0cd9eb31af546215c7eaf858e76e2c69dd2c7afe8` |
+| gettext | 1.0 → 1.0 | 复用 | 2 / `4db034aa2ae4b1f18d86906707ece14c895198090ad028d2fb1ae4fbeb3ca6fd` |
+| glib | 未安装 → 2.90.1 | 新增 | 1 / `5ccb7a549258ed35cddc280882a11a854bd0ef1b2329a1ce77e43e39d2d98e3a` |
+| gmp | 未安装 → 6.3.0 | 新增 | 1 / `5116a8201d8e044aef7d486da7e57f1e4dd2d8554ea6b540b44e45c0804f8f6f` |
+| gnutls | 未安装 → 3.8.13_2 | 新增 | 1 / `366c9b9c0a6b246af58952c4bb5ac921ec5be87bdc23c0b9d8b2ca97b1a3d996` |
+| jpeg-turbo | 未安装 → 3.2.0 | 新增 | 1 / `7bc0f7c007a73c68da8c11055e836de66c2814c1b0ca0302da9a6317199fd37a` |
+| json-c | 未安装 → 0.19 | 新增 | 1 / `6b45746f31780a84ae3ed11d056bd101d1b0a6d0f16bf91aad2d35a18f6107dc` |
+| libidn2 | 未安装 → 2.3.8 | 新增 | 0 / `bacc89595e4e8d2a4e14eb71730ae96a1ca68830068a741c59fc363a355ef1bc` |
+| libpng | 未安装 → 1.6.59 | 新增 | 0 / `7e04225ac0bc048d2b12c603f678e5fa36459909812f2f1306dbd97af337cdec` |
+| libslirp | 未安装 → 4.9.5 | 新增 | 0 / `9c0233380116a46e7d292a7f0b1b3084214f399ae839806bcff0018f581da405` |
+| libssh | 未安装 → 0.12.2_1 | 新增 | 0 / `48110039ef444f383b5fab938dffbca01203784eafcf2a05135477cffef15751` |
+| libtasn1 | 未安装 → 4.21.0 | 新增 | 0 / `68d1748171848565af7a083ca92b834ab1fe4ac7832140b1cd22fd1fcb072fd7` |
+| libunistring | 1.4.2 → 1.5 | 升级 | 0 / `fec6be46cabaefd1dc5d5ecd029c50aeaef6c93d9c7de4425968047811575e81` |
+| libusb | 未安装 → 1.0.30 | 新增 | 0 / `b462926c2314b5bb7d1a6721f9a3cf7336a4166ba67024b4bbd0226de457132a` |
+| libyaml | 0.2.5 → 0.2.5 | 复用 | 0 / `afaaa073d70a7e69f0ff53dcdf1ee08d1ac594eb2e458afa665403adf4209078` |
+| lz4 | 未安装 → 1.10.0 | 新增 | 3 / `53ea7532077fe43abfe3d6e0d9991ebc8370e9edcc508f997c92902d60c8b151` |
+| lzo | 未安装 → 2.10 | 新增 | 0 / `928ed0070e25fe8082e24daa3f967657be0c1c5c72c14a3ac4cd498874eeec11` |
+| ncurses | 未安装 → 6.6 | 新增 | 0 / `36a1f053f1be8ce8dce8a92b68395fb1483b077d313077e9c8f4b20b6f712602` |
+| nettle | 未安装 → 4.0 | 新增 | 0 / `42ff85a054b4a265542175dd31f4a515e0a3e7d8113cfddacc5472555a036bc8` |
+| openssl@4 | 未安装 → 4.0.3 | 新增 | 0 / `cfe1f3ee8ddafdb7f19fe4d4dd600e2b84257df4fa09a169ccb7322d38483f90` |
+| p11-kit | 未安装 → 0.26.5 | 新增 | 1 / `a7c4679040141c7c8cb0861e164126871f7e0eb485df6da5ebecc3665e185ce2` |
+| pcre2 | 10.47_1 → 10.49 | 升级 | 0 / `5cac44323243138490ca74a2499fd347fa836df6b5fffa789944be12110e91ff` |
+| pixman | 未安装 → 0.46.4 | 新增 | 1 / `918ff532bf70bc121376f4b51420f44fc1abd0b9c519d7f8040f6ad9d304bc02` |
+| qemu | 未安装 → 11.1.2 | 新增 | 0 / `a399faaf2f8fb45d3b1f35704041a9104f7f717e9fda1b12d4deac9e919d0d33` |
+| snappy | 1.2.2 → 1.3.1 | 升级 | 0 / `7f20ac629eaf9a34a0e4d0e1fe60a933d42ececf3d956988fa8b24916e467c85` |
+| vde | 未安装 → 2.3.3 | 新增 | 0 / `972ce0f14fb0fe92932f45b887019b228ac4529f06d0a95eeb88ece1359d76ba` |
+| xz | 5.8.4 → 5.8.4 | 复用 | 0 / `b2b5d6523153be05c20bcc51cd358ea3dd1f4bf893748fdedb779ab508ea63ce` |
+| zstd | 未安装 → 1.5.7_1 | 新增 | 0 / `7fb4af03304cc4897326168cdcd53290311c5543150f5502a61c3e84b6d62765` |
+
+除 ca-certificates 使用 `all` 外，目标平台均为 `arm64_golden_gate`。复用三项的 bottle 哈希仅识别当前候选，运行身份以已有收据与安装后实际链接为准。ca-certificates 还保留旧 keg 2026-05-14，安装前 opt 指向 2026-08-13，安装后为 2026-09-25；旧 keg 保留，见第 2.8 节。当前集合没有安排升级 / 移除 openssl@3，也没有 pin 阻止上述四项升级。
+
+普通 Homebrew 会随上游和本机状态变化；执行前须重新预演并比较本表。`HOMEBREW_NO_AUTO_UPDATE` 只控制命令自动更新行为，不构成依赖锁。预演不验证真实 pour、链接、post-install 或所有反向依赖；实际安装发现损坏链接时仍可能触发相关依赖升级 / 重装，不能屏蔽检查来强行维持 23 / 4 / 3。出现额外动作、版本 / 哈希变化或源码构建需求时，先列明差异并更新影响范围。[Homebrew install / dry-run 说明](https://docs.brew.sh/Manpage#install-options-formulacask-)
+
+### 2.3 共享依赖与其他项目影响
+
+本轮保存的官方 API 指向 homebrew-core 提交 `d929e58761d4e047dbb728b514fae89f9eef1cf1`。另读取以下七份固定提交原文，重新计算内容 SHA-256 与 API 对照；没有执行配方或 post-install。其余候选的来源路径 / commit / SHA 保存在本地 API 证据中。
+
+| 官方配方原文 | SHA-256 |
+| --- | --- |
+| [qemu](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/q/qemu.rb) | `df8fe626603a12e042c0b33141343a3c36f059990addff1be4db4479fabe3561` |
+| [libssh](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/lib/libssh.rb) | `77d11f59dc8fbf677e0be68be9a7711f1433e5d238ea02a3e4bbc759392ee8ba` |
+| [openssl@4](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/o/openssl@4.rb) | `9e6998cc58157aa31b16144b11b67d686caccd3032d7882a76eccb53ce0730f7` |
+| [libunistring](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/lib/libunistring.rb) | `e19b8847465634aa2ab365c7fa641216450ad26cc02bddfce08c8d17342d21dc` |
+| [pcre2](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/p/pcre2.rb) | `2dcb74b4bc19dc81ace51feac7bb626b679c7b730eca1d3492d73fe822134fb8` |
+| [ca-certificates](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/c/ca-certificates.rb) | `e7807634f02d41cfad036cdebb546daacd45e118fcb463acc6c6e4f6e07dcf3f` |
+| [snappy](https://github.com/Homebrew/homebrew-core/blob/d929e58761d4e047dbb728b514fae89f9eef1cf1/Formula/s/snappy.rb) | `65ad62d494f32ebad469606114480e5aeb6e88cac51d6bd5067e7cfed4c86959` |
+
+**OpenSSL 4 的影响不止新增一个并存目录。** 当前 formula 不是 keg-only，明确允许覆盖共享 `bin/openssl`、OpenSSL 头文件、`libssl*` / `libcrypto*`、pkg-config 与 CMake 的 OpenSSL 发现入口。安装前 `bin/openssl`、`include/openssl`、`lib/libssl.dylib`、`lib/libcrypto.dylib` 和 `lib/pkgconfig/openssl.pc` 均指向 openssl@3 3.6.4；安装后已核对默认 CLI 与这些共享入口转向 OpenSSL 4.0.3。`/opt/homebrew/opt/openssl@3` 及其版本化 dylib 可以保留，但不能据此声称共享默认不变或所有项目无影响。
+
+| 变化 | 已观察到的使用路径 | 实际影响与后续验证 |
+| --- | --- | --- |
+| libunistring 1.4.2 → 1.5 | gettext 1.0 的收据与辅助 dylib 指向它；Git 收据间接包含 gettext | gettext 相关功能需验证；不能仅由收据推断每个 Git 命令必经该库 |
+| pcre2 10.47_1 → 10.49 | Git 2.54.0、ripgrep 15.2.0 的实际 Mach-O 直接链接共享 opt/pcre2 | 两工具会加载升级库；需用合成仓库 / 文本检查相关正则功能 |
+| snappy 1.2.2 → 1.3.1 | leveldb 1.23_2 直接链接；librime 1.17.0 经 leveldb 使用 | RadishLex 使用共享 librime 的本机开发 / 重新打包路径受影响；需合成数据的原生库功能验证 |
+| ca-certificates 2026-08-13 → 2026-09-25 | OpenSSL 3、Ruby、CocoaPods、FFmpeg 的收据依赖链；OpenSSL 3 的 cert.pem 指向共享 CA 文件 | post-install 重建 `/opt/homebrew/etc/ca-certificates/cert.pem`，可能改变现有 TLS 信任结果；保留 OpenSSL 3 不隔离此影响 |
+| 新增 openssl@4 4.0.3 | 共享 CLI / 编译入口；RadishLex 脚本调用未限定路径的 `openssl cms` | 默认命令行为、算法 / provider 和构建发现需单独核对；未实测不能承诺兼容 |
+| 新增 glib / gnutls / openssl@4 | API 声明 post_install_steps | glib 创建 `lib/gio/modules`，gnutls / OpenSSL 4 建立各自 etc 下的 CA 链接；均会写共享 prefix；本轮只核对安装结果，不重跑 post-install |
+
+ca-certificates 的 macOS post-install 会读取 `/Library/Keychains/System.keychain` 与 `/System/Library/Keychains/SystemRootCertificates.keychain` 中的证书，结合 Mozilla CA 生成上述 bundle；源码不读取登录钥匙串或私钥。安装前只审阅源码；安装后仅核对 bundle 的存在、大小、摘要及引用链接，未执行 `security` 或摘录证书内容，也未观测用户安装期间的 post-install 过程。不能以 bottle 哈希保证最终信任集合相同；升级后的 TLS 行为仍未验证。
+
+其他项目核对限于相关源码和已安装二进制的 `otool -L`，未修改或运行兄弟项目：RadishLex 的 `crates/ime-engine-rime/build.rs` 使用 `RIME_INCLUDE_DIR` / `RIME_LIB_DIR` 或 pkg-config 的 rime；`scripts/check-macos-upgrade-product-coordination.sh` 会取 `brew --prefix librime`；`scripts/build-manager-macos-dpk-qualified-product.sh` 使用未限定路径的 `openssl cms -verify`。其 `scripts/macos-imk/bundle_dylibs.py` 会复制动态库并改写包内引用，因此不能推断已打包应用会自动加载升级后的共享库；具体制品仍需独立核对。
+
+FFmpeg 的已安装二进制明确指向 `opt/openssl@3` 的版本化 dylib，不会仅因默认 `openssl` 切换就自动改用 ABI 4；但共享 CA 更新仍需考虑。其他项目通过 Git、ripgrep 或共享 TLS 间接受影响的范围取决于实际调用路径。本次不是所有项目的完整兼容性审计，也没有取得升级后的功能证据。
+
+### 2.4 正常 Homebrew 安装与失败处理方案
+
+以下保留正常安装 / 后续重装的操作边界。用户已完成本次安装并选择默认使用 OpenSSL 4；本轮仅做第 2.8 节安装后核验。需要 OpenSSL 3 的项目在各自命令或构建入口明确指定其专用路径，不全局切回，也不以 PATH 设置替代编译库路径选择。
+
+1. **复核实际范围。** 在现有 `/opt/homebrew` 重做版本 / 来源核对和 dry-run，确认本表的候选及新增 / 升级动作。若默认 OpenSSL 入口必须保持 3，则当前正常安装方案不满足该约束，应先调整方案；不临时加入强制链接、自定义 tap 或依赖跳过。
+2. **保存安装前状态。** 记录全部已装收据、相关 opt / linked-keg / bin / lib / 头文件及构建发现链接、受影响工具版本；在安装授权范围内保留受影响旧 keg、配置和 CA bundle 的可恢复副本，私密材料不进入仓库或日志。仅设置本次命令不清理旧版本；不运行全局 upgrade / cleanup / autoremove，不把保留旧 keg 当作完整回滚。
+3. **按正常依赖安装。** 使用现有 `/opt/homebrew/bin/brew install --formula qemu`，命令级保留第 2.2 节的自动更新 / 清理控制及官方依赖检查。只接受已审阅的 bottle；若需要源码构建、额外包、移除既有包或修改全局设置，停止并报告范围变化。正常安装会写共享 Cellar、opt、bin、lib、include、share 和 etc，并可能调整反向依赖；不可按专用环境的“共享零变化”验收。
+4. **核对实际结果。** 逐项比较收据 / 链接差异、真实版本及库来源，记录 OpenSSL 3 / 4、默认 CLI 与编译发现、CA bundle 的结果；验证 Git / ripgrep 及相关原生库的代表性合成用例。兄弟项目运行或修改按对应项目授权处理。本项目完成第 4 节的 QEMU CLI、TCG、机器型号和固件检查后，才取得工具可运行证据；guest 启动仍属后续验证。
+5. **失败保留现场。** 保存失败阶段、日志、已完成动作与共享状态差异，停止继续安装 / 清理。卸载 qemu 不会撤销四项升级、默认 OpenSSL 链接或 CA 更新；Homebrew 安装不是完整事务。恢复须逐项核对当前使用者与前置备份，形成针对实际失败的恢复操作，不直接回写旧收据、删除共享库或批量重链。没有演练过的恢复路径不声明可靠。
+
+本方案复用用户日常 Homebrew，后续升级由其正常维护流程管理。RadishRoot 在每次验收中记录实际 QEMU、依赖、固件与机器配置身份；共享升级后重跑受影响验证，不能长期沿用旧运行证据，也不自动引入项目私有冻结环境。
+
+### 2.5 Debian apt / sqv 验证方法与实测
+
+以下方法独立于宿主 QEMU 安装。已于 2026-10-14 在用户明确授权的固定 digest 临时容器内完成，实测结果见本节末尾；只验证签名、历史快照有效期与模拟求解，不安装五个工具包。重现时仍需覆盖镜像拉取和容器执行的授权。
+
+1. 仅拉取第 2.1 节 ARM64 manifest digest，记录实际平台、image ID 与容器 ID。使用任务专用临时容器和 `/work` 写入区，不使用 privileged、宿主设备、Docker socket 或其他项目卷；宿主只提供只读公开核验材料。核对镜像内 apt 3.0.3、sqv 1.3.0-3+b2、debian-archive-keyring 2025.1 和完整 dpkg 清单；保存 `/var/lib/dpkg/status` 哈希。版本或基础清单不符即停止。
+2. **离线 sqv。** 在 network=none 的容器内先读 `sqv --help`，使用镜像自带的 `/usr/share/keyrings/debian-archive-trixie-automatic.gpg` 验 trixie / updates，使用 `debian-archive-trixie-security-automatic.gpg` 验 security。命令形式为 `sqv --cleartext --signatures=1 --keyring=<对应 keyring> --output=<新的 Release 输出> <InRelease>`。记录 UTC 时间、keyring 哈希、工具版本、退出码及签名者；使用默认当前策略，不回拨时间、不放宽证书策略。三个都成功后，按输出 Release 重新校验压缩与解压索引。另用独立副本测试正文篡改和错误 keyring，必须失败；不能覆盖原证据。[sqv 1.3 手册](https://manpages.debian.org/trixie/sqv/sqv.1.en.html)、[keyring 包文件清单](https://packages.debian.org/trixie/all/debian-archive-keyring/filelist)
+3. **隔离 APT。** 新的网络阶段容器继续使用相同 digest；APT_CONFIG 指向 `/work/apt.conf`。将 `Dir::Etc::parts` 指向已创建的任务空配置目录、`main` 指向空配置文件，以隔离镜像额外配置 / hooks；sourcelist 指向 `/work/snapshot.sources`、sourceparts 指向任务空源目录，lists 为全新 `/work/lists`，archives 为 `/work/archives`，status 仍读 `/var/lib/dpkg/status`，pkgcache / srcpkgcache 为空。目录为 `_apt` 提供必要权限，不用关闭下载沙盒补救。用 apt-config dump 核对最终设置，不继承代理凭据或策略覆盖；记录输出时不包含秘密。不要把 parts 设为 `-`：APT 3.0.3 会尝试读取 `/etc/apt/-/` 并产生目录缺失警告。不同重跑使用新的任务子目录，不复用旧 lists。
+
+源文件仅包含以下两个 deb822 stanza；HTTP 沿用已审阅 snapshot 模板，避免为基础镜像缺 CA 而新增包，真实性继续由 Signed-By 和索引 / 包哈希保证。`Check-Valid-Until: no` 只处理这组历史快照的已知过期；保留 Check-Date 和签名检查，不设置 Trusted 或允许不安全仓库。
+
+```text
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian/20261005T000000Z/
+Suites: trixie trixie-updates
+Components: main
+Architectures: arm64
+Signed-By: /usr/share/keyrings/debian-archive-trixie-automatic.gpg
+Check-Valid-Until: no
+
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian-security/20261005T000000Z/
+Suites: trixie-security
+Components: main
+Architectures: arm64
+Signed-By: /usr/share/keyrings/debian-archive-trixie-security-automatic.gpg
+Check-Valid-Until: no
+```
+
+4. **实际 APT 更新与策略。** 执行 `apt-get -o APT::Update::Error-Mode=any -o Debug::Acquire::sqv=true -o Debug::pkgAcquire::Auth=true update`，要求退出 0，记录实际 sqv 验证链；需要方法协议细节时额外启用 `Debug::pkgAcquire::Worker=true`。本版本的 gpgv 调试开关不产生所需的 sqv 调用日志；不能出现未认证源、NO_PUBKEY 或下载失败后沿用旧索引。按第 2.1 节比对收到的三个 InRelease；若 APT 另存 lz4 等格式，用镜像自带 apt-helper cat-file 解码，再核对已认证的 Packages 哈希。另开全新 lists 目录，移除源内 Check-Valid-Until 例外，确认 updates / security 因过期而失败；不将该负向结果用于后续求解。[apt-get 手册](https://manpages.debian.org/trixie/apt/apt-get.8.en.html)、[APT 配置顺序](https://manpages.debian.org/trixie/apt/apt.conf.5.en.html)
+5. **只模拟求解。** 先用 apt-cache policy 核对五包的版本与快照来源，再在成功更新的配置下执行下列命令。必须得到 0 upgraded、5 newly installed、0 removed，Inst 恰好是表内五个精确版本，不能有基础包升级或额外 recommends。输出即使退出 0，集合不符也判失败。
+
+```sh
+apt-get --simulate --no-install-recommends --no-remove install \
+  gdisk=1.0.10-2+b1 dosfstools=4.2-1.2 mtools=4.0.48-1 \
+  libncursesw6=6.5+20250216-2 libpopt0=1.19+dfsg-2
+```
+
+6. **收尾。** 再次核对 dpkg status 哈希和包清单未变、archives 内无下载的 deb，保存命令、退出码和必要公开输出；退出并移除本任务容器及专用临时数据，保留证据时记录位置。只删除归属明确的镜像 / 缓存，不做全局 prune。失败时修正明确原因后重跑对应步骤，不关闭签名、改用移动源或实际安装来“试出”答案。只有这套实际流程通过才能记录 apt / sqv 验证；工具包安装与制镜像另按授权执行。
+
+#### 2026-10-14 实测结果
+
+验证使用固定 manifest `sha256:a2ca65377c251208de42e1a2722cb949211236c161b634f6f3663754e2d06850`；Docker inspect 返回 image ID 同值、`linux/arm64`，逻辑 Size 为 138,708,925 字节。初始本地不存在此镜像，本轮拉取成功。容器内 78 项完整包清单逐字匹配第 2.1 节的固定基础清单；用 `dpkg-query` 的 `${binary:Package}` 保留多架构后缀，不能用缺少后缀的 `${Package}` 误报版本差异。
+
+| 检查 | 实际结果 | 证据边界 |
+| --- | --- | --- |
+| 组件身份 | apt 3.0.3；sqv 包 1.3.0-3+b2，程序 1.3.0 / sequoia-openpgp 2.0.0 / Nettle 3.10；keyring 2025.1 | 使用基础镜像自带组件，没有另装验证器 |
+| 离线签名 | network=none；main / updates / security 的 sqv 均退出 0 | main / updates 输出 Debian 13 自动签名主钥指纹，security 输出对应安全主钥；均与第 2.1 节一致 |
+| 签名负向 | 三份正文篡改、三次错误 keyring，共六项均退出 1 | 保留原始证据，负向副本未用于 APT 更新 |
+| 索引链 | sqv 输出的 Release 验证三个压缩 / 解压 Packages 的大小与 SHA；APT 收到的三个 InRelease 与解码 Packages 再逐字匹配既有证据 | 未下载 .deb；不声明包体哈希实测通过 |
+| APT 源策略 | 全新隔离 lists 的 update 退出 0，无 W:/E:、NO_PUBKEY 或下载沙盒降级；调用日志显示 `/usr/bin/sqv`，三次退出 0、三次 Signature verification succeeded | Signed-By 仅相应 Debian 13 keyring；保持不安全源禁止与日期检查 |
+| 有效期负向 | 新 lists、仅 updates / security，去掉源内有效期例外后 update 退出 100；两源分别报 Release expired | 证明历史快照例外有必要；没有关闭签名或全局日期检查 |
+| 五包求解 | `0 upgraded, 5 newly installed, 0 to remove and 0 not upgraded`；Inst 恰为第 2.1 节五包及精确版本 | apt-cache policy 均为未安装、候选来自固定 trixie/main；groff-base / libgpm2 未进入事务 |
+| 无安装与清理 | 前后完整包清单相同，dpkg status SHA 相同，archives 无 .deb；两个任务容器最终退出 0 后删除，标签查询无残留 | 镜像缓存保留，无容器或后台验证进程；没有制镜像、QEMU 安装或业务实现 |
+
+独立 sqv 在 2026-10-14 13:33:50 UTC 开始，使用默认策略；APT 成功事务在 13:36:08 UTC 开始。APT 补采调用日志显示其自行传入 `--policy-as-of 2027-10-14`，本任务没有覆盖该策略日期，也没有回拨时钟。受限 keyring 的独立 sqv 诊断包含缺少其他并列签名公钥的提示；指定的 Debian 13 签名已满足 `--signatures=1`，不能把未验证的其他并列签名记作通过。
+
+| 容器内文件 | SHA-256 |
+| --- | --- |
+| `/usr/share/keyrings/debian-archive-trixie-automatic.gpg` | `8dbd0029697f8c9b009eeb9a153c6536b62ca031fa0a5b4cec74e8d718fccef6` |
+| `/usr/share/keyrings/debian-archive-trixie-security-automatic.gpg` | `be1a7981908ab9010352131fcbf101a9556f6a61db76a19a1c146d31ef2d72d8` |
+| `/var/lib/dpkg/status`（签名 / 求解前后相同） | `56d3fd5a297bdf152d897f3b39dd7d573d9941e0e69df3279e4ad5aada17cdb4` |
+
+这组运行关闭了固定 Debian 基础环境的签名策略、过期拒绝和五包模拟求解缺口，当时没有安装工具包。后续独立派生镜像的实际安装 / CLI 验证见第 2.6 节；GPT/FAT 文件操作和 T01 裸机编译仍未进行。
+
+### 2.6 本地 Debian 工具镜像：构建与验收
+
+2026-10-14 已按授权构建并保留任务专用工具镜像。构建单一入口为 [Dockerfile](../../../tools/debian-image/Dockerfile)，由它调用 [build-image.sh](../../../tools/debian-image/build-image.sh)；没有 Cargo / guest 业务入口。固定输入包括基础 digest、[snapshot.sources](../../../tools/debian-image/snapshot.sources)、[五包清单](../../../tools/debian-image/packages.tsv)和[基础 78 包清单](../../../tools/debian-image/base-packages.tsv)。五包清单每行依次为包名、版本、架构、字节数、SHA-256；基础清单逐字来自第 2.1 节固定上游 rootfs.manifest，SHA 仍为 `d36f1afce31468d16ff66da178751c73bfd5347271f8411015f8b937cd3b1132`。
+
+构建先核对 ARM64 / 基础清单，再用隔离 APT 配置认证固定 snapshot，下载且只接受五个精确包体。五个大小 / SHA-256 及 deb 内的 Package / Version / Architecture 均通过后，才以 `--no-download --no-install-recommends --no-remove` 安装；失败立即退出，不补装额外包或改用移动源。构建后核对原 78 包版本未变、总计恰为 83 包、dpkg audit 无异常；镜像保留构建来源与证据，删除本构建的索引和包体缓存。最终默认软件源也指向固定 snapshot，签名与日期检查保持启用，仅源内保留历史有效期例外。
+
+| 交付 / 核对项 | 本次实测 |
+| --- | --- |
+| 本地镜像标签 | `radishroot/debian-tools:trixie-20261005-arm64` |
+| 本地 manifest list / image ID | `sha256:cd67b70bf3a9c2f064349e7283a73412e726b053d309dc36f1960600e745395b` |
+| 平台与大小 | `linux/arm64`；Docker inspect Size 为 142,257,179 字节，不是新增宿主实际占盘测量 |
+| 五包安装 | gdisk 1.0.10-2+b1、dosfstools 4.2-1.2、mtools 4.0.48-1、libncursesw6 6.5+20250216-2、libpopt0 1.19+dfsg-2；新增 5、升级 0、移除 0 |
+| 包体 | 五个下载共 706,292 字节，全部 SHA / 大小 / 包身份匹配第 2.1 节；没有安装 recommends / suggests |
+| 完整包清单 | 83 项，原 78 项名称和版本逐字保持；运行容器再次查询相同。清单 SHA-256：`500dc039d96076bc642b2c15cb61d6b174c8f2336b2cfb895d94aae0dba8ac8f` |
+| 构建输入清单 | packages.tsv SHA-256：`9f12b981a31ad4a8483b3b773c276b46808f306b648ea3e60075c6383de5f7c8`；镜像中 recipe.sha256 的五份来源文件与仓库逐字相同 |
+| 工具运行 | sgdisk --version 为 1.0.10；mkfs.fat --help 显示 4.2；fsck.fat --help 正常输出用法；mformat / mcopy / mdir / mtype 的 -V 均为 4.0.48；七条命令均退出 0 |
+| 链接 / 包状态 | 七个可执行文件的 ldd 无 not found；dpkg audit 为空；运行前后 dpkg status SHA 均为 `ad0073442b403d2841e06c534d76f169a893ffc84023e1f6e561cf8a19a0ff33` |
+| 清理与外部状态 | 专用验证容器退出 0 后按完整 ID 删除，任务标签查询无残留；工具镜像、基础镜像与 Docker 构建缓存保留，没有 registry push |
+
+镜像内 `/usr/local/share/radishroot-debian-tools/` 保存完整 `packages.tsv`、`package-bodies.sha256`、`recipe.sha256`、dpkg 状态哈希、APT 配置 / 更新 / 安装日志与 `build/` 下的五份构建来源。包的 copyright 和公共许可证文件保留，来源登记见[许可与来源](../../governance/licensing-and-sources.md)。这些工具仅用于本地开发，不进入 RadishRoot guest 镜像；本轮没有发布或作分发许可结论。
+
+已执行的构建入口（仓库根目录，需相应 Docker 执行 / 下载授权）：
+
+```sh
+docker build --platform linux/arm64 --progress=plain \
+  --tag radishroot/debian-tools:trixie-20261005-arm64 tools/debian-image
+```
+
+本次运行验证使用上述不可变本地 image ID；以下命令可读取完整清单，容器退出即删除，不挂载宿主目录：
+
+```sh
+docker run --rm --network none --cap-drop ALL \
+  sha256:cd67b70bf3a9c2f064349e7283a73412e726b053d309dc36f1960600e745395b \
+  cat /usr/local/share/radishroot-debian-tools/packages.tsv
+```
+
+标签可被后续构建更新，运行证据绑定本次 ID；固定输入不保证包含构建时间 / provenance 元数据的整个镜像逐字重建为相同 ID。镜像只在本机保留，Docker 返回的本地 RepoDigests 不证明 registry 上已发布。2026-10-14 的工具版本 / 帮助和动态链接通过仅证明可执行入口可用，当时未创建测试盘；后续 GPT/FAT 文件操作证据见第 2.7 节，QEMU 安装后核验见第 2.8 节。Rust 安装后工具核验见第 2.9 节，项目编译及产品 AT 仍未执行。
+
+构建脚本仅供上述 Dockerfile 在固定容器内执行，不在 macOS 宿主直接运行。APT 更新、五包体核验、安装和完整清单对照是构建内检查；表中的七条 CLI 命令、ldd 和运行前后状态比较是本次构建后的独立验收，不由 Dockerfile 或现有 PR Checks 自动执行。修改配方后，应核对新镜像的固定输入与包清单，并在新 ID 上重新执行对应工具验收，不能沿用旧 ID 的成功记录。`sh -n tools/debian-image/build-image.sh` 只检查 shell 语法；`python3 scripts/check-repo.py` 只检查仓库治理，两者都不能替代真实构建。
+
+### 2.7 GPT/FAT 普通文件操作与独立读回
+
+2026-10-19 按授权复用第 2.6 节不可变镜像 ID，使用任务专用普通文件完成制盘、合成文件写入、独立读回和损坏检测。候选代码为 `ee6bcff7daad66cb780a9b1fb3bff5837254e4a2`；未修改镜像配方或安装依赖，没有 QEMU / guest、宿主设备透传或挂载真实磁盘。
+
+本地证据位于仓库忽略目录 `evidence/t01-disk-20261019-ee6bcff/`：`produce.sh` 为制盘步骤，`verify.py` 为宿主 Python 标准库只读检查，`damage.py` 创建新副本并记录精确损坏偏移，`check-damage.sh` 调用已有工具只读检查；`report.txt`、JSON、工具日志及 `SHA256SUMS` 保存结果与材料身份。这些是本批有限样本的验证材料，不是通用 FAT 实现、产品制盘入口或现有 CI 覆盖；大文件与本地材料不提交 Git。
+
+| 检查项 | 实际结果 |
+| --- | --- |
+| 整盘与 GPT | `disk.raw` 为 1,073,741,824 字节 / 512 字节扇区；独立核对保护 MBR、主备 GPT 头及分区数组 CRC、主备数组一致性、分区类型 / 名称 / 边界；通过 |
+| ESP | LBA 2048–264191，128 MiB FAT32；空文件系统，未放入引导程序；FAT 结构与检查通过 |
+| DATA | LBA 264192–2097118，共 1,832,927 扇区；mkfs.fat 实际文件系统为 1,832,922 扇区，分区末尾 5 扇区不属于 FAT；容量检查通过 |
+| 布局提示 | sgdisk 提示 DATA 结束位置未按 2048 扇区对齐，可能影响部分磁盘加密工具；此布局用至 GPT 最后可用 LBA，主备 GPT 与分区无重叠。本批不改变 MVP 契约或冻结未来产品制盘参数 |
+| 合成材料 | 空目录；1649 字节跨扇区文本；41 字节带空格名称文件；52 字节 UTF-8 名称 `萝卜.txt`；1 MiB 二进制模式文件。写盘前确定各自大小和 SHA-256 |
+| 独立读取 | 制盘容器退出后，宿主标准库解析 FAT32、双 FAT、备份引导扇区、FSInfo 签名、簇链、短名 / LFN；四文件的名称、长度和原始内容哈希均与独立预期一致，空目录成立 |
+| 写入边界 | mtools 写入前后 DATA 之外的两段字节（包含 ESP、主备 GPT）SHA-256 相同；正常镜像在故障测试后保持原哈希 |
+| 包状态 | 制盘容器前后 83 包名称 / 版本逐字一致，两个容器 dpkg status 前后均未变；未安装、更新或移除包 |
+| 正常镜像 SHA-256 | `fe3cc43bb11e88b84929c8b5bd7b712fc925f2e3c7b9b3749eb244d89a678583` |
+
+五个故障案例均由正常盘生成独立稀疏副本；逐字节对照证明只有声明偏移发生改变。工具检测将材料只读挂载，另核对检测前后哈希，未修复或格式化损坏盘。
+
+| 故障案例 | 独立检查（CLI 均退出 1） | 外部工具实际行为 |
+| --- | --- | --- |
+| 主 GPT 头 CRC 损坏 | 主头无效，备份有效 | sgdisk 退出 0，报告 Main header ERROR，并在内存中使用备份 |
+| 主备 GPT 头 CRC 均损坏 | 两头均无效 | sgdisk 退出 0，输出 Creating new GPT entries in memory，随后 No problems found；不能据此接受原盘 |
+| 主 GPT 分区数组损坏 | 主数组 CRC 无效，备份有效 | sgdisk 退出 0，报告 Main partition table ERROR 和 CRC 问题 |
+| DATA 主备 FAT 引导扇区的扇区大小清零 | 拒绝 FAT 几何参数 | fsck.fat -n 退出 1，Logical sector size is zero |
+| 合成文本首字节篡改 | 文件内容与预期哈希不符 | fsck.fat -n 退出 0；结构完整不证明内容正确 |
+
+**验收不能只取 sgdisk 的退出码或末尾 No problems found，也不能用 fsck.fat 的结构检查代替内容哈希。** 正常盘独立检查退出 0；五个损坏盘独立检查均退出 1，并核对具体失败类别。独立读取器的故障结果与原始 GPT CRC、预先生成的材料摘要及外部工具诊断一起构成本批证据，不声称覆盖所有 FAT/GPT 损坏模式。
+
+两个容器均使用 `--pull never`、无网络、只读根文件系统、cap-drop ALL、no-new-privileges、1 CPU / 256 MiB / 64 PID 上限；仅挂载本任务目录。容器均退出 0，按完整 ID 删除后，任务标签 `com.radishroot.task=t01-disk-20261019-ee6bcff` 查询无残留。保留原工具镜像、六份 1 GiB raw、五份分区 FAT 文件及日志；稀疏文件实际占盘约 50 MiB，逻辑容量合计约 10.33 GB，精确清单见本地报告。不保留后台资源。
+
+这关闭了已有工具制盘、独立读取及本批故障检测的缺口；不证明内核驱动、flush、guest 重启持久化、引导或安装成立，T01、M0 与产品 AT 均未因此通过。
+
+### 2.8 QEMU 正常安装后的实测核验
+
+2026-10-19，用户报告已完成正常 Homebrew 安装，授权核对版本、动态链接、默认 OpenSSL 与固件并更新文档。本轮没有执行安装 / 升级 / 卸载、修改共享链接或启动 guest。以下证据来自已安装文件、收据和真实 CLI；没有用户安装全过程日志，不补写下载 / post-install 成功过程，也不把历史预演当作安装结果。
+
+| 核验项 | 实际结果 | 证据边界 |
+| --- | --- | --- |
+| 可执行文件 | `/opt/homebrew/bin/qemu-system-x86_64` 与 `qemu-img` 均报告 11.1.2；`file` 为 Mach-O arm64；系统仿真器 `codesign --verify --verbose` 退出 0 | 证明本机工具可运行及签名结构校验通过，不等于产品引导通过 |
+| 安装版本与来源 | 第 2.2 节全部 30 项活动版本匹配候选；收据为 homebrew/core、arm64、poured_from_bottle；QEMU SBOM 的根 bottle digest 为表内 `a399faaf…9d0d33` | 不声称重新校验了下载归档；三项复用仍沿用既有安装身份 |
+| 相对安装前状态 | 新增 27 份收据，对应 23 个新增包和 4 个升级版本；原 40 份收据逐字未变且未删除；安装前采集的链接中 42 条发生变化 | 与预演范围一致；不是安装器全部动作的日志或完整恢复备份 |
+| 加速器 / 机器 | `-accel help` 仅列出 `tcg`；`-machine help` 列出 `pc-q35-11.1`，`q35` 为它的别名 | 后续运行候选使用精确机器名；未实例化机器、未冻结全部 CPU / 设备参数 |
+| 显示后端 | `-display help` 列出 `none`、`curses`、`cocoa`、`dbus` | 没有 SDL / GTK；本轮未打开 GUI 或验证显示交互 |
+| 依赖与库检查 | `brew missing qemu` 退出 0；QEMU 30 项集合加相关既有工具共 38 包的 `brew linkage --test` 退出 0，无缺失库 | 既有工具含 OpenSSL 3、Git、ripgrep、leveldb、librime、Ruby、CocoaPods、FFmpeg；不等于各项目功能回归通过 |
+| 实际加载路径 | 对 QEMU、qemu-img 与 OpenSSL 3 / 4 的 Homebrew 动态库递归读取 35 个 Mach-O 的依赖及 LC_RPATH，绝对库路径均存在，无待解析的 `@rpath` / `@loader_path` 引用；QEMU `--version` 的 dyld 加载日志确认 libssh 与 OpenSSL 4 加载 | macOS 系统库由系统加载器处理；没有用文件系统缺少 dyld shared-cache 实体误报缺库 |
+| OpenSSL 默认与并存 | 本次 shell 的 `openssl` 解析到共享入口并输出 4.0.3；`opt/openssl@3/bin/openssl` 仍输出 3.6.4；共享 bin、include、lib、pkg-config 与 CMake 的 OpenSSL 路径均解析到 4.0.3 | 核对的是本次进程 PATH 与文件路径；未执行各项目构建，也未改变用户 shell 配置 |
+| CA 引用 | OpenSSL 3 / 4 的 cert.pem 均指向 `/opt/homebrew/etc/ca-certificates/cert.pem`，文件非空，289562 字节；核验前后摘要一致 | 只记录文件状态，没有对比安装前 CA 内容或验证实际 HTTPS 信任结果 |
+
+QEMU 与 qemu-img 实际链接 `opt/libssh/lib/libssh.4.dylib`，该库链接 `opt/openssl@4/lib/libcrypto.4.dylib`；这里 libssh 的 `.4` 是它自己的 ABI 名称，不是 OpenSSL 版本号。已有 FFmpeg 仍显式链接 OpenSSL 3 的 `libssl.3.dylib` / `libcrypto.3.dylib`，相关库存在且链接检查通过。QEMU 的 SBOM 包含构建时较旧 libssh 的记录，而安装收据与实际链接对应当前 libssh 0.12.2_1；不能把 SBOM 的构建依赖当作当前运行依赖清单。
+
+固件使用本次 QEMU 包内的 `share/qemu/firmware/60-edk2-x86_64.json`：接口为 UEFI，映射为 flash / raw，目标为 x86_64、`pc-i440fx-*` / `pc-q35-*`；两个实体路径均位于当前 QEMU keg 内且存在。文件尺寸与 SHA-256 先由 Python 读取，再用系统 shasum 独立复核一致：
+
+| 已安装文件（相对 QEMU keg） | 字节数 | SHA-256 |
+| --- | --- | --- |
+| share/qemu/firmware/60-edk2-x86_64.json | 770 | `455a4a2212f79f01c843bb1dc7d520862331f912fe37a33edbe1bff8c31de8fe` |
+| share/qemu/edk2-x86_64-code.fd | 3653632 | `33090cc07675baa5190d9f1e84bf5176b33bcbfa9bacac522961150cdb6dbb2a` |
+| share/qemu/edk2-i386-vars.fd | 540672 | `5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e` |
+| share/qemu/edk2-licenses.txt | 42903 | `1ddeaed2e7d2e9ecb960bdfc1b8ee45387aff70d056d985d145949af3951657c` |
+
+固件代码与 VARS 均不同于第 1 节的 UTM 样本；VARS 尺寸也不同，不混用。后续每次 guest 运行从此模板复制独立 VARS，代码只读；本次没有写模板或做 UEFI 启动验证。已读取 QEMU 的 LICENSE / COPYING / COPYING.LIB 和 EDK II 汇总许可文本，登记见[许可与来源](../../governance/licensing-and-sources.md)，不将 QEMU 许可代替固件许可。
+
+本地证据位于忽略目录 `evidence/t01-qemu-20261019-8909c35/`，包括步骤脚本、退出码、收据、静态 / 实际加载路径、固件摘要和前后基线，连同任务缓存约 40 MiB。核验前后 67 份收据、9789 条采集链接、Homebrew commit 与 CA bundle 摘要完全一致。`brew linkage` 首次提示自动开启开发者模式；核对发现持久设置未写入，配置文件修改时间早于本轮。随后仅在检查进程设置 `HOMEBREW_DEVELOPER=1` 复验，配置哈希 / 修改时间不变且持久键仍缺省；没有执行全局模式切换。检查只使用已缓存元数据，没有下载软件或启动后台资源。
+
+本节关闭 QEMU 版本、依赖缺失、默认 OpenSSL 与固件文件身份的核验缺口。真实 guest 启动 / 显示、网络 / 存储行为、RadishLex 打包及各项目功能兼容性仍未验证；T01、M0 与产品 AT 不能因此记为完成。
+
+### 2.9 Rust nightly 安装后工具核验
+
+2026-10-19，用户报告 Rust 安装完成，授权核对版本、组件、裸机 target 和链接器并更新文档。本轮只执行已装工具的查询与文件检查，没有运行安装器、下载发行归档、创建 Cargo 工程或编译源文件。工具链位于 `~/.rustup/toolchains/nightly-2026-10-13-aarch64-apple-darwin/`；下述路径除另注外均相对此目录。
+
+| 核验项 | 实际结果 | 证据边界 |
+| --- | --- | --- |
+| rustc | `1.101.0-nightly (e9bbadf68 2026-10-12)`，完整 commit `e9bbadf6824e65b3583c2dda3a0926ec76df9143`；host 为 aarch64-apple-darwin，LLVM 23.1.3 | 版本查询通过，尚未编译项目 |
+| Cargo | CLI 输出 `1.101.0-nightly (29c5daa1a 2026-10-07)` | manifest 的 Cargo 包版本为 `0.102.0-nightly`，与 CLI 展示版本分别记录；commit 一致，不把包版本误写成 CLI 版本 |
+| rustfmt / Clippy | rustfmt `1.11.0-nightly`，Clippy `0.1.101`，均报告 e9bbadf682 / 2026-10-12 | 只验证工具启动，未对项目执行格式化或静态分析 |
+| 七项组件 | rustc、cargo、宿主 rust-std、裸机 rust-std、rust-src、rustfmt、clippy，安装配置与候选集合完全一致 | manifest 中名称为 rustfmt-preview / clippy-preview；没有以 rustup 显示名差异误报缺失 |
+| 裸机 target | installed 查询包含 `aarch64-apple-darwin` 和 `x86_64-unknown-none`；后者 lib 目录含 core / alloc / compiler_builtins 各一份 rlib 与 rmeta | 六文件存在且非空；三个归档内共 431 个 ELF 对象头为 ELF64、小端、x86_64、可重定位；不是实际链接或运行证明 |
+| rust-src | `lib/rustlib/src/rust/library/` 中 core、alloc、std 的 src/lib.rs 存在且非空 | 文件身份记录于证据；目标使用预编译 core，T01 最小编译不必先启用 build-std；使用 alloc 仍需 allocator |
+| 内置目标配置 | arch=x86_64、64 位、std=false、panic=abort、disable-redzone=true、code-model=kernel、linker=rust-lld、linker-flavor=gnu-lld | 来自已安装 rustc 的 target-spec-json；没有创建自定义 target 或修改目标配置 |
+| 链接器 | `lib/rustlib/aarch64-apple-darwin/bin/rust-lld -flavor gnu --version` 输出 LLD 23.1.3，LLVM commit `aab11ee0ea5ea9a1d462ad0bc1fae9d9bb643019` | rustc / Cargo / rust-lld 均为原生 arm64 Mach-O；dyld 日志确认链接器加载同一 nightly 内的 libLLVM；未执行目标链接 |
+| 默认与显式选择 | 1.96.0、1.97.1 与新增 nightly 并存；默认仍是 1.96.0，本次进程 RUSTUP_TOOLCHAIN=1.96.0；显式 +nightly 查询命中正确 sysroot | 本轮未改默认、全局 profile、目录 override 或 shell；后续 xtask 及其子命令须使用相同工具链选择 |
+
+安装前保存的官方日期清单 SHA-256 为 `1919aa356b8e4a07d05fc702cd543c3d956d7caf5b3d80caa2a74e9c5d3b114c`。安装后的 multirust-channel-manifest.toml 不能与原文作全结构等同判断：本地版本缺少 artifacts / git_commit_hash 等字段，并补有空 components / extensions。逐项比较七项选定组件的日期、版本、available、gzip / xz URL 与摘要均相符；这是元数据身份核对，不是重新校验发行归档或全部已装文件来源。六个裸机库文件与 rust-lld 的实测 SHA-256 已经 Python 和系统 shasum 两路核对。
+
+已读取随包 README 的许可说明并保留 COPYRIGHT.html、COPYRIGHT-library.html 与 licenses/ 文本，见[许可与来源](../../governance/licensing-and-sources.md)。原工具链保留；核验前后 rustup settings 摘要、三套工具链目录清单及合计 35 份配置 / 组件元数据摘要一致，不扩大为安装前后全部文件逐字不变证明。
+
+本地证据保存在忽略目录 `evidence/t01-rust-20261019-bac6c12/`，包括只读辅助脚本、14 项查询的命令 / 退出码、链接器实际加载输出、安装元数据、目标归档头检查、文件摘要与随包许可，约 16 MiB；不保存工具链二进制或目标库副本。没有后台资源。这关闭安装后工具核验缺口；最小内核实际编译、最终 ELF 链接、宿主 / 内核依赖隔离和产品运行仍未验证，T01、M0 与产品 AT 均未因此通过。
+
+## 3. 安装影响与清理边界
+
+| 动作 | 写入与资源影响 | 恢复 / 清理方式 |
+| --- | --- | --- |
+| 安装指定 nightly 和组件 | 写入 `~/.rustup/toolchains/` 与下载缓存；可能占用数 GiB，实际以下载清单为准 | 保留现有 1.96.0 / 1.97.1 与默认设置；仅在确认未被其他项目使用时移除本任务新增工具链 |
+| 正常 Homebrew 安装 QEMU | 写共享 `/opt/homebrew`；23 项新增、4 项升级、3 项复用；默认 OpenSSL 与共享 CA 发生变化，详见第 2.3 节 | 保留受影响旧 keg / 配置及状态记录，不自动清理；卸载 QEMU 不等于回滚依赖，按第 2.4 节逐项评估恢复 |
+| 构建 Linux 工具镜像 | OrbStack 镜像存储、构建缓存、包索引及专用输出目录产生写入 | 记录项目镜像 ID / digest 和容器 ID；退出本任务容器，仅清理归属明确的资源，不执行全局 prune |
+| T29 Linux Live 安装验证 | 已授权的 ISO 缓存、提取物、独立源副本与每轮新建的 1 GiB 目标盘 | 运行结束关闭 QEMU，保留原包、专用盘及日志。清理时按[本轮清单](../acceptance/m5.md#267-t29-linux-live-安装与目标保护)单独确认归属，不批量清理工作区 |
+| T30 安装失败与独立启动 | 仅新建源与安装盘副本、故障盘及新空白重装盘 | 按[运行索引](../acceptance/m5.md#268-t30-安装失败与独立启动验收)保留失败盘、重装盘与读盘证据，不自动覆盖或清理 |
+| T31 内部交接 | 生成独立打包目录、声明索引和待填报告 | 按[交接记录](../acceptance/m5.md#269-t31-内部交付材料与复验报告)保留同一轮包、读回与报告，单独确认后才清理 |
+| 后续制盘 / VM 验证 | 每份 raw 逻辑容量 1 GiB，副本数与实际占用另记；每次运行有独立 VARS 和日志；guest 基线 1 vCPU / 512 MiB，宿主另有仿真开销 | 仅使用仓库忽略目录内的任务普通文件，不挂宿主物理盘；结束关闭任务进程，保留失败副本时记录路径 |
+
+本次预演对应的 27 项新增 / 升级制品，registry 大小元数据合计下载 **155,783,479 字节**、安装大小 **879,078,127 字节**，约 156 MB / 879 MB；不包含三项既有依赖，不需要第二套 Homebrew / portable Ruby。QEMU 本体为 113,262,802 / 728,988,917 字节（下载 / 安装）。已核对各平台 manifest 的制品 digest，未下载软件归档；这是制品容量估计，不是净磁盘增量，另需保留旧 keg、下载缓存、临时目录和恢复材料空间。
+
+Rust 与 QEMU 下载安装的 10–30 分钟仍只是未测量预算。此前 Debian 构建由 BuildKit 报告基础元数据阶段 37.2 秒、安装 RUN 阶段 29.2 秒；这些分阶段时间受网络与缓存影响，不是完整构建计时或固定预算。安装前列出包管理器实际解析的新增 / 升级项、总下载量与磁盘需求；不运行全局 upgrade，不改变 shell 配置或现有 Docker 默认 context。
+
+Limine 二进制与 Rust crate 已按第 2.11 节单独授权配对；T03 内存 / 设备、T04 GPT 与 T05 FAT 依赖已按第 2.12–2.14 节单独授权引入，T06 的既有 x86_64 中断 ABI 特性按第 2.17 节授权启用；T07 图形 / 输入及宿主 runner 的依赖与资源另见 [T07 实施契约](../../topics/kernel-devices.md#t07-实施契约与验证方案)，授权和执行状态统一见 current，不包含在以上宿主工具安装集内。T01 最小 no_std 编译不需要先安装所有 T02–T05 依赖；形成引导镜像前必须完成 Limine 协议修订、资产哈希与许可核对。当前 raw / UEFI 方向不预装 xorriso、NASM、完整 LLVM 或 Linux Live 介质，确有实现需要时再补具体版本。
+
+此前仅在本地工具镜像引入 Debian 基础系统与五包，仓库保存构建配方及文本清单，不提交第三方二进制。已按[许可与来源策略](../../governance/licensing-and-sources.md)登记；Rust nightly 已安装并记录来源 / 随包许可，见第 2.9 节；QEMU / EDK II 已在本机安装并读取许可，见第 2.8 节。QEMU formula 的 GPL-2.0-only 不覆盖所有附带固件，EDK II 依据其 `edk2-licenses.txt` 单独记录。本表不是分发许可结论，也不承诺打包这些宿主工具。
+
+## 4. 分层验证方案
+
+以下是分层验收要求。Debian 签名 / 快照策略与模拟求解已有第 2.5 节证据，工具镜像安装及 CLI 可运行性已有第 2.6 节证据；工具文件操作、独立读取及五类损坏检测已有第 2.7 节证据；QEMU 安装后的 CLI、链接、OpenSSL 与固件核验已有第 2.8 节证据；Rust nightly 的版本、组件、target 与链接器核验已有第 2.9 节证据。第 2.10 节补齐 T01 工程编译、宿主检查和独立 ELF 证据，第 2.11 节补齐 T02 真实引导，第 2.12 节补齐 T03 内存 / PCI / HAL，第 2.13 节补齐 T04 块存储 / GPT，第 2.14 节补齐 T05 FAT，第 2.15–2.16 节记录 M0 收口，第 2.17 节补齐 T06 异常 / 时钟 / 循环，第 2.18 节补齐 T07 图形 / 输入 / 窗口，第 2.20 节补齐 T08 共享文件服务，第 2.21 节补齐 T09 命令与串口输入，第 2.22 节补齐 T10 共享工作台，第 2.23 节补齐 T11 自动联动，第 2.24 节补齐 T12 正常同步与电源；其余未执行的项目不能勾为通过。安装完成与业务实现完成分开验收。
+
+| 层次 | 方法与通过条件 | 失败处理 / 证据边界 |
+| --- | --- | --- |
+| 安装前身份核对 | Rust 日期 manifest 与组件可用；正常 Homebrew 重新预演匹配第 2.2 节版本 / revision / rebuild / bottle 哈希和 23 / 4 / 3 动作，明确共享默认 OpenSSL / CA 影响；Debian 平台 digest、快照签名经实际 apt / sqv 策略验证，包身份及求解匹配 | 缺包、哈希不符、版本漂移或额外安装 / 重装项则停在该项；不自动换源或选 latest，先列出差异 |
+| Rust 工具可运行 | 显式 `cargo +nightly-2026-10-13 -V` / `rustc +nightly-2026-10-13 -Vv`，核对已装 target / 组件及 rust-lld | 避免 `RUSTUP_TOOLCHAIN=1.96.0` 干扰；不改用户全局默认；版本输出仅证明工具可执行 |
+| QEMU 功能枚举 | `qemu-system-x86_64 --version`、`-machine help`、`-accel help`、`-display help` 与 `qemu-img --version`；记录实际支持的精确 pc-q35-* 名称、TCG 和显示后端 | 功能枚举核对 pc-q35-11.1 / TCG，实际显示交互依据 [Cocoa 实测](../acceptance/m1.md#235-m1-候选-cocoa-预填复验)及 [T27 无窗口重放](../acceptance/m4.md#265-t27-开发镜像候选与覆盖审查)。缺少要求的后端时报错。 |
+| 宿主链接与共享影响 | 安装授权后核对 QEMU / libssh 的 `otool -L`、递归库 / LC_RPATH / 脚本来源，核对 libssh 使用 OpenSSL 4、既有 OpenSSL 3 路径仍有效；共享收据 / 链接变化与计划一致，按风险补共享工具及 CA 影响检查 | 元数据 ABI 标记不能替代运行证据；不能全局屏蔽反向依赖检查来宣称安全；失败时保留共享差异并按第 2.4 节处理；先确认归属，不盲目回写或批量卸载 |
+| 固件核对 | 读安装包 descriptor、许可证、两个文件尺寸与 SHA-256；代码只读，VARS 每次从模板复制 | 描述文件与实体路径不一致、架构不符则失败；不能用“有 .fd”证明可启动 |
+| Linux 工具可运行 | 在项目专用 ARM64 容器读取 dpkg 精确包版本、sgdisk / mkfs.fat / mtools 版本；记录基础与最终镜像 digest、完整包清单 | 不进入其他项目容器；没有目标包不得报告环境就绪；不使用 privileged 或透传宿主设备 |
+| 工具制镜像验证 | 只对新建普通文件生成规划中的 1 GiB / 512 字节扇区 GPT、128 MiB FAT32 ESP 和 DATA；检查主备 GPT、边界及 FAT；合成文件复制后用独立读取路径对照内容哈希 | 不把制盘工具成功当作内核持久化通过；读盘前确保无活动 guest，不自动修复损坏样本 |
+| T01 工程验证 | 实现获授权后建立真实 Cargo workspace 和入口；干净输出目录编译 x86_64-unknown-none 最小 no_std 内核，确认 ELF x86_64；宿主与内核依赖图隔离，记录实际 features / lockfile | 不能用宿主 cargo check 或版本输出替代裸机编译；无入口时不建占位成功检查 |
+| T02–T05 / M0 | 固定精确机器名、CPU / 设备参数、TCG、固件及镜像哈希；取得引导、写入、flush、重启读回、宿主独立校验与失败证据 | 依 MVP 的 T / AT 执行；UEFI 启动画面、最小编译或模拟器通过均不能替代 M0 完成 |
+
+ARM64 宿主模拟 x86_64 使用 TCG，硬件虚拟化要求宿主与 guest 架构匹配；不以 ARM64 容器可运行推断 x86_64 guest 已验证。[UTM 架构说明](https://docs.getutm.app/settings-qemu/system/)、[QEMU 加速器与能力枚举](https://www.qemu.org/docs/master/system/introduction.html)
+
+## 5. 盘点限制与复核入口
+
+本机事实来自 `uname` / `sw_vers`、`command -v`、rustup installed 查询、已有 rustc / cargo / rust-lld 的版本输出、应用 Info.plist、`file` / `strings`、固件 descriptor / `shasum` / 文件尺寸，以及 Docker 格式化只读 API。新增核对包括 Docker / GHCR registry JSON、固定官方配方与 AST、签名快照索引、包路径 HEAD、本地安装收据，以及固定 Debian 容器的 sqv / APT 更新、负向检查、模拟求解和派生工具镜像的包体 / 安装 / CLI 证据。2026-10-19 补充 GPT/FAT 普通文件制盘、宿主独立解析、原始 CRC / 文件哈希及五类损坏副本的实际证据。UTM 动态库字符串不是独立 QEMU 的运行结果；本机性能与完整产品行为仍未验证；nightly 的 T01 实际编译 / 链接见第 2.10 节，T02 guest 引导见第 2.11 节；用户安装后的 QEMU / 固件核验见第 2.8 节，Rust 工具链核验见第 2.9 节。
+
+早期 Homebrew 的 `list --versions` 即使设置 NO_AUTO_UPDATE 仍尝试刷新 API，代理失败后改用只读 Cellar；这不是安装清单查询成功的证据。2026-10-19 采用任务专用缓存、官方 API 和实际 dry-run 成功取得当前计划。首次联网受沙盒代理限制，为同一元数据目标取得权限后成功；未安装工具或修改全局代理。Docker API 和 sysctl 的早期权限限制仍按原记录解释，不据此补填硬件性能。
+
+`install --dry-run` 仍经过 `perform_preinstall_checks`，可能创建缺失目录或准备 portable Ruby，不能一概视作零写入命令。安装前预演先读本机源码，确认所需共享目录与 portable Ruby 已存在后执行；任务缓存、日志和临时文件产生写入。预演前后 Homebrew commit、全部 40 份安装收据 SHA-256、424 条已采集共享链接与目录存在性完全一致，当时 qemu Cellar 和 `/opt/rrt01` 均未出现。此检查覆盖上述对象，不能扩大为全磁盘字节不变证明。
+
+本地公开证据保存在忽略目录 `evidence/t01-homebrew-20261019-19ad0a5/`：官方 API、七份配方原文、27 份 registry manifest、dry-run / info 输出、已装库链接、前后基线与摘要，连同缓存实际占盘约 40 MiB。临时脚本仅用于安装前盘点，不是项目安装入口；该预演没有下载 bottle / 源码归档、读取钥匙串、安装 / 更新 / 卸载 / 链接操作或后台资源。旧 AST / 专用前缀分析保留为历史；当前方案见第 2.2–2.4 节，安装后的事实以第 2.8 节为准。

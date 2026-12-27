@@ -164,11 +164,33 @@ impl Shell {
         files: &mut FileService<B>,
         capture: impl FnOnce(&'s History) -> Result<HistoryRows<'r>, Error>,
     ) -> Result<Reply<'r>, Code> {
+        let id = self.record_submission(line)?;
+        Ok(self.execute_parsed(id, parser::parse_in(line, &self.cwd), files, capture))
+    }
+    fn record_submission(&mut self, line: &str) -> Result<u64, Code> {
         let id = self.allocate_command_id()?;
         if line.len() <= LINE_BYTES && !line.trim().is_empty() {
             self.history.as_mut().borrow_mut().record(id, line);
         }
-        Ok(self.execute_parsed(id, parser::parse_in(line, &self.cwd), files, capture))
+        Ok(id)
+    }
+    pub(crate) fn export_diagnostic<B: Backend>(
+        &mut self,
+        target: &Path,
+        overwrite: bool,
+        files: &mut FileService<B>,
+    ) -> Result<(String, Reply<'static>), Code> {
+        // FAT 路径不含双引号或反斜线。此行仅供历史和结果展示，执行时直接提交类型化请求。
+        let flag = if overwrite { "--overwrite " } else { "" };
+        let line = alloc::format!("diagnose export {flag}\"{}\"", target.as_str());
+        let command_id = self.record_submission(&line)?;
+        let command = Command::DiagnoseExport {
+            path: String::from(target.as_str()),
+            overwrite,
+            focus: None,
+        };
+        let reply = self.execute_parsed(command_id, Ok(command), files, Self::capture_history);
+        Ok((line, reply))
     }
     pub(crate) fn explain<B: Backend>(
         &mut self,

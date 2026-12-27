@@ -48,6 +48,7 @@ pub(super) fn clone_sparse(source: &Path, runner: &mut Runner) -> Result<PathBuf
         target.display(),
         source.display()
     ))?;
+    runner.vm.data_clones += 1;
     Ok(target)
 }
 fn apply_patches(path: &Path, patches: &[Patch], label: &str) -> Result<()> {

@@ -1,0 +1,111 @@
+---
+maintenance: living
+---
+
+# 诊断导出、命令与故障复验
+
+先核对[环境要求](../environment.md)、[授权与隔离](../../governance/agent-collaboration.md#系统与虚拟机操作)。以下命令按场景选用，启动数和时限用于估算，运行结论见[验收记录](../../records/README.md)。
+
+## 诊断导出专项
+
+[候选 A](../../planning/candidate-a.md)以同一启动内的操作与状态为准。终端执行 `diagnose export report.json`，已有目标默认拒绝。覆盖必须显式使用 `--overwrite`。关注操作的可选参数、快照采样时点及 64 KiB 限制见 [ADR 0003](../../adr/0003-diagnostic-export-candidate-a.md#诊断包契约)。
+
+- A1 主路径使用下方 [T09](#t09-内置命令与行输入入口) 的 `--shell-only`。独立失败矩阵为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --diagnostic-failures`，预计 6 次启动、7 张引导或源盘及 6 张 DATA 副本。两组独立申请资源。
+- 分别核对非法路径、只读、离线、资源上限、历史淘汰及 FileSync 失败。核对结构化错误、提交身份、写入字节、持久化状态、FAT 与 DATA 外摘要。写回失败允许出现约定的残留和非零检查结果；不得将其记录成导出成功。
+- A2 文件区选择 Export，输入相对或绝对路径，核对规范化目标。冲突后分别取消与确认覆盖，再用终端查询操作与详情。[AT07 只读入口](workbench.md#t13-at07-工作台交互入口)不执行完整可写矩阵。按[验收矩阵](../../planning/candidate-a.md#验收矩阵)准备专用可写来宾和输入，缺少执行入口的场景保持待验。退出后核对文件、JSON、操作身份与盘面。
+
+## T09 内置命令与行输入入口
+
+修改命令注册表时，同步复核[手写的 help 顺序清单](../../../kernel/src/shell/tests/help-commands.txt)。宿主测试逐项比较注册表，串口测试独立核对首次帮助的全部命令名称与顺序，并比较从历史重新执行后的完整回复。清单包含 T20 的四项系统查询和 `inspect`，不从生产注册表自动生成。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --shell-only
+```
+
+`--shell-only` 与其他分组互斥。基础七例覆盖外部串口编辑 / 命令写入、同盘只读重开、只读拒绝、FileSync / VolumeSync / DeviceFlush 失败及损坏 FAT，另加一例 A1 `t09-diagnostic`，覆盖诊断导出、显式覆盖、关注操作、独立 JSON 与 FAT 校验。该组预计启动 8 次，生成 9 张引导 / 源盘、7 张专用 DATA 副本；单 VM 60 秒。宿主逐字发送并等待实际接收确认，以防 UART 输入队列溢出；未确认不能当成已输入。文件只由 guest 的共享服务创建，宿主按独立预期读回。完整基础套件和 A1 失败矩阵须分别核对。
+
+T09 建立六个基础内置命令，T12 在同一 `kernel::shell::parser::COMMANDS` 增加 sync / reboot / shutdown，T14 增加 cd / pwd / mkdir / rm，T15 增加 mv / cp 并扩展 write。help 和所有入口共用该表。串口与图形终端共用 Command / Reply / Output、4096 字节行编辑器和历史环。每会话独占 101 个 4 KiB 页，保留 100 条完整输入。容量、提交时点与草稿回看见 [T17 输入契约](../../topics/workbench-terminal.md#t17-命令行与输入历史契约)。引号、转义、分页和 ID 规则见 [T09 实施契约](../../topics/workbench-terminal.md#t09-实施契约与验证方案)，电源扩展见 [T12 实施契约](../../topics/installation-lifecycle.md#t12-实施契约与验证方案)。`write` 默认创建，显式覆盖按 [T15 实施契约](../../topics/storage-files.md#t15-实施契约与验证方案)。`cat` 每次 4096 字节并报告 offset / eof，`ls --next` 使用服务校验过的游标。`operations` 与完整 ID 的 `explain` 查询同一记录，解析失败不伪造文件操作。记录缺失和事件淘汰明确返回。
+
+T17 的 `history`、`clear` 均无参数。前者包含本次提交，COM1 顺序编码历史环，图形终端按预算先腾位再保存紧凑快照。后者发出一次 `cleared` 回复。图形清屏释放已有结果，并保留输入历史、目录游标与文件区详情。
+
+工作台直接从类型回复排版表格。整数在单元格显示时才转为十进制，目录的空大小显示为横线。达到 512 行或 64 KiB 展示上限且仍有内容时，状态行注明触及的限额。终端输入区用 PageUp / PageDown 翻页，Up / Down 按钮每次滚动五行并将焦点交给输入区。详见 [T17 表格与滚动契约](../../topics/workbench-terminal.md#t17-表格展示与滚动契约)。
+
+默认启动在 T08 服务 Ready 后建立控制台，每轮最多接收 32 字节；COM1 读写保持单 BSP 所有权，UART 库保留的 LSR 接收错误会使当前行拒绝。正常行可用左右 / Home / End / Delete、上下历史、退格、Enter；Esc 等待最多 100 ms 区分方向序列后取消，Ctrl-C 立即取消。UTF-8 / 控制序列 / 容量损坏后只接受换行或 Ctrl-C 恢复，不执行残余文本。当前不提供 ANSI 终端兼容性、PTY 或外部程序。
+
+默认 / T07 / T09 VM 的串口改用权限 0700 任务目录内的 Unix 字符 socket，路径记为 `console_private_socket`，所有输出仍保存到 serial.log。`RR:CONSOLE:REPLY` 为转义 JSON 展示投影，保留数值、布尔、空值、文件引用、原始 bytes hex / 可解码文本，以及完整操作错误与副作用；不能把未知编码解释成文件损坏。串口编辑帧记录插入的 Unicode 标量或编辑动作及光标位置，回看时发出替换后的整行。输入确认和拒绝使用独立 CONSOLE 帧，文件内容中的换行不会伪造验收记录。
+
+既有 `run --serial` 仍在默认服务 / 图形首帧和静止检查完成后自动结束，`--shell-only` 则由宿主完成外部命令后结束；没有新增常驻终端窗口。图形终端、输出滚动与双面板的接入见 T10。真实结果、宿主 / guest 逐字段等价性、负对照和资源见[验收记录 §2.21](../../records/acceptance/m1.md#221-t09-最小终端与操作记录验收)。
+
+## T19 共享查询预检与执行
+
+查询源在 `shell::parser::COMMANDS` 中显式登记。管道首段支持 `ls [path]`、`help` 及 T20 状态源，后段支持 `where`、`select` 和 `sort`。`select` 可选列由上一段的 schema 决定，当前最宽的 `volumes` 为 9 列。该段最多 18 个词元，包含动词、列名和未加引号的逗号。其他段最多 8 个词元，整行限 4096 个 UTF-8 字节。共享 Shell 从终端当前目录解析路径，逐段绑定字段和字面量。普通 `ls`、`ls --next` 与独立修改命令沿用各自的行为。[T19 查询管道契约](../../topics/workbench-terminal.md#t19-查询管道契约)
+
+`xtask test --host` 通过共享 Shell、串口输入和工作台提交命令。阶段校验失败时，`error.kind="query"`，`stage` 从 1 起算，并返回 `code` 和 `token`。`Syntax` 与 `InvalidPath` 另含 `cause`。例如 `ls | select name | sort size_bytes` 在第 3 段返回 `UnknownField` 和 `size_bytes`。宿主分别核对计划中的列、比较符和字面量，以及实际后端调用计数、原操作序号和待续页游标。
+
+成功的类型化查询输出 `kind="table"`，有序 `schema` 和 `records` 共用列序。`RowLimit` 和 `ByteLimit` 带 `limit` 和 `observed`，`WorkspaceLimit` 给出申请失败的阶段。工作台结果队列按实际容器与数据容量计量，超额沿用 `ResourceLimit` 和 `evicted_results`。[T19 任务](../../mvp-plan.md#t19-查询-schema-与-where--select--sort)记录 AT09 和 AT11 查询子项的验收。[AT11 矩阵](../../mvp-plan.md#17-故障验收材料与证据)还包含输入、历史、操作记录及目录分页。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-queries --timeout-secs 60
+```
+
+该入口从普通 release 内核启动一台无窗口 QEMU，以只读专用 DATA 验证 QMP 键盘和 COM1 的共同查询样本。独立预期核对整数与空值排序、投影、201 项目录全局排序、错误阶段、无效管道无服务操作及原游标续页。工作台复验 1000 / 1001 行、超额后输入恢复与正常关机，精确 JSON 字节边界由宿主夹具覆盖。保留实际 PPM、键鼠重放比较、`t19-query-memory.json`、启动前后整盘 SHA-256 和独立 FAT 校验记录。
+
+## T20 系统状态查询与 AT24
+
+`xtask test --host` 通过共享 Shell、COM1 输入解码和工作台验证类型化状态、实时采样、磁盘与卷的身份区别、未知内存字段及离线首错详情。`inspect volume` 使用卷的诊断操作 ID 打开旧记录，状态查询本身不创建服务操作。[T20 查询契约](../../topics/operations-recovery.md#t20-状态与对象查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-status --timeout-secs 60
+```
+
+入口用普通 release 内核启动两次无窗口 QEMU。健康只读盘核对正常状态、成功与失败详情及自然关机。第二张专用盘只在宿主制造 DATA BPB 损坏，guest 验证挂载失败仍可查询状态并打开原始记录，由宿主回收。分别保留实际 COM1 回复、工作台帧、适用帧的宿主重放、驱动与分配器日志和整盘摘要。健康只读盘另做独立 FAT 读盘。
+
+## T21 写入失败与独立读盘
+
+`xtask test --host` 核对覆盖中途的写入字节、一次挂载的扫描预算、最终 flush 的首错、目录代次和工作台详情。详情与失败回复共用原操作记录。目标状态来自文件同步阶段，持久化由最终设备 flush 确认。[T21 写入失败与目标状态契约](../../topics/operations-recovery.md#t21-写入失败与目标状态契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-write-failures --timeout-secs 60
+```
+
+入口为四个无窗口场景分别准备专用 DATA。普通 release 内核在一个仅剩一簇的 FAT32 文件系统上创建复制目标。独立读取两份 FAT 和最后一簇的负载。其余三个场景使用 boot-test 内核，分别注入覆盖复制的第二组写入、文件同步和最终设备 flush 失败。每个场景核对立即回复、Details、COM1 原操作、目录刷新失败、关机和重启拒绝，以及仍可查询的离线卷。QEMU 由宿主回收，退出后再以只读方式核对目标、无关文件、FAT 结构和 DATA 外字节。
+
+## T22 变更缺口、操作记录与启动身份
+
+`xtask test --host` 验证第 256 条和第 257 条操作、长路径容量、阶段事件淘汰，以及电源原记录保留。操作清单和详情分配失败时返回 `ResourceLimit`。对合法同启动 ID，`OperationEvicted` 表示记录已离开缓冲区，`OperationUnavailable` 表示该编号从未分配。异启动 ID 返回 `ForeignBoot`。[T22 保留与恢复契约](../../topics/operations-recovery.md#t22-保留与恢复契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-recovery --timeout-secs 60
+```
+
+首轮使用 boot-test 内核暂停工作台消费变更。COM1 经共享 Shell 执行 33 次真实写入，填满变更历史后恢复订阅，用独立预期核对重查目录和旧终端结果。随后填到第 257 条操作，对比保留范围和两端的淘汰提示。两次启动均要求 QMP 确认正常关机。第一次退出后独立读盘，第二次使用普通 release 内核只读打开同一 DATA，核对相同序号下新旧启动身份和整盘摘要。
+
+## T23 块请求超时与 DMA 隔离
+
+文件服务接管设备后，块请求等待失败先锁存首错并隔离 DMA。设备状态读回为零且 PCI bus master 已关闭时，直接丢弃未完成请求的 bounce 数据并释放队列，回到共享服务的离线诊断。复位未确认时保留请求、缓冲与队列，来宾受控停止。[T23 超时契约](../../topics/operations-recovery.md#t23-块请求超时与离线诊断契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-device-timeout --timeout-secs 60
+```
+
+入口在同一只读任务专用 DATA 上执行两次 boot-test。两例均提交真实设备 flush，并隐藏完成观察以触发 HPET 时限。第一例确认复位后 DMA 计数归零，工作台接收等待期间送入的一个按键，随后完成系统状态查询。工作台与 COM1 查回同一首错，文件查询与正常电源请求被拒。第二例另隐藏复位确认，检查隔离资源仍保留及来宾终止。宿主回收两个进程后核对整盘摘要、FAT 内容和 DATA 外字节。
+
+## T23 复制协作与状态查询
+
+来宾复制在单一 FAT 挂载中按最大 4096 字节的块推进。每个检查点处理有界的工作台和 COM1 输入。`operations` 与 `inspect operation` 可查询原操作的阶段和已接受字节。文件区保留已提交的目录快照，新的磁盘与电源请求返回 `Busy`。复制终态回复仍使用提交时分配的 `command_id`，中途查询可能先收到回复。[T23 复制协作与查询契约](../../topics/operations-recovery.md#t23-复制协作与查询契约)
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-copy-progress --timeout-secs 60
+```
+
+入口在普通 release 内核上用工作台创建副本，再通过 COM1 显式覆盖。两次复制期间交叉核对图形和串口的真实查询、操作身份、目录代次和已接受字节，并查验忙碌请求未获得操作 ID。正常关机后独立读回两个文件，比较全部字节、FAT 结构及 DATA 外区域。M4 的固定负载输入延迟由 AT18 单独测量。
+
+该入口还从来宾截图读取复制条填充宽度，检查复制字节推进及终态撤下活动条。`--workbench-transfers` 检查同一控件在文件区成功详情和中断覆盖失败详情中的像素，并用原操作记录及独立 FAT 读盘核对两种终态。宿主渲染测试覆盖最小布局、未知总长、空文件、全量接受后仍在写回及优先显示输入错误。
+
+## T23 GPT / FAT 故障查询
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --workbench-storage-faults --timeout-secs 60
+```
+
+入口使用普通 release 内核与只读引导盘，对三张任务专用 DATA 副本分别改动 GPT 主表 CRC、主备表 CRC 及 FAT 主备 BPB 扇区大小。GPT 两例按只读导出，避免固件启动时写回 GPT。可写宿主块设备另验证 GPT 降级的写入门禁。FAT 例按可写导出，核对服务的离线门禁。工作台与 COM1 必须兑现相同只读或离线策略，保留原挂载错误并继续响应诊断。有效备份例正常关机后独立校验 FAT 路径和字节，离线两例由宿主回收。三盘均比较运行前后的整盘 SHA-256，GPT 两例另以原盘和精确补丁验证故障制作范围。[T23 故障查询契约](../../topics/operations-recovery.md#t23-gpt--fat-故障后查询契约)

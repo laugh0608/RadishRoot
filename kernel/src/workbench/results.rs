@@ -3,22 +3,48 @@ use super::*;
 use alloc::collections::TryReserveError;
 use shell::history::{History, HistoryRows};
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Submission {
+    Terminal(String),
+    DiagnosticExport { path: Path, overwrite: bool },
+}
+
 impl View {
     pub(super) fn execute_command<B: Backend, R>(
         &mut self,
+        submission: Submission,
         files: &mut FileService<B>,
         capture: impl FnOnce(&History) -> Result<HistoryRows<'static>, TryReserveError>,
         report: impl FnOnce(&shell::Reply) -> R,
     ) -> Option<R> {
-        let line = self.submitted.take().expect("submitted command intent");
-        let results = &mut self.results;
-        let evicted = &mut self.evicted;
-        let previous_count = results.len();
-        let reply = self.shell.execute_with_history(&line, files, |history| {
-            make_room(results, evicted, line.capacity() + history.snapshot_bytes())?;
-            capture(history).map_err(|_| shell::Error::ResourceLimit { evicted_results: 0 })
-        });
-        let Ok(reply) = reply else {
+        let previous_count = self.results.len();
+        let result = match submission {
+            Submission::Terminal(line) => {
+                let results = &mut self.results;
+                let evicted = &mut self.evicted;
+                self.shell
+                    .execute_with_history(&line, files, |history| {
+                        make_room(results, evicted, line.capacity() + history.snapshot_bytes())?;
+                        capture(history)
+                            .map_err(|_| shell::Error::ResourceLimit { evicted_results: 0 })
+                    })
+                    .map(|reply| (line, reply))
+            }
+            Submission::DiagnosticExport { path, overwrite } => {
+                let result = self.shell.export_diagnostic(&path, overwrite, files);
+                if !overwrite
+                    && let Ok((_, reply)) = &result
+                    && let Err(shell::Error::Service(error)) = &reply.result
+                    && error.code == Code::AlreadyExists
+                    && error.stage == Stage::Create
+                    && error.object.as_ref() == Some(&path)
+                {
+                    self.show_dialog(FileDialog::DiagnosticOverwrite { path });
+                }
+                result
+            }
+        };
+        let Ok((line, reply)) = result else {
             self.notice = Notice::IdentityExhausted;
             return None;
         };

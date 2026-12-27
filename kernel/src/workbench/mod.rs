@@ -24,6 +24,7 @@ use core::fmt::Write;
 use embedded_graphics::prelude::Point;
 use mutations::{FileDialog, FileMessage};
 pub use render::Layout;
+use results::Submission;
 use scrollbar::{FileDrag, FileScrollbar};
 use services::path::Path;
 pub use text::Text;
@@ -144,7 +145,7 @@ enum Intent {
         source: FileRef,
         target: FileRef,
     },
-    Command,
+    Command(Submission),
     Details(OperationId, DetailsFrom),
     Preview(FileRef),
 }
@@ -190,7 +191,6 @@ pub struct View {
     pressed: Option<(Focus, Option<usize>)>,
     file_drag: Option<FileDrag>,
     pending: Option<Intent>,
-    submitted: Option<String>,
     input_rejected: bool,
     pub events: u64,
     pub releases: u64,
@@ -251,7 +251,6 @@ impl View {
             pressed: None,
             file_drag: None,
             pending: Some(Intent::List(false)),
-            submitted: None,
             input_rejected: false,
             events: 0,
             releases: 0,
@@ -313,7 +312,8 @@ impl View {
             return None;
         };
         self.notice = Notice::Ready;
-        if files.active_copy().is_some() && !matches!(intent, Intent::Command | Intent::Details(..))
+        if files.active_copy().is_some()
+            && !matches!(intent, Intent::Command(_) | Intent::Details(..))
         {
             self.mutation_busy();
             self.dirty = true;
@@ -374,10 +374,14 @@ impl View {
                     overwrite: Overwrite::Confirmed(&target),
                 },
             ),
-            Intent::Command => {
+            Intent::Command(submission) => {
                 self.select_record(0);
-                reported = self.execute_command(files, shell::history::History::snapshot, report);
-                self.offer_diagnostic_overwrite();
+                reported = self.execute_command(
+                    submission,
+                    files,
+                    shell::history::History::snapshot,
+                    report,
+                );
             }
             Intent::Details(id, source) => {
                 self.details_from = source;
@@ -527,8 +531,7 @@ impl View {
                     return;
                 }
                 if let Ok(Some(line)) = self.editor.apply(Edit::Submit) {
-                    self.submitted = Some(line);
-                    self.schedule(Intent::Command);
+                    self.schedule(Intent::Command(Submission::Terminal(line)));
                 }
             }
             Focus::Files => {
@@ -672,10 +675,9 @@ impl View {
                 }
                 if matches!(
                     self.pending,
-                    Some(Intent::Command | Intent::Navigate(_) | Intent::OpenTerminal)
+                    Some(Intent::Command(_) | Intent::Navigate(_) | Intent::OpenTerminal)
                 ) {
                     self.pending = None;
-                    self.submitted = None;
                 }
                 self.left = false;
                 self.pressed = None;

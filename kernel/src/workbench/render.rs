@@ -21,6 +21,7 @@ pub struct Layout {
     pub input: Rectangle,
     pub detail: Option<Rectangle>,
     dialog: Option<Rectangle>,
+    diagnostic_path: Option<Path>,
     pub controls: Vec<(Focus, Rectangle)>,
     pub cw: u32,
     pub row: u32,
@@ -179,15 +180,29 @@ impl Layout {
                 ),
             ]);
         }
+        let diagnostic_path = match &view.dialog {
+            Some(FileDialog::DiagnosticExport) => view.diagnostic_target(),
+            Some(FileDialog::DiagnosticOverwrite { path }) => Some(path.clone()),
+            _ => None,
+        };
         let dialog = view.dialog.as_ref().map(|dialog| {
-            let width = (w - 24).min(cw * 48);
-            let height = row * 6 + 8;
+            let mut width = (w - 24).min(cw * 48);
+            let mut height = row * 6 + 8;
+            // 长目标先扩宽再增加换行空间，保证确认前可复核规范化路径。
+            if let Some(path) = &diagnostic_path {
+                let chars = path.as_str().chars().count() as u32;
+                if chars > (width - 16) / cw * 2 {
+                    width = w - 24;
+                    let rows = chars.div_ceil((width - 16) / cw).max(2);
+                    height = ((rows + 4) * row + 8).min(h - 16);
+                }
+            }
             let x = (w - width) / 2;
             let y = (h - height) / 2;
             if dialog.accepts_path() {
                 controls.push((
                     Focus::DialogInput,
-                    rect(x + 8, y + row * 3, width - 16, row),
+                    rect(x + 8, y + height - 8 - row * 3, width - 16, row),
                 ));
             }
             controls.extend([
@@ -210,6 +225,7 @@ impl Layout {
             input,
             detail,
             dialog,
+            diagnostic_path,
             controls,
             cw,
             row,
@@ -394,13 +410,14 @@ fn display_path(path: &str, columns: usize) -> String {
 
 fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &View, l: &Layout) {
     frame(s, r, true);
-    let (x, y, w, _) = parts(r);
+    let (x, y, w, h) = parts(r);
     let title = match dialog {
         FileDialog::NewDirectory => "New folder",
         FileDialog::Delete(_) => "Delete permanently?",
         FileDialog::Rename(_) => "Rename file",
         FileDialog::Copy(_) => "Copy file",
         FileDialog::OverwriteCopy { .. } => "Replace existing file?",
+        FileDialog::DiagnosticExport if l.diagnostic_path.is_some() => "Export diagnostics to",
         FileDialog::DiagnosticExport => "Export diagnostics",
         FileDialog::DiagnosticOverwrite { .. } => "Replace diagnostic export?",
     };
@@ -428,20 +445,22 @@ fn file_dialog(s: &mut Surface<'_>, r: Rectangle, dialog: &FileDialog, view: &Vi
             let target = display_path(target.path.as_str(), (columns * 2).saturating_sub(3));
             let _ = write!(text, "From {source}\nTo {target}");
         }
-        FileDialog::DiagnosticExport => {
-            let _ = write!(
-                text,
-                "Path is relative to {}. Existing files require confirmation.",
-                view.directory.as_str()
-            );
-        }
-        FileDialog::DiagnosticOverwrite { path } => {
-            let _ = write!(text, "Target exists:\n{}", display_path(path, columns * 2));
+        FileDialog::DiagnosticExport | FileDialog::DiagnosticOverwrite { .. } => {
+            if let Some(path) = &l.diagnostic_path {
+                let rows = (h - 8) / l.row - 4;
+                let _ = text.write_str(&display_path(path.as_str(), columns * rows as usize));
+            } else {
+                let _ = write!(
+                    text,
+                    "Absolute path or relative to\n{}",
+                    display_path(view.directory.as_str(), columns)
+                );
+            }
         }
     }
     lines(
         s,
-        rect(x + 8, y + l.row + 4, w - 16, l.row * 3),
+        rect(x + 8, y + l.row + 4, w - 16, h - 8 - l.row * 3),
         &text,
         0,
         l,

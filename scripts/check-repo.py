@@ -10,6 +10,12 @@ import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
 
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+    import markdown_refs
+else:
+    from scripts import markdown_refs
+
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_POINTER = '# Claude Code Entry\n\nSee @AGENTS.md\n'
 MAX_AGENTS_LINES = 300
@@ -19,7 +25,7 @@ REQUIRED = (
     'CODE_OF_CONDUCT.md', '.editorconfig', '.gitattributes', '.gitignore',
     'docs/README.md', 'docs/STANDARDS.md', 'docs/status/current.md', 'docs/product-plan.md',
     'docs/mvp-plan.md', 'docs/development/standards.md',
-    'docs/architecture/architecture-map.html', 'scripts/sync-architecture-map.py',
+    'docs/architecture/architecture-map.html', 'scripts/sync-architecture-map.py', 'scripts/markdown_refs.py',
     'docs/governance/agent-collaboration.md',
     'docs/governance/repository-governance.md',
     'docs/governance/licensing-and-sources.md',
@@ -92,23 +98,22 @@ def inventory(root):
     return sorted(files), has_git, []
 
 
-def check_links(root, name, text):
+def check_links(root, name, targets, anchors):
     errors = []
-    # Ignore fenced examples. Inline and reference links are supported, anchors are not validated.
-    text = re.sub(r'^(`{3,}|~{3,}).*?^\1[^\n]*$', '', text, flags=re.M | re.S)
-    links = re.findall(r'\]\(\s*(<[^>]+>|[^\s)]+)', text)
-    links += re.findall(r'^\s*\[[^\]]+\]:\s*(<[^>]+>|\S+)', text, flags=re.M)
-    for target in links:
+    for target in targets:
         target = target.strip('<>')
         parsed = urlsplit(target)
-        if parsed.scheme or parsed.netloc or not parsed.path:
+        if parsed.scheme or parsed.netloc:
             continue
-        candidate = (root / name).parent / unquote(parsed.path)
+        source = root / name
+        candidate = source.parent / unquote(parsed.path) if parsed.path else source
         resolved = candidate.resolve()
         if not resolved.is_relative_to(root.resolve()):
             errors.append(f'{name}: link leaves repository: {target}')
         elif not resolved.exists():
             errors.append(f'{name}: missing link: {target}')
+        elif parsed.fragment and resolved.suffix == '.md' and unquote(parsed.fragment) not in anchors.get(resolved, ()):
+            errors.append(f'{name}: missing Markdown anchor: {target}')
     return errors
 
 
@@ -273,6 +278,8 @@ def check_repository(root, base_ref=None):
         return errors, 'incomplete', 0
     files, has_git, forbidden = inventory(root)
     errors.extend(f'generated/private file is tracked: {p}' for p in forbidden)
+    anchors = {}
+    links = {}
     for name in files:
         path = root / name
         if path.is_symlink():
@@ -299,9 +306,12 @@ def check_repository(root, base_ref=None):
             except ValueError as exc:
                 errors.append(f'{name}: expected JSON-compatible YAML/JSON: {exc}')
         if path.suffix == '.md':
-            errors.extend(check_links(root, name, text))
+            anchors[path.resolve()] = markdown_refs.anchors(text)
+            links[name] = list(markdown_refs.links(text))
             if name.startswith('docs/'):
                 errors.extend(check_frontmatter(name, text))
+    for name, targets in links.items():
+        errors.extend(check_links(root, name, targets, anchors))
     if (root / 'CLAUDE.md').read_bytes() != CLAUDE_POINTER.encode('utf-8'):
         errors.append('CLAUDE.md must match the @AGENTS.md pointer template')
     agents_raw = (root / 'AGENTS.md').read_bytes()

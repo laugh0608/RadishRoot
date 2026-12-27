@@ -1,10 +1,14 @@
+---
+maintenance: frozen
+---
+
 # ADR 0002：通用仓库底层与本项目适配
 
-日期：2026-10-14（Asia/Shanghai）。状态：已接受的本地治理基线；远端执行状态见 current。
+日期：2026-10-14（Asia/Shanghai）。状态：已接受的本地治理基线；当时的远端状态见[启用记录](../devlogs/2026-10.md#2026-10-14远端默认主线pr-合并与-ruleset-生效)。
 
 ## 背景
 
-产品 / MVP 文档已有基线，但仓库底层只有简要原则，没有模板、Ruleset 声明或可重复检查。本次按用户要求只读参考 Radish、RadishMind、RadishCatalyst、RadishFlow、RadishAxiom，提取长期共性；不复制业务实现、全量规范或当期 CI。
+决策时产品 / MVP 文档已有基线，仓库底层只有简要原则，没有模板、Ruleset 声明或可重复检查。本次按用户要求只读参考 Radish、RadishMind、RadishCatalyst、RadishFlow、RadishAxiom，提取长期共性；不复制业务实现、全量规范或当期 CI。
 
 ## 决策与取舍
 
@@ -13,7 +17,7 @@
 - master 使用严格 Candidate Quality、0 审批、讨论解决、禁止删除 / 强推；管理员 bypass 仅 PR 内，作为有记录的例外。dev 不强制 PR、不自动跑 push CI。
 - 先建立真正执行文档 / 治理验证的 Repo Hygiene，未来按实际工程加入 Rust / no_std / VM 组件。CI 聚合拒绝跳过、取消和缺失结果，不预建假业务 job。
 - 检查器用 Python 标准库，可在尚无 Git 时运行；workflow 采用可由 json 模块解析的 YAML 子集。暂不为治理搭建 Rust xtask 或安装 YAML 库；真实工程建立后若迁移，替换单一实现，不保留双份规则。
-- 原创许可继续待定；不导入兄弟 LICENSE、资产、运行依赖、服务、公开仓库身份或安全报告地址。
+- 决策时原创许可待定，后续采用[根许可证](../../LICENSE)；不导入兄弟 LICENSE、资产、运行依赖、服务、公开仓库身份或安全报告地址。
 
 ## 参考与适配
 
