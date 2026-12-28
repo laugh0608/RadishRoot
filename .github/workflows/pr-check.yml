@@ -51,6 +51,15 @@
           "run": "bash .radish-size/check.sh --range \"$RADISH_SIZE_BASE\" \"$RADISH_SIZE_HEAD\""
         },
         {
+          "name": "Check repository layout policy",
+          "shell": "bash",
+          "env": {
+            "RADISH_LAYOUT_BASE": "${{ github.event.pull_request.base.sha }}",
+            "RADISH_LAYOUT_HEAD": "${{ github.event.pull_request.head.sha }}"
+          },
+          "run": "if [[ -n \"$RADISH_LAYOUT_BASE\" && -n \"$RADISH_LAYOUT_HEAD\" ]]; then\n  bash .radish-layout/check.sh --range \"$RADISH_LAYOUT_BASE\" \"$RADISH_LAYOUT_HEAD\"\nfi\nbash .radish-layout/check.sh --audit"
+        },
+        {
           "name": "Check repository",
           "shell": "bash",
           "env": {

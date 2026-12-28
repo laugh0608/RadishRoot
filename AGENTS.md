@@ -82,6 +82,7 @@
 - **工程基线与提交卫生**：使用当前用户身份与 Conventional Commits；提交卫生与 AI 署名由 `.githooks/commit-msg` 强制拦截，格式、UTF-8/LF、体量与链接由检查脚本兜底。
 - **同步架构图**：文档、实现与配置不一致时先判过期方并收口；模块归属、上下游、阶段或验收状态变化时同批更新[架构与进度图](docs/architecture/architecture-map.html)，每周收工按[同步约定](docs/governance/agent-collaboration.md#架构与进度图同步)复核。
 - **单文件体量门禁**：单文件源码与文档体量由 `.radish-size/check.sh`（`.radish-size/policy.tsv`）在 Git 钩子与 CI 强制约束（行数、UTF-8 字节数、最长单行与非空行平均字节数四维硬上限；存量超标文件只许缩小或持平，禁止压成长行规避）。
+- **目录结构门禁**：仓库顶层命名、阶段目录边界与禁入杂物由 `.radish-layout/check.sh`（`.radish-layout/policy.tsv`）在 Git 钩子与 CI 强制约束（遵循家族 `layout-policy/v1`）。
 
 ```bash
 python3 scripts/check-repo.py                                  # 仓库治理、文档链接与架构图检查

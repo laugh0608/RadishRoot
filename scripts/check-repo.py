@@ -213,7 +213,7 @@ def check_contract(root):
     need('set(needs) == {"repo-hygiene", "rust-checks"} and all(job.get("result") == "success" for job in needs.values())' in step['run'], 'aggregate success-only contract drift')
     component = jobs['repo-hygiene']
     need(component['name'] == 'Repo Hygiene', 'component name drift')
-    checkout, assets, sizes, check, tests = component['steps']
+    checkout, assets, sizes, layout, check, tests = component['steps']
     need(assets == {
         'name': 'Check binary asset policy',
         'if': "github.event_name == 'pull_request'",
@@ -230,6 +230,16 @@ def check_contract(root):
                 'RADISH_SIZE_HEAD': '${{ github.event.pull_request.head.sha }}'},
         'run': 'bash .radish-size/check.sh --range "$RADISH_SIZE_BASE" "$RADISH_SIZE_HEAD"',
     }, 'repository size range or PR condition drift')
+    need(layout == {
+        'name': 'Check repository layout policy',
+        'shell': 'bash',
+        'env': {'RADISH_LAYOUT_BASE': '${{ github.event.pull_request.base.sha }}',
+                'RADISH_LAYOUT_HEAD': '${{ github.event.pull_request.head.sha }}'},
+        'run': 'if [[ -n "$RADISH_LAYOUT_BASE" && -n "$RADISH_LAYOUT_HEAD" ]]; then\n'
+               '  bash .radish-layout/check.sh --range "$RADISH_LAYOUT_BASE" "$RADISH_LAYOUT_HEAD"\n'
+               'fi\n'
+               'bash .radish-layout/check.sh --audit',
+    }, 'repository layout policy contract drift')
     need(checkout['uses'] == 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683', 'checkout pin drift')
     need(checkout['with'] == {'fetch-depth': 0, 'persist-credentials': False}, 'candidate checkout/credentials drift')
     need(check['env'] == {'BASE_SHA': '${{ github.event.pull_request.base.sha }}'}, 'PR base binding drift')

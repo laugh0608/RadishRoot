@@ -186,6 +186,12 @@ class RepositoryChecks(unittest.TestCase):
         self.mutate_json('.github/workflows/pr-check.yml', change)
         self.assertIn('binary asset range or PR condition drift', self.errors())
 
+    def test_layout_check_contract_drift(self):
+        def change(workflow):
+            workflow['jobs']['repo-hygiene']['steps'][3]['run'] = 'true'
+        self.mutate_json('.github/workflows/pr-check.yml', change)
+        self.assertIn('repository layout policy contract drift', self.errors())
+
     def test_untracked_text_and_links(self):
         (self.root / 'new.md').write_bytes(b'Bad \r\n[broken](missing.md)\r\n')
         errors = self.errors()

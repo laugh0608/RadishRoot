@@ -72,7 +72,7 @@ master 目标保护：禁止删除 / 强推、必须 PR、解决讨论、严格�
 
 Rust 工程已接入真实 fmt / check / clippy / tests、no_std 目标链接；存储 / DMA / 电源接真实 guest 与独立读盘；UI 和安装补交互与介质移除证据。实现新增时同步扩展验证，不能长期用文档 CI 代表内核质量。
 
-`.githooks/pre-commit` 与 PR 另执行[资产](../../.radish-assets/policy.tsv)和[四维体量](../../.radish-size/check.sh)检查。体量按文件类别与采用基线处理，存量超出维度只能持平或下降。`check-repo.py` 校验工作流配置和文档关联，不能替代对实际提交差异的两项检查。启用本地钩子及检查命令见[开发规范](../development/standards.md#二进制资产门禁)。
+`.githooks/pre-commit` 与 PR 另执行[资产](../../.radish-assets/policy.tsv)、[四维体量](../../.radish-size/check.sh)和[目录结构](../../.radish-layout/check.sh)检查。体量按文件类别与采用基线处理，存量超出维度只能持平或下降；目录结构当前零例外接入。`check-repo.py` 校验工作流配置和文档关联，不能替代对实际提交差异的三项检查。启用本地钩子及检查命令见[开发规范](../development/standards.md#二进制资产门禁)。
 
 ## 6. 同步与首次引导
 

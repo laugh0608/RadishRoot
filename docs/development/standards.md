@@ -99,3 +99,7 @@ README 稳定定位；AGENTS 维护启动级规则，CLAUDE 仅作三行指针�
 ## 单文件体量门禁
 
 暂存区的四维体量由 `bash .radish-size/check.sh --staged` 检查。指标包括行数、UTF-8 字节、最长行与非空行平均字节。按类别读取[执行规则](../../.radish-size/check.sh)和[仓库基线](../../.radish-size/policy.tsv)。存量超标维度只许持平或缩小，禁止压成长行规避。
+
+## 目录结构门禁
+
+本仓采用 [Radish 系列目录结构规则 v1](https://github.com/RadishIntelligence/.github/tree/main/layout-policy/v1)。标准顶层目录统一小写，禁止在正式目录名中固化阶段/探针编号，禁止跟踪 `.DS_Store`、`.run/*.run.xml` 或嵌套未注册 `.git` 仓。规则脚本与仓库基线见[检查脚本](../../.radish-layout/check.sh)和[策略文件](../../.radish-layout/policy.tsv)，本地可用 `bash .radish-layout/check.sh --audit` 与 `--staged` 核验。
