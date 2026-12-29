@@ -632,11 +632,7 @@ impl View {
         self.scroll_file_into_view();
     }
     fn detail_step(&self) -> usize {
-        if self.preview_path.is_some() {
-            Layout::new(self).detail_rows().min(5)
-        } else {
-            5
-        }
+        Layout::new(self).detail_rows().min(5)
     }
     fn scroll_file_into_view(&mut self) {
         let rows = Layout::new(self).file_rows();
@@ -1046,6 +1042,12 @@ fn describe(text: &mut Text, reply: &shell::Reply) {
         }
         Err(shell::Error::ForeignBoot) => {
             let _ = writeln!(text, "Operation belongs to a different boot.");
+        }
+        Err(shell::Error::ResourceLimit { evicted_results }) => {
+            let _ = writeln!(
+                text,
+                "FAILED ResourceLimit. Results evicted: {evicted_results}"
+            );
         }
         Err(e) => {
             let _ = writeln!(text, "FAILED {e:?}");

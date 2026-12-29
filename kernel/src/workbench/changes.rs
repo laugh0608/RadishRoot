@@ -191,6 +191,7 @@ impl View {
                         && matches!(
                             message,
                             FileMessage::Created(_)
+                                | FileMessage::Exported(_)
                                 | FileMessage::Removed(_)
                                 | FileMessage::Renamed(_)
                                 | FileMessage::Copied { .. }

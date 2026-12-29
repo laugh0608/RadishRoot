@@ -35,6 +35,21 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 
 本专项独立于 [AT07 只读入口](workbench.md#t13-at07-工作台交互入口)、A1 故障矩阵及默认 VM 套件。只读、离线、资源上限、淘汰和写回失败等工作台呈现按[验收矩阵](../../planning/candidate-a.md#验收矩阵)另列。
 
+### A2 失败展示与恢复
+
+运行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host`。工作台诊断的[故障用例](../../../kernel/src/workbench/tests/diagnostic/failure.rs)与[超限及关注对象用例](../../../kernel/src/workbench/tests/diagnostic.rs)在宿主套件内。单独的 `--workbench-diagnostic-export` 只串联主路径，详见[分层记录](../../records/acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)。
+
+下列为工作台导出的来宾故障核对范围，尚无完整专项入口。执行前另行确认资源。所有场景固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
+
+| 场景 | 准备与输入 | 结果和盘面判据 |
+| --- | --- | --- |
+| FileSync 及后续离线 | 专用可写副本预置无关文件。用 boot-test 的[一次性注入](../../../kernel/src/file_runtime.rs)让首个写入来自文件区 Export，先打开详情，再关闭并查询原 ID，向另一目标再次导出 | 首次 Io / FileSync，最后完成 Write，已接受字节大于零，目标和持久化未知。第二次 Offline / Validate 使用独立 ID，不能丢失首错。记录离线关机拒绝和宿主回收，核对无关文件、残留、fsck 退出码与 DATA 外区域 |
+| 只读及输入边界 | 健康只读副本。依次检查空值、根、非法名称、指针取消和有效路径 | 服务前拒绝与取消不提交，合法导出收到 ReadOnly / Validate，详情指向本次操作。正常关机后核对整盘不变 |
+| 启动首错 | 专用故障副本。保留故障制作差异，分开检查无卷与有卷离线 | 无卷时文件区保留启动首错，终端可查导出拒绝。有卷时按卷诊断身份定位首错。记录退出方式，核对故障制作后的盘摘要 |
+| 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
+
+[通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
+
 ## T09 内置命令与行输入入口
 
 修改命令注册表时，同步复核[手写的 help 顺序清单](../../../kernel/src/shell/tests/help-commands.txt)。宿主测试逐项比较注册表，串口测试独立核对首次帮助的全部命令名称与顺序，并比较从历史重新执行后的完整回复。清单包含 T20 的四项系统查询和 `inspect`，不从生产注册表自动生成。

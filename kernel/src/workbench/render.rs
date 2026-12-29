@@ -672,6 +672,7 @@ impl View {
                 },
                 |(_, message)| match message {
                     FileMessage::Created(path) => format!("Created {}", path.as_str()),
+                    FileMessage::Exported(path) => format!("Exported {}", path.as_str()),
                     FileMessage::Removed(path) => format!("Removed {}", path.as_str()),
                     FileMessage::Renamed(path) => format!("Renamed to {}", path.as_str()),
                     FileMessage::Copied {
@@ -682,8 +683,16 @@ impl View {
                         let verb = if *overwritten { "Replaced" } else { "Copied" };
                         format!("{verb} {bytes} B {}", target.as_str())
                     }
+                    FileMessage::Failed(shell::Error::Service(error))
+                        if self.missing_volume_operation.is_some() =>
+                    {
+                        format!("{:?}. Startup details", error.code)
+                    }
                     FileMessage::Failed(shell::Error::Service(error)) => {
                         format!("{:?} ({:?})  Details", error.code, error.stage)
+                    }
+                    FileMessage::Failed(shell::Error::ResourceLimit { .. }) => {
+                        String::from("Resource limit. No write.")
                     }
                     FileMessage::Failed(error) => format!("Directory: {error:?}"),
                 },

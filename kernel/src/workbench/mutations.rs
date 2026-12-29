@@ -22,6 +22,7 @@ impl FileDialog {
 
 pub(super) enum FileMessage {
     Created(Path),
+    Exported(Path),
     Removed(Path),
     Renamed(Path),
     Copied {
@@ -129,6 +130,28 @@ impl View {
             path,
             overwrite,
         }));
+    }
+
+    pub(super) fn record_diagnostic(&mut self, path: Path, overwrite: bool, reply: &shell::Reply) {
+        let message = match &reply.result {
+            Ok(shell::Output::Created(_) | shell::Output::Overwritten(_)) => {
+                FileMessage::Exported(path)
+            }
+            Ok(_) => unreachable!("diagnostic export reply"),
+            Err(error) => {
+                if !overwrite
+                    && let shell::Error::Service(e) = error
+                    && e.code == Code::AlreadyExists
+                    && e.stage == Stage::Create
+                    && e.object.as_ref() == Some(&path)
+                {
+                    self.show_dialog(FileDialog::DiagnosticOverwrite { path });
+                }
+                FileMessage::Failed(error.clone())
+            }
+        };
+        // 文件区只解释本次操作。服务前拒绝保留空身份，不回退到上次列表或写入。
+        self.file_message = Some((reply.operation_id, message));
     }
 
     pub(super) fn mutate<B: Backend>(&mut self, files: &mut FileService<B>, request: Request<'_>) {

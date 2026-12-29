@@ -153,3 +153,29 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | `steps.txt` | `1b4c902d34f0e55142a63dcd7c2e5054804a9254aef0e8b0e61c72edda569794` |
 
 已复核来宾进程、4 个容器和两处私有套接字目录均已回收，保留虚拟盘与运行原件。此次未验指针点取消、空值、根路径、非法名称、关注操作、故障展示与恢复、人工体验或安装。[A2 验收矩阵](../../planning/candidate-a.md#验收矩阵)保留分项边界。
+
+## A2 失败展示与恢复宿主复验
+
+2026-12-29（Asia/Shanghai），macOS arm64，P1 开发基线为 `93bf9d06bc47782078c5c2c154255eed8de42764` 加 7 个 Rust 文件的工作树差异。下表各次运行的 `007.stdout` 和 `008.stdout` 一致。按仓库相对路径的 C 顺序逐件执行 `shasum -a 256`，对含路径的输出再取 SHA-256 为 `e67253c484bcd087901fc9675c0b8ac7c11b361d7605cc995badc780b15fae87`。文档随后同步。
+
+### 失败复现与修正
+
+在内存 FAT 上执行[文件区回归](../../../kernel/src/workbench/tests/diagnostic/failure.rs)。修复前，320×240 的详情区仅能显示 3 行，向下翻页的起始行从 0 跳到 5，跨过目标和已接受字节。只读导出操作 2 的详情指向列表操作 1。FileSync 失败后再导出，离线拒绝操作 4 的详情仍指向首次失败 2。以上编号只对应各自的宿主夹具。
+
+- 修复后在 320×240 与 1024×768 逐页核对 FileSync 详情并向上返回。服务报告创建已发生、已接受字节大于零、最后完成 Write、失败于 FileSync，目标状态及持久化均未知。移开指针后比对状态、最后完成阶段、目标、字节和持久化文字的宿主前景像素。关闭详情后用 `explain` 查询到同一记录，查询没有分配新服务操作。
+- 只读和后续离线拒绝均打开本次失败。另用 GPT 布局不可用的夹具验证文件区明确标出启动详情并保留 Mount 首错，终端仍可查看后续导出在 Validate 的拒绝。
+- 过期详情显示记录已淘汰，关闭后保留原结果身份。[工作台导出用例](../../../kernel/src/workbench/tests/diagnostic.rs)在同一组超限历史上分别验证已淘汰、从未分配和仍可查的关注 ID。前两项在查找阶段拒绝，最后一项在采样阶段返回 ResourceLimit。三项均无写入操作 ID。终端异启动关注拒绝与有效关注成功另验，文件区导出不携带关注 ID。
+
+### 运行原件
+
+仓库根执行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask` 加下表参数，均退出 0。运行目录位于 `target/`。
+
+| 参数 | 运行目录 | 结果 |
+| --- | --- | --- |
+| `check` | `xtask-59759-1798546436477430000-0` | 格式、宿主与内核检查通过 |
+| `test --host` | `xtask-60662-1798546450614902000-0` | xtask 71 通过，host-runner 0 项，kernel 159 通过，含工作台诊断导出 13 项。另 1 项由 AT06 专用入口执行 |
+| `test --host --workbench-diagnostic-export` | `xtask-61560-1798546464394207000-0` | 主路径 9 条回复、4 组标题与目标字形、7 个反例符合预期 |
+| `test --host --shell-equivalence` | `xtask-61921-1798546469048491000-0` | AT06 宿主 8 条回复、2 个容量事件通过 |
+| `build --profile release --fresh` | `xtask-62251-1798546473639479000-0` | 静态 ELF 链接与校验通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+
+额外对内核宿主测试目标执行 Clippy，退出 0，仍有[此前记录](#a2-类型化请求宿主复验)中的三处既有告警。本批未启动 QEMU、容器或 GUI。前一批可写来宾验证早于本次实现变更，不能据此认定修复后的来宾界面、故障盘残留、正常关机或人工体验已通过。

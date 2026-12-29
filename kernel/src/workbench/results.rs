@@ -32,14 +32,8 @@ impl View {
             }
             Submission::DiagnosticExport { path, overwrite } => {
                 let result = self.shell.export_diagnostic(&path, overwrite, files);
-                if !overwrite
-                    && let Ok((_, reply)) = &result
-                    && let Err(shell::Error::Service(error)) = &reply.result
-                    && error.code == Code::AlreadyExists
-                    && error.stage == Stage::Create
-                    && error.object.as_ref() == Some(&path)
-                {
-                    self.show_dialog(FileDialog::DiagnosticOverwrite { path });
+                if let Ok((_, reply)) = &result {
+                    self.record_diagnostic(path, overwrite, reply);
                 }
                 result
             }

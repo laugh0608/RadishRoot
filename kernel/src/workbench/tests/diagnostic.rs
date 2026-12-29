@@ -1,3 +1,4 @@
+mod failure;
 mod host;
 mod scenario;
 
@@ -112,6 +113,8 @@ fn diagnostic_export_is_discoverable_and_requires_explicit_overwrite_confirmatio
 
     let json = read_report(&mut files);
     assert!(json.contains("radishroot.diagnostic"));
+    assert!(json.contains(r#""focus_operation_id":null"#));
+    assert_eq!(v.file_detail_operation(), Some(id));
     assert!(json.contains(&format!(r#""export_operation_id":"{id}""#)));
 
     click(&mut v, Focus::DiagnosticExport, 0);
@@ -138,6 +141,10 @@ fn diagnostic_export_is_discoverable_and_requires_explicit_overwrite_confirmatio
     click(&mut v, Focus::DialogCancel, 0);
     assert!(v.dialog.is_none());
     assert_eq!(v.focus, Focus::Files);
+    assert_eq!(
+        v.file_detail_operation(),
+        v.results.back().unwrap().reply.operation_id
+    );
     assert_eq!(files.generation(), generation);
     assert_eq!(files.next_operation_id(), next);
     assert!(!v.pending());
@@ -170,6 +177,7 @@ fn diagnostic_export_is_discoverable_and_requires_explicit_overwrite_confirmatio
     );
     let overwrite_id = v.results.back().unwrap().reply.operation_id.unwrap();
     assert_ne!(overwrite_id, id);
+    assert_eq!(v.file_detail_operation(), Some(overwrite_id));
     assert_eq!(
         files.operation(overwrite_id).unwrap().request_kind,
         RequestKind::OverwriteText
@@ -356,8 +364,59 @@ fn oversized_diagnostic_keeps_command_history_without_allocating_a_write() {
     ));
     assert_eq!(files.next_operation_id(), next);
     assert!(v.dialog.is_none());
+    assert_eq!(v.file_detail_operation(), None);
+    assert!(
+        !Layout::new(&v)
+            .controls
+            .iter()
+            .any(|(focus, _)| *focus == Focus::FileDetails)
+    );
+    assert!(
+        v.output_text()
+            .lines
+            .join("\n")
+            .contains("FAILED ResourceLimit. Results evicted: 0")
+    );
     assert_eq!(
         v.shell.history().get(0),
         Some((reply.command_id, r#"diagnose export "/data/report.json""#))
     );
+    // 同一份已超限的历史应先校验关注操作，区分淘汰、从未分配和采样失败。
+    let evicted = files.operations.evicted;
+    assert!(evicted > 0);
+    let next_id = next.unwrap();
+    for (sequence, expected, message) in [
+        (
+            1,
+            shell::Error::OperationEvicted { evicted },
+            "Operation record evicted.",
+        ),
+        (
+            next_id.sequence,
+            shell::Error::OperationUnavailable { evicted },
+            "Operation ID does not exist",
+        ),
+        (
+            next_id.sequence - 1,
+            shell::Error::ResourceLimit { evicted_results: 0 },
+            "FAILED ResourceLimit.",
+        ),
+    ] {
+        let focus = OperationId {
+            sequence,
+            ..next_id
+        };
+        let line = format!("diagnose export focus.json {focus}");
+        command(&mut v, &mut files, &line);
+        let reply = &v.results.back().unwrap().reply;
+        assert_eq!(reply.result.as_ref().err(), Some(&expected));
+        assert!(reply.operation_id.is_none() && v.dialog.is_none());
+        assert_eq!(files.next_operation_id(), next);
+        assert_eq!(
+            v.shell.history().get(v.results.len() - 1),
+            Some((reply.command_id, line.as_str()))
+        );
+        assert!(v.output_text().lines.join("\n").contains(message));
+        assert_eq!(v.file_detail_operation(), None);
+    }
 }
