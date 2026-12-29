@@ -108,6 +108,23 @@ pub(super) fn machine(
         host_view,
     })
 }
+fn initial_boot_test(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::TestGraphicsCases(_)
+            | Action::TestWorkbenchVm
+            | Action::TestWorkbenchEquivalence
+            | Action::TestWorkbenchLayout
+            | Action::TestInputLatency
+            | Action::TestM1Measurement
+            | Action::TestLinkVm
+            | Action::TestPowerVm
+            | Action::TestPowerCases(_)
+            | Action::TestDiagnosticVm
+            | Action::TestShellEquivalence { vm: true }
+    )
+}
+
 pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Result<()> {
     if matches!(action, Action::Demo { gui: true }) && !cfg!(target_os = "macos") {
         return Err(Error::new("demo-platform", "Cocoa demo requires macOS"));
@@ -118,26 +135,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     } else {
         None
     };
-    let kernel = build::kernel(
-        context,
-        runner,
-        true,
-        true,
-        selected.is_some()
-            || matches!(
-                action,
-                Action::TestWorkbenchVm
-                    | Action::TestWorkbenchEquivalence
-                    | Action::TestWorkbenchLayout
-                    | Action::TestInputLatency
-                    | Action::TestM1Measurement
-                    | Action::TestLinkVm
-                    | Action::TestPowerVm
-                    | Action::TestPowerCases(_)
-                    | Action::TestDiagnosticVm
-                    | Action::TestShellEquivalence { vm: true }
-            ),
-    )?;
+    let kernel = build::kernel(context, runner, true, true, initial_boot_test(action))?;
     let shell_equivalence = matches!(action, Action::TestShellEquivalence { vm: true });
     let first_mode = if shell_equivalence {
         crate::vm_shell::at06::MODE
@@ -182,6 +180,12 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     }
     if *action == Action::TestWorkbenchLayout {
         return crate::vm_workbench::at07::execute(runner, &manifest, &machine, &disk);
+    }
+    if matches!(action, Action::TestWorkbenchDiagnosticExport { vm: true }) {
+        crate::vm_workbench::diagnostic_export::execute(
+            context, runner, &manifest, &machine, &disk,
+        )?;
+        return runner.record(&format!("A2 workbench diagnostic export: {}", runner.vm));
     }
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
@@ -1073,6 +1077,19 @@ fn validate_size(output: &str, fault: &str, size: (u64, u64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workbench_export_uses_the_regular_kernel_unlike_injected_diagnostics() {
+        assert!(!initial_boot_test(&Action::TestWorkbenchDiagnosticExport {
+            vm: true
+        }));
+        assert!(initial_boot_test(&Action::TestDiagnosticVm));
+        assert!(initial_boot_test(&Action::TestWorkbenchLayout));
+        assert!(initial_boot_test(&Action::TestGraphicsCases(vec![
+            "t07-redraw"
+        ])));
+        assert!(!initial_boot_test(&Action::TestVm));
+    }
+
     #[test]
     fn full_summary_tracks_the_extra_diagnostic_boot_and_its_two_disks() {
         // 旧候选的资源数加上一例 t09-diagnostic，仅验证摘要，不代表执行过来宾。

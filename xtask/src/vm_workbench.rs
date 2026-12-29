@@ -9,6 +9,7 @@ mod cases;
 pub(super) mod copy_progress;
 mod demo;
 pub(super) mod device_timeout;
+pub(super) mod diagnostic_export;
 pub(super) mod history;
 mod link;
 pub(super) mod measurement;
@@ -417,6 +418,9 @@ impl Session {
         if self.mode == queries::MODE {
             return self.query_poll(state);
         }
+        if self.mode == diagnostic_export::MODE {
+            return self.diagnostic_export_poll(state);
+        }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
@@ -545,6 +549,7 @@ pub fn verify(
         || history::is_case(&session.mode)
         || session.mode == previews::MODE
         || session.mode == queries::MODE
+        || session.mode == diagnostic_export::MODE
         || at18::Phase::from_mode(&session.mode).is_some()
         || session.mode == at21::NORMAL
         || session.mode == at17::MODE
@@ -591,6 +596,7 @@ pub fn verify(
             || session.mode == history::MODE
             || session.mode == previews::MODE
             || session.mode == queries::MODE
+            || session.mode == diagnostic_export::MODE
             || system_status::is_case(&session.mode)
             || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
@@ -633,6 +639,8 @@ pub fn verify(
         previews::validate(output, boot, &session.snapshots)?;
     } else if session.mode == queries::MODE {
         queries::validate(directory, output, boot, &session.snapshots)?;
+    } else if session.mode == diagnostic_export::MODE {
+        diagnostic_export::validate_guest(output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if storage_faults::is_case(&session.mode) {
@@ -681,6 +689,9 @@ pub fn verify(
             ) || system_status::replayable(&session.mode, &snapshot.name));
         if session.mode == at07::MODE {
             at07::pixels(&image, &snapshot.name)?;
+        }
+        if session.mode == diagnostic_export::MODE {
+            diagnostic_export::pixels(&image, &snapshot.name)?;
         }
         if at08::is_directory_case(&session.mode) {
             at08::pixels(&image, &snapshot.name)?;

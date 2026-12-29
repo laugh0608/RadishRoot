@@ -12,7 +12,28 @@ maintenance: living
 
 - A1 主路径使用下方 [T09](#t09-内置命令与行输入入口) 的 `--shell-only`。独立失败矩阵为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 cargo +nightly-2026-10-13 xtask test --vm --diagnostic-failures`，预计 6 次启动、7 张引导或源盘及 6 张 DATA 副本。两组独立申请资源。
 - 分别核对非法路径、只读、离线、资源上限、历史淘汰及 FileSync 失败。核对结构化错误、提交身份、写入字节、持久化状态、FAT 与 DATA 外摘要。写回失败允许出现约定的残留和非零检查结果；不得将其记录成导出成功。
-- A2 文件区选择 Export，输入相对或绝对路径，核对规范化目标。冲突后分别取消与确认覆盖，再用终端查询操作与详情。[AT07 只读入口](workbench.md#t13-at07-工作台交互入口)不执行完整可写矩阵。按[验收矩阵](../../planning/candidate-a.md#验收矩阵)准备专用可写来宾和输入，缺少执行入口的场景保持待验。退出后核对文件、JSON、操作身份与盘面。
+
+### A2 工作台导出专项
+
+宿主入口运行[工作台用例](../../../kernel/src/workbench/tests/diagnostic/host.rs)，使用合成数据和内存 FAT，无需 QEMU、容器或虚拟盘。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host --workbench-diagnostic-export
+```
+
+两端共用[输入序列](../../../kernel/src/workbench/tests/diagnostic/scenario.rs)。键盘打开 Export，越卷拒绝后退出。指针打开并提交带空格的相对路径 `new report.json`。对绝对路径 `/data/keep.json` 触发冲突，点击背景后仍停在取消按钮，回车取消。对 `/data/replace.json` 触发冲突后切到确认按钮再覆盖。终端同名创建必须只返回冲突，随后用 `operations` 和三次 `explain` 核对新建、取消前的冲突和覆盖。
+
+核对四组标题和规范化目标字形、9 条命令回复、9 条服务记录及两份写入前采样的 JSON。宿主保留 `a2-host.log`、`a2-host-created.json`、`a2-host-replaced.json` 和 `steps.txt`，并对回复副本做反例检查。内存 FAT 不提供独立盘面或实际关机证据。
+
+**可写来宾须单独授权。** 固定源码与工具身份后，使用普通 release 内核、1 次无窗口 QEMU / TCG、1 张只读引导源盘及 1 张可写 DATA 副本（各 1 GiB）。按[工具清单](../../../tools/boot/manifest.tsv)配置 1 vCPU、512 MiB、60 秒，制盘、预置、预检和退出后读回各用一次离线工具容器。入口不接受外部磁盘路径。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-export
+```
+
+[来宾入口](../../../xtask/src/vm_workbench/diagnostic_export.rs)保留初始帧与 16 个检查点、串口、QMP 和盘摘要。要求关机请求、设备停止、QMP 来宾关机原因及进程正常退出。随后[只读检查](../../../xtask/src/vm_workbench/diagnostic_export/disk.rs)三个文件的路径、取消目标原字节、两份报告的 UTF-8、结构、卷、操作身份与历史，要求 `fsck.fat -n` 返回 0，源盘和 DATA 外字节不变。失败保留现场，不在活动盘上补做检查。
+
+本专项独立于 [AT07 只读入口](workbench.md#t13-at07-工作台交互入口)、A1 故障矩阵及默认 VM 套件。只读、离线、资源上限、淘汰和写回失败等工作台呈现按[验收矩阵](../../planning/candidate-a.md#验收矩阵)另列。
 
 ## T09 内置命令与行输入入口
 

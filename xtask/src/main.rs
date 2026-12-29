@@ -186,6 +186,9 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         Action::TestShellEquivalence { vm: false } => {
             vm_shell::at06::host(&context, runner)?;
         }
+        Action::TestWorkbenchDiagnosticExport { vm: false } => {
+            vm_workbench::diagnostic_export::host(&context, runner)?;
+        }
         Action::VerifyInstalled {
             disk,
             sha256,
@@ -211,6 +214,7 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         | Action::TestWorkbenchVm
         | Action::TestWorkbenchEquivalence
         | Action::TestWorkbenchLayout
+        | Action::TestWorkbenchDiagnosticExport { vm: true }
         | Action::TestWorkbenchDirectories
         | Action::TestWorkbenchTransfers
         | Action::TestWorkbenchHistory

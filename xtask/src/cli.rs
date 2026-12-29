@@ -1,6 +1,8 @@
 use crate::error::{Error, Result};
 
-pub const HELP: &str = "cargo +<project channel> xtask check | build --profile dev|release [--fresh] | test --host [--shell-equivalence]
+pub const HELP: &str = "cargo +<project channel> xtask check | build --profile dev|release [--fresh]
+test --host [--shell-equivalence | --workbench-diagnostic-export]
+  A2 host replay uses synthetic data without starting QEMU.
 Optional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).
 Outputs: target/xtask-*/ except help and prune. Exit: 0 success, 1 failure, 2 usage, 124 timeout.
 
@@ -24,6 +26,7 @@ verify-install --installed RUN/target.raw --sha256 HEX [--power-cycles]  Boot ve
 image | demo | run --serial | test --vm [one group below] (headless UEFI)
   --storage-only | --fat-only | --service-only | --shell-only | --diagnostic-failures
   --shell-equivalence | --workbench-only | --workbench-equivalence | --workbench-layout
+  --workbench-diagnostic-export (A2: writable DATA clone, guest shutdown, independent FAT/JSON)
   --workbench-directories | --workbench-transfers | --workbench-previews | --workbench-history
   --workbench-queries | --workbench-status | --workbench-write-failures | --workbench-recovery
   --workbench-device-timeout | --workbench-copy-progress | --workbench-storage-faults
@@ -74,6 +77,9 @@ pub enum Action {
     TestWorkbenchVm,
     TestWorkbenchEquivalence,
     TestWorkbenchLayout,
+    TestWorkbenchDiagnosticExport {
+        vm: bool,
+    },
     TestWorkbenchDirectories,
     TestWorkbenchTransfers,
     TestWorkbenchPreviews,
@@ -209,6 +215,13 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ["test", "--vm", "--workbench-only"] => Action::TestWorkbenchVm,
         ["test", "--vm", "--workbench-equivalence"] => Action::TestWorkbenchEquivalence,
         ["test", "--vm", "--workbench-layout"] => Action::TestWorkbenchLayout,
+        [
+            "test",
+            target @ ("--host" | "--vm"),
+            "--workbench-diagnostic-export",
+        ] => Action::TestWorkbenchDiagnosticExport {
+            vm: *target == "--vm",
+        },
         ["test", "--vm", "--workbench-directories"] => Action::TestWorkbenchDirectories,
         ["test", "--vm", "--workbench-transfers"] => Action::TestWorkbenchTransfers,
         ["test", "--vm", "--workbench-previews"] => Action::TestWorkbenchPreviews,
@@ -300,6 +313,50 @@ mod tests {
     use super::*;
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+    #[test]
+    fn diagnostic_export_requires_an_explicit_host_or_vm_group() {
+        let group = "--workbench-diagnostic-export";
+        let (host_help, vm_help) = HELP.split_once("test --vm").unwrap();
+        assert!(host_help.contains(group) && vm_help.contains(group));
+        for (target, vm) in [("--host", false), ("--vm", true)] {
+            let command = format!("test {target} {group}");
+            let selected = parse(&args(&format!("{command} --timeout-secs 60"))).unwrap();
+            assert_eq!(
+                selected.action,
+                Action::TestWorkbenchDiagnosticExport { vm }
+            );
+            assert_eq!(selected.timeout, 60);
+            for extra in [
+                group,
+                "--shell-equivalence",
+                "--workbench-layout",
+                "--gui",
+                "--disk existing.raw",
+            ] {
+                let invalid = format!("{command} {extra}");
+                assert_eq!(parse(&args(&invalid)).unwrap_err().exit, 2, "{invalid}");
+            }
+        }
+        assert_eq!(
+            parse(&args("test --host")).unwrap().action,
+            Action::TestHost
+        );
+        assert_eq!(parse(&args("test --vm")).unwrap().action, Action::TestVm);
+        assert_eq!(
+            parse(&args("test --vm --diagnostic-failures"))
+                .unwrap()
+                .action,
+            Action::TestDiagnosticVm
+        );
+        for invalid in [
+            format!("test {group}"),
+            format!("test --host --vm {group}"),
+            format!("test --vm --host {group}"),
+            format!("test --vm --diagnostic-failures {group}"),
+        ] {
+            assert_eq!(parse(&args(&invalid)).unwrap_err().exit, 2, "{invalid}");
+        }
     }
     #[test]
     fn install_requires_a_trusted_digest_and_has_no_destination_option() {

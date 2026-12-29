@@ -1,3 +1,6 @@
+mod host;
+mod scenario;
+
 use super::*;
 
 fn read_report(files: &mut FileService<impl Backend>) -> String {
