@@ -359,3 +359,104 @@ QEMU 11.1.2、x86_64、TCG、pc-q35-11.1、1 vCPU、512 MiB、1024×768，无窗
 | `steps.txt` | `79535bc517adc2b5ab6a5397dced736abdbfda89bc48411727e782a72f7b3b74` |
 | 补充复核 `review-offline.txt` | `2ae54190434663ff0f5071e2c8cadb3d048e61031b6fca5af0bb679d8a77ab68` |
 | 补充字形记录 `review-glyphs.txt` | `739f10bf285b54d9cf494361f574f8b27d9d1e514a7d598e2e850cc3cf8ca3d9` |
+
+## A2 启动首错专项宿主验证
+
+2026-12-29（Asia/Shanghai），macOS arm64。基线 `e4dbe9a12226b6cadc9009f4444c0cb7798e55a5` 加工作树差异。下表八次运行的 `007.stdout`、`008.stdout` 分别一致。按仓库相对路径 C 顺序对 19 个改动或新增的 Rust 文件执行 `shasum -a 256`，在首行目录保存并复核 `review-source.sha256`。文档随后同步。
+
+### 两种启动失败的操作归属
+
+既有[无卷回归](../../../kernel/src/workbench/tests/diagnostic/failure.rs)从工作台首次加载开始。[本次宿主场景](../../../kernel/src/workbench/tests/diagnostic/startup.rs)先模拟[启动列表请求](../../../kernel/src/file_runtime.rs)，随后加载实际工作台，按[专项手册](../../development/runbooks/diagnostics.md#a2-启动首错专项)执行。两场分别创建内存设备和服务，各用固定测试启动 ID `01010101010101010101010101010101`。
+
+| 观察项 | 无法识别卷 | 识别卷后挂载失败 |
+| --- | --- | --- |
+| 夹具与守卫 | 向 FAT 后端提供主备 GPT 均为 HeaderCrc 的解析错误，禁止后续块读、写和刷新。未执行 GPT 解析 | 将内存 FAT 主备 BPB 的扇区大小从 512 改为 0，设备保持可写，允许挂载读取，禁止写和刷新 |
+| 启动列表 1 | `Corrupt / Mount`，原因含两个 HeaderCrc | `Corrupt / Mount`，原因为 `Fat(Corrupt)` |
+| 工作台列表 2 | `Offline / Validate`，显示卷不可用 | `Offline / Validate`，显示卷离线、写入受阻 |
+| 文件区 Export | 操作 3 拒绝后，文件区仍显示启动详情，打开指向 1 | 操作 3 拒绝后，文件区显示本次失败，打开指向 3 |
+| 终端详情和关闭后的 `explain` | 均指向操作 3 | 均指向操作 3 |
+| 关机 4 被拒后的查询 | 卷表为空，从文件区详情取得操作 1 的完整 ID | 卷表唯一记录为 `false, offline, <boot>:1`，按 `failure_operation` 查询首错 |
+| 1024×768 画面 | 11 个状态，其中 6 帧核对 269 个字格 | 11 个状态，其中 6 帧核对 242 个字格 |
+
+每场 6 条命令回复、2 条详情，命令号连续。导出目标为 `/data/startup.json`。导出和关机均在 Validate 被 Offline 拒绝，未创建、写入 0 字节、无变化、未确认持久化。关机拒绝后仍为 running，代次为零。查询历史只有上述 4 个操作，无淘汰。最后一次 `explain` 返回启动首错，最后完成阶段仍为 Validate。
+
+[回复检查](../../../xtask/src/vm_workbench/diagnostic_startup/trace.rs)每场拒绝 15 份篡改，包括调换操作、伪报写入、覆盖卷首错及跨启动身份。另从 embedded-graphics 0.8.2 的 `10x20.bdf` 重算 ASCII 32–126 的 95 个字形摘要，逐格解读两份日志并核对状态与详情文字。用合成串口复现过设备探测与服务启动整组换序未被拒绝的问题，[修正后](../../../xtask/src/vm_workbench/diagnostic_startup/markers.rs)相同反例已被拒绝。内存字节流另测主备 BPB 漏改、错误原值、额外改动和长度变化。
+
+### 启动首错宿主运行与原件
+
+命令前缀为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask`。目录相对 `target/`。
+
+| 参数 | 原件目录 | 结果 |
+| --- | --- | --- |
+| `test --host --workbench-diagnostic-startup` | `xtask-62898-1798550565439758000-0` | 两场通过，共 22 个状态、511 个字格和 30 份回复反例 |
+| `test --host --workbench-diagnostic-readonly` | `xtask-63295-1798550571129005000-0` | 18 个状态、903 个字格，38 行 `RO:` 与上轮一致 |
+| `check` | `xtask-63784-1798550577212191000-0` | 格式、宿主与内核检查通过 |
+| `test --host` | `xtask-64899-1798550596874939000-0` | xtask 94 项、kernel 163 项通过，含 17 项工作台诊断。host-runner 0 项，另 1 项由 AT06 入口执行 |
+| `test --host --workbench-diagnostic-failure` | `xtask-67483-1798550617837491000-0` | 13 个状态、299 个字格，29 行 `FS:` 与上轮一致 |
+| `test --host --workbench-diagnostic-export` | `xtask-68080-1798550624764448000-0` | 可写主路径 9 条回复、4 组字形、7 份反例通过 |
+| `test --host --shell-equivalence` | `xtask-68645-1798550631011463000-0` | AT06 宿主 8 条回复、2 个容量事件通过 |
+| `build --profile release --fresh` | `xtask-69166-1798550636899672000-0` | 普通内核静态 ELF 通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+
+| 首行目录内原件 | SHA-256 |
+| --- | --- |
+| `review-source.sha256` | `6cc12c3cdba980019d8392316f587a658210dbdec78fcf6cd68010c755933cef` |
+| `a2-no-volume-host.log` | `ba54a3ba736df1ddcd085963301c3f7e2b00669c63b62bb52a3fcef53c07df57` |
+| `a2-mount-failure-host.log` | `50319a1c21b0638af4b2fc680752b801aed8a88fb8799ac2f6010f09cac82dd5` |
+| `steps.txt` | `595305f7b3334beb91183127c4b4a40aad2e0ccff950d8e68c5cbe558367e315` |
+
+xtask 全目标 Clippy 按警告即错误通过。额外检查内核宿主测试时仍有[三处既有告警](#a2-类型化请求宿主复验)。本轮未运行 QEMU、容器或 GUI，未制盘或读取虚拟盘。真实键鼠、来宾画面、设备行为、进程回收与独立盘面摘要仍待专项验证。既有 T23 记录只用于核对启动标记，不补充本次来宾证据。
+
+## A2 启动首错来宾与故障副本复核
+
+2026-12-29（Asia/Shanghai），macOS arm64。通过。基线 `e4dbe9a12226b6cadc9009f4444c0cb7798e55a5` 加工作树差异，运行前候选树 `bcc127d45d7c313ebf757c1d4cc93faabcb94b57`。`review-worktree.sha256` 记录 27 个变动文件，运行前后分别复核。19 个 Rust 文件与[本专项宿主验证](#a2-启动首错专项宿主验证)的清单一致，文档在复核后更新。
+
+按[启动首错手册](../../development/runbooks/diagnostics.md#a2-启动首错专项)执行一次以下命令，无重试。原件根目录为 `target/xtask-75240-1798550984626267000-0/`。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-startup
+```
+
+普通 release 内核，无注入。使用[固定清单](../../../tools/boot/manifest.tsv)中的 Limine 12.9.4、EDK2、QEMU 11.1.2，x86_64 TCG、pc-q35-11.1、1 vCPU、512 MiB、1024×768。无窗口、无网络。只读引导盘与两张专用副本各 1 GiB 逻辑容量。制盘容器 `radishroot-image-75240-1798550994705719000-2` 只运行一次，使用已缓存的 Linux arm64 镜像，禁止拉取和联网，1 CPU、256 MiB、64 PID。
+
+### 启动首错身份和操作
+
+| 本次来宾 | 无卷 | 已识别卷挂载失败 |
+| --- | --- | --- |
+| 启动 ID | `512ca2ce1033afcac7e80bcf07639219` | `9aed79fc087fefd6caf968c4dd840d95` |
+| 来宾目录 | `boot-75240-1798551006863826000-4` | `boot-75240-1798551027167881000-8` |
+| 副本目录 | `data-75240-1798551002489073000-3` | `data-75240-1798551022776527000-7` |
+| 探测与首错 | 只读接入，主备 GPT 均为 HeaderCrc。设备请求 3 次，复位确认、总线主控关闭、分配和共享归零，无 DATA 读取。状态 Unavailable | 可写接入，GPT 正常，读取 DATA 首扇区后交给文件服务。挂载报告 `Fat(Corrupt)`，状态 Offline |
+| 文件区与终端详情 | 文件区保留操作 1，终端指向操作 3 | 两处都指向本次导出操作 3 |
+| 关机拒绝后首错来源 | 卷表空，按文件区详情 ID 查回 1 | 卷表唯一记录为 `false, offline, <boot>:1`，按 `failure_operation` 查回 1 |
+| `serial.log` 探测与列表行 | 52–58、75 | 54–63、80 |
+| 依次为导出、文件详情、终端详情、解释、关机、卷、历史、首错解释行 | 153、175、207、441、489、801、860、1088 | 158、180、212、448、496、811、871、1099 |
+
+两场各有 6 条命令回复和 2 条详情。服务历史均为启动列表 1、工作台列表 2、导出 3、关机 4。操作 1 在 Validate 后报 `Corrupt / Mount`，其余三次均为 `Offline / Validate`，无创建、写入 0 字节、未确认持久化。目标 `/data/startup.json` 的详情与关闭后的 `explain` 一致。关机被拒后状态仍为 running，未出现平台电源请求。最后查回的首错记录及事件属于各自启动。
+
+### 画面与退出后独立检查
+
+- 每场 11 帧通过独立像素检查及损坏像素反例。另用 Python 标准库逐帧核对 QMP 截图顺序、PPM 摘要、已消费输入、帧与回复先后。按 embedded-graphics 0.8.2 的 `10x20.bdf` 从像素中读取详情、关机和查询结果，完整操作 ID 与串口相符。第二场卷表的 ID 分两行显示，合并后与首错一致。未进行健康卷同盘全屏重放。
+- `steps.txt` 第 100–104、149、158–159 行和第 174–178、223、232–235 行分别记录两次运行。QEMU PID 76838 和 77912 分别用时 11062 和 13423 ms，均在观察终点后由宿主终止并等待退出，信号 9，无超时。两次均未自然关机。已核实两个进程、制盘容器及四个私有套接字目录均不存在。
+- 引导盘在 `image-75240-1798550994705719000-2/output/disk.raw`。制盘时 `sgdisk` 提示第 2 分区末端未按 2048 扇区对齐，检查未报分区错误。未改动固定布局。读回内核与输入字节一致。启动前分别验证故障制作差异，退出后重算整盘摘要，源盘和对应副本各自未变。
+- 两次进程退出后另用 Python 逐字节比较三张盘，并重算源盘 GPT 表头 CRC。无卷副本只有偏移 528、1073741328 两个字节的最低位翻转，与保留的两个扇区补丁一致。挂载失败副本只有偏移 135266316、135269388 两字节从 2 变为 0，主备 BPB 的扇区大小均从 512 变为 0。未修复故障盘，未对故障副本执行 `fsck.fat` 或判定健康。
+
+本项仅验证上述故障下的脚本化工作台、首错归属和退出后盘面。未复核历史淘汰、容量上限、小屏来宾、真人体验或安装。
+
+### 启动首错原件摘要
+
+| 原件 | SHA-256 |
+| --- | --- |
+| `review-worktree.sha256` | `a7e07aff00581191e2cbc61ac2a17492fb3e98f45daba57b645bf45086e6dad6` |
+| `steps.txt` | `0e552932d7f9d54896cc7efea3dcfc50282d8c93334452c64933cc0ecb735a3a` |
+| `image-75240-1798550994705719000-2/inputs/kernel.elf` | `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+| 引导源盘 | `88dfd98d395b5425309b0b068ba4a70bd39f654c85d4bb274c7a1a00152541e2` |
+| 无卷副本 | `25f412c305e9940b4a5185ec2e493f2c2a56872a17e70b7ea786366ce9f29cd5` |
+| 挂载失败副本 | `17188b3d05af1970bea7532997c497f5fc0640b60583c81cb1fc8f990dd61462` |
+| `boot-75240-1798551006863826000-4/serial.log` | `bc418a6099accc3d4da8ea54dc22cc34b550cc732d85ece0d02441bf089eec68` |
+| `boot-75240-1798551006863826000-4/qmp.jsonl` | `a203d3f222fbed50823a8faaa2cc8aedd7f0537b572792801cdcffdcb9f2acf7` |
+| `boot-75240-1798551006863826000-4/workbench-screen-report.json` | `1ea8da5f342a5feeba6e23ba6adaa574d2c2923df10830256f5e22b2c784b9dc` |
+| `boot-75240-1798551027167881000-8/serial.log` | `19af898cf9f693ad72050298c48000f5a5d7f924eac801baf482309199c0b198` |
+| `boot-75240-1798551027167881000-8/qmp.jsonl` | `c41943e1113959970b5ab997665dfdafad2b110a743e14d9662826e260c7fba4` |
+| `boot-75240-1798551027167881000-8/workbench-screen-report.json` | `6fba8d479b8680ca01e897f118cd51d51e3ee1601e030e95e22a3646e3d1e8d9` |
+| `review-offline.txt` | `a53c2df813d575a891123f41303e901eb8d418cc045a836d8205f77ce3de397c` |
+| `review-screens.txt` | `72bac673da867264510324a19bcf0394fa7f79da50b2177c80393986c4672ff7` |

@@ -24,19 +24,20 @@ impl Checkpoint {
     pub(super) fn matches(self, frame: &str) -> Result<bool> {
         let f = fields(frame)?;
         let failed = self.case == Case::FileSync && self.results > 0;
+        let listed = !failed && !matches!(self.case, Case::NoVolume | Case::MountFailure);
         let notice = if self.name.starts_with("ro-invalid-") {
             "InputInvalid"
         } else {
             "Ready"
         };
         Ok(
-            (self.case != Case::ReadOnly || f.get("notice") == Some(&notice))
+            (self.case == Case::FileSync || f.get("notice") == Some(&notice))
                 && f.get("focus") == Some(&self.focus)
                 && number(&f, "results")? == self.results as u64
                 && number(&f, "details")? == u64::from(self.focus == "CloseDetails")
                 && number(&f, "button_releases")? == self.clicks
-                && number(&f, "entries")? == u64::from(!failed)
-                && number(&f, "list_ok")? == u64::from(!failed)
+                && number(&f, "entries")? == u64::from(listed)
+                && number(&f, "list_ok")? == u64::from(listed)
                 && number(&f, "list_generation")? == u64::from(failed)
                 && number(&f, "change")? == if failed { 3 } else { 0 }
                 && f.get("update") == Some(&if failed { "failed" } else { "idle" })
@@ -112,6 +113,8 @@ pub(super) fn host_log(c: &Context, r: &mut Runner, case: Case) -> Result<String
     let (test, file) = match case {
         Case::FileSync => ("file_sync", "a2-filesync-host.log"),
         Case::ReadOnly => ("readonly", "a2-readonly-host.log"),
+        Case::NoVolume => ("startup::no_volume", "a2-no-volume-host.log"),
+        Case::MountFailure => ("startup::mount", "a2-mount-failure-host.log"),
     };
     let log = r.run(
         c.cargo(&[
@@ -176,6 +179,11 @@ impl Session {
                     }
                     self.type_text(&format!("explain {id}"))?;
                 }
+                Step::ExplainStartup => {
+                    let output = read_serial(&self.serial)?;
+                    let id = super::diagnostic_startup::first_id(case, &output)?;
+                    self.type_text(&format!("explain {id}"))?;
+                }
                 Step::Check(..) => {
                     let cp = checks.next().unwrap();
                     self.wait(|s| cp.matches(s))
@@ -225,4 +233,46 @@ pub(super) fn read_rows(log: &str, prefix: &str, details: &[usize]) -> Result<Ve
         rows.push(serde_json::from_str(text).map_err(|e| bad(format!("A2 rejection reply: {e}")))?);
     }
     Ok(rows)
+}
+
+// 同一个 InputInvalid 帧无法区分空白、冒号和越卷。按实际消费顺序核对字符及提交、退出和点击。
+pub(super) fn expected_input(case: Case, boot: &str) -> Vec<String> {
+    let mut events = vec![];
+    let text = |s: &str| {
+        s.chars()
+            .map(|ch| format!("text {}", ch as u32))
+            .collect::<Vec<_>>()
+    };
+    for &step in case.steps() {
+        match step {
+            Step::Click(..) => events.extend(["button 1".into(), "button 0".into()]),
+            Step::Enter => events.push("key enter 0 0".into()),
+            Step::Escape => events.push("key escape 0 0".into()),
+            Step::Type(s) => events.extend(text(s)),
+            Step::ExplainFirst => events.extend(text(&format!("explain {boot}:3"))),
+            Step::ExplainStartup => events.extend(text(&format!("explain {boot}:1"))),
+            Step::Park | Step::Check(..) => (),
+        }
+    }
+    if case == Case::ReadOnly {
+        events.extend(text("shutdown"));
+        events.push("key enter 0 0".into());
+    }
+    events
+}
+
+pub(super) fn input(case: Case, output: &str, boot: &str) -> Result<()> {
+    let events = output
+        .lines()
+        .filter_map(|l| l.strip_prefix("RR:T10:STEP "))
+        .filter(|s| {
+            s.starts_with("text ")
+                || s.starts_with("button ")
+                || s.starts_with("key enter 0 ")
+                || s.starts_with("key escape 0 ")
+        });
+    if !events.eq(expected_input(case, boot)) {
+        return Err(bad("A2 rejection consumed input differs from the scenario"));
+    }
+    Ok(())
 }

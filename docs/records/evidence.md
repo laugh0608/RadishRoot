@@ -50,6 +50,10 @@ maintenance: living
 
 [A2 只读卷来宾与输入边界复核](acceptance/candidate-a.md#a2-只读卷来宾与输入边界复核)沿用上项源码。原件目录 `target/xtask-33093-1798549401870691000-0/` 保留工作树清单、源盘和专用副本、串口、QMP、18 组画面与步骤、独立 FAT 读回。补充复核见 `review-offline.txt` 和 `review-glyphs.txt`。
 
+[A2 启动首错专项宿主验证](acceptance/candidate-a.md#a2-启动首错专项宿主验证)基于 `e4dbe9a` 和工作树差异。`target/xtask-62898-1798550565439758000-0/` 保留 `review-source.sha256`、`a2-no-volume-host.log`、`a2-mount-failure-host.log` 和 `steps.txt`。该批只运行宿主验证。
+
+[A2 启动首错来宾与故障副本复核](../records/acceptance/candidate-a.md#a2-启动首错来宾与故障副本复核)沿用上项源码。`target/xtask-75240-1798550984626267000-0/` 保留工作树清单、源盘和两张故障副本、补丁、串口、QMP、22 组截图与步骤。退出后复核见 `review-offline.txt` 和 `review-screens.txt`。
+
 ## 新增与迁移
 
 1. 每个验收批次在对应记录中保留完整候选、工作树差异身份、运行命令和版本、启动 ID、完整运行目录、输入及产物摘要。列明独立工具、退出结果、失败副作用、重跑与未验范围，关联任务和 AT。

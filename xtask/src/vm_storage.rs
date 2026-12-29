@@ -78,12 +78,19 @@ fn apply_patches(path: &Path, patches: &[Patch], label: &str) -> Result<()> {
     Ok(())
 }
 fn compare(source: &Path, target: &Path, patches: &[Patch]) -> Result<()> {
-    let mut source = File::open(source)?;
-    let mut target = File::open(target)?;
-    let bytes = source.metadata()?.len();
-    if target.metadata()?.len() != bytes {
+    compare_streams(File::open(source)?, File::open(target)?, patches)
+}
+fn compare_streams(
+    mut source: impl Read + Seek,
+    mut target: impl Read + Seek,
+    patches: &[Patch],
+) -> Result<()> {
+    let bytes = source.seek(SeekFrom::End(0))?;
+    if target.seek(SeekFrom::End(0))? != bytes {
         return Err(Error::new("storage-readback", "image size changed"));
     }
+    source.rewind()?;
+    target.rewind()?;
     let mut expected = vec![0; 1024 * 1024];
     let mut actual = vec![0; expected.len()];
     let mut offset = 0;
@@ -112,6 +119,39 @@ fn compare(source: &Path, target: &Path, patches: &[Patch]) -> Result<()> {
 }
 pub(super) fn compare_unchanged(source: &Path, target: &Path) -> Result<()> {
     compare(source, target, &[])
+}
+
+pub(super) fn verify_bpb_fault(source: &Path, target: &Path, manifest: &Manifest) -> Result<()> {
+    check_bpb(
+        File::open(source)?,
+        File::open(target)?,
+        manifest.number("data_start")?,
+    )
+}
+
+// 独立于制盘代码，从原件核对两处 BPB 原值，整盘只允许两处 512 → 0。
+fn check_bpb(mut source: impl Read + Seek, target: impl Read + Seek, start: u64) -> Result<()> {
+    let mut patches = Vec::new();
+    for relative in [11, 6 * 512 + 11] {
+        let offset = start
+            .checked_mul(512)
+            .and_then(|n| n.checked_add(relative))
+            .ok_or_else(|| Error::new("storage-fixture", "BPB offset overflow"))?;
+        let mut original = [0; 2];
+        source.seek(SeekFrom::Start(offset))?;
+        source.read_exact(&mut original)?;
+        if u16::from_le_bytes(original) != 512 {
+            return Err(Error::new(
+                "storage-fixture",
+                "expected 512-byte BPB sector",
+            ));
+        }
+        patches.push(Patch {
+            offset,
+            bytes: vec![0, 0],
+        });
+    }
+    compare_streams(source, target, &patches)
 }
 pub(super) fn crc(bytes: &[u8]) -> u32 {
     let mut n = !0u32;
@@ -452,6 +492,31 @@ pub fn validate(output: &str, mode: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bpb_fault_requires_exactly_two_valid_fields_to_be_cleared() {
+        use std::io::Cursor;
+        let check = |a: &[u8], b: &[u8]| check_bpb(Cursor::new(a), Cursor::new(b), 1);
+        let mut original = vec![0; 9 * 512];
+        let offsets = [512 + 11, 7 * 512 + 11];
+        for pos in offsets {
+            original[pos + 1] = 2;
+        }
+        let damaged = vec![0; original.len()];
+        check(&original, &damaged).unwrap();
+        for pos in offsets {
+            let mut partial = damaged.clone();
+            partial[pos + 1] = 2;
+            assert!(check(&original, &partial).is_err());
+            assert!(check(&partial, &damaged).is_err());
+        }
+        for pos in [0, 512 + 10, 7 * 512 + 13, original.len() - 1] {
+            let mut other = damaged.clone();
+            other[pos] = 1;
+            assert!(check(&original, &other).is_err());
+        }
+        assert!(check(&original, &damaged[1..]).is_err());
+    }
     #[test]
     fn degraded_gpt_skips_invalid_primary_array() {
         let trace = r#"RR:T04:ENTER

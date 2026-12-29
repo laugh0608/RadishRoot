@@ -3,20 +3,20 @@ use super::*;
 #[test]
 fn input_identity_includes_invalid_characters_escape_and_pointer_cancel() {
     let boot = shared::HOST_BOOT;
-    let log = expected_input(boot)
+    let log = shared::expected_input(CASE, boot)
         .iter()
         .map(|e| format!("RR:T10:STEP {e}\n"))
         .collect::<String>();
-    input(&log, boot).unwrap();
+    shared::input(CASE, &log, boot).unwrap();
     for (a, b) in [
         ("text 58", "text 59"),
         ("text 32", "text 65"),
         ("key escape 0 0", "key enter 0 0"),
         ("button 0", "button 1"),
     ] {
-        assert!(input(&log.replacen(a, b, 1), boot).is_err());
+        assert!(shared::input(CASE, &log.replacen(a, b, 1), boot).is_err());
     }
-    assert!(input(&log, "02020202020202020202020202020202").is_err());
+    assert!(shared::input(CASE, &log, "02020202020202020202020202020202").is_err());
 }
 
 #[test]

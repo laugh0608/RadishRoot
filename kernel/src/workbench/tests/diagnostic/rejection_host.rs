@@ -34,7 +34,7 @@ fn observe(case: Case, v: &mut View, name: &str, focus: &str, results: usize) {
     assert_eq!(v.details.is_some(), focus == "CloseDetails", "{name}");
     assert_eq!(
         v.page.is_ok(),
-        case == Case::ReadOnly || results == 0,
+        case == Case::ReadOnly || (case == Case::FileSync && results == 0),
         "{name}"
     );
     assert_eq!(v.resets, 0);
@@ -90,7 +90,14 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
             },
         )
         .unwrap();
-    assert!(matches!(first.result,Ok(Output::List(page)) if page.entries.len()==1));
+    if matches!(case, Case::NoVolume | Case::MountFailure) {
+        let error = first.result.unwrap_err();
+        assert_eq!((error.code, error.stage), (Code::Corrupt, Stage::Mount));
+        assert_eq!(files.volume_failure(), Some(first.operation_id));
+        assert_eq!(files.volume().is_none(), case == Case::NoVolume);
+    } else {
+        assert!(matches!(first.result,Ok(Output::List(page)) if page.entries.len()==1));
+    }
     std::println!(
         "\n{}BOOT {:032x}",
         case.prefix(),
@@ -123,8 +130,12 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
                     v.event(Event::Text(ch));
                 }
             }
-            Step::ExplainFirst => {
-                let id = v.results[0].reply.operation_id.unwrap();
+            Step::ExplainFirst | Step::ExplainStartup => {
+                let id = if matches!(step, Step::ExplainStartup) {
+                    files.volume_failure().unwrap()
+                } else {
+                    v.results[0].reply.operation_id.unwrap()
+                };
                 for ch in format!("explain {id}").chars() {
                     v.event(Event::Text(ch));
                 }

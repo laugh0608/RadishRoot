@@ -58,6 +58,23 @@ pub(super) fn guest(case: Case, image: &Ppm, name: &str, bytes: u64) -> Result<(
 }
 
 #[test]
+fn startup_file_details_and_volume_banner_are_not_interchangeable() {
+    for name in [
+        "workbench-initial",
+        "startup-denied",
+        "startup-file",
+        "startup-original",
+    ] {
+        let no_volume = expected(Case::NoVolume, name, 0);
+        let mount = expected(Case::MountFailure, name, 0);
+        assert!(check(Case::MountFailure, name, 0, &no_volume).is_err());
+        assert!(check(Case::NoVolume, name, 0, &mount).is_err());
+    }
+    let first = expected(Case::NoVolume, "startup-file", 0);
+    assert!(check(Case::NoVolume, "startup-terminal", 0, &first).is_err());
+}
+
+#[test]
 fn displayed_bytes_must_match_the_measured_effect() {
     let mut digits = expected(Case::FileSync, "fs-detail", 1234);
     check(Case::FileSync, "fs-detail", 1234, &digits).unwrap();

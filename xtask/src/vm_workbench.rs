@@ -13,6 +13,7 @@ pub(super) mod diagnostic_export;
 pub(super) mod diagnostic_failure;
 pub(super) mod diagnostic_readonly;
 mod diagnostic_rejection;
+pub(super) mod diagnostic_startup;
 pub(super) mod history;
 mod link;
 pub(super) mod measurement;
@@ -430,6 +431,9 @@ impl Session {
         if self.mode == diagnostic_readonly::MODE {
             return self.diagnostic_readonly_poll(state);
         }
+        if diagnostic_startup::is_case(&self.mode) {
+            return self.diagnostic_startup_poll(state);
+        }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
@@ -609,6 +613,7 @@ pub fn verify(
             || session.mode == diagnostic_export::MODE
             || session.mode == diagnostic_failure::MODE
             || session.mode == diagnostic_readonly::MODE
+            || diagnostic_startup::is_case(&session.mode)
             || system_status::is_case(&session.mode)
             || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
@@ -657,6 +662,8 @@ pub fn verify(
         diagnostic_failure::validate_guest(output, boot, &session.snapshots)?;
     } else if session.mode == diagnostic_readonly::MODE {
         diagnostic_readonly::validate_guest(output, boot, &session.snapshots)?;
+    } else if diagnostic_startup::is_case(&session.mode) {
+        diagnostic_startup::validate_guest(output, boot, &session.snapshots, &session.mode)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if storage_faults::is_case(&session.mode) {
@@ -719,6 +726,9 @@ pub fn verify(
         }
         if session.mode == diagnostic_readonly::MODE {
             diagnostic_readonly::pixels(&image, &snapshot.name)?;
+        }
+        if diagnostic_startup::is_case(&session.mode) {
+            diagnostic_startup::pixels(&image, &snapshot.name, &session.mode)?;
         }
         if at08::is_directory_case(&session.mode) {
             at08::pixels(&image, &snapshot.name)?;

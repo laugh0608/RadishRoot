@@ -2,7 +2,8 @@ use crate::error::{Error, Result};
 
 pub const HELP: &str = "cargo +<project channel> xtask check | build --profile dev|release [--fresh]
 test --host [--shell-equivalence | --workbench-diagnostic-export |
-             --workbench-diagnostic-failure | --workbench-diagnostic-readonly]
+             --workbench-diagnostic-failure | --workbench-diagnostic-readonly |
+             --workbench-diagnostic-startup]
   A2 host replay uses synthetic data without starting QEMU.
 Optional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).
 Outputs: target/xtask-*/ except help and prune. Exit: 0 success, 1 failure, 2 usage, 124 timeout.
@@ -30,6 +31,7 @@ image | demo | run --serial | test --vm [one group below] (headless UEFI)
   --workbench-diagnostic-export (A2: writable DATA clone, guest shutdown, independent FAT/JSON)
   --workbench-diagnostic-failure (A2: FileSync fault, blocked shutdown, host stop, offline FAT check)
   --workbench-diagnostic-readonly (A2: input checks, read-only DATA clone, guest shutdown)
+  --workbench-diagnostic-startup (A2: unavailable volume and mount failure, blocked shutdown, host stop)
   --workbench-directories | --workbench-transfers | --workbench-previews | --workbench-history
   --workbench-queries | --workbench-status | --workbench-write-failures | --workbench-recovery
   --workbench-device-timeout | --workbench-copy-progress | --workbench-storage-faults
@@ -87,6 +89,9 @@ pub enum Action {
         vm: bool,
     },
     TestWorkbenchDiagnosticReadOnly {
+        vm: bool,
+    },
+    TestWorkbenchDiagnosticStartup {
         vm: bool,
     },
     TestWorkbenchDirectories,
@@ -245,6 +250,13 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ] => Action::TestWorkbenchDiagnosticReadOnly {
             vm: *target == "--vm",
         },
+        [
+            "test",
+            target @ ("--host" | "--vm"),
+            "--workbench-diagnostic-startup",
+        ] => Action::TestWorkbenchDiagnosticStartup {
+            vm: *target == "--vm",
+        },
         ["test", "--vm", "--workbench-directories"] => Action::TestWorkbenchDirectories,
         ["test", "--vm", "--workbench-transfers"] => Action::TestWorkbenchTransfers,
         ["test", "--vm", "--workbench-previews"] => Action::TestWorkbenchPreviews,
@@ -355,6 +367,12 @@ mod tests {
             Action::TestWorkbenchDiagnosticReadOnly { vm }
         });
     }
+    #[test]
+    fn diagnostic_startup_requires_an_explicit_host_or_vm_group() {
+        check_diagnostic_group("--workbench-diagnostic-startup", |vm| {
+            Action::TestWorkbenchDiagnosticStartup { vm }
+        });
+    }
     fn check_diagnostic_group(group: &str, expected: impl Fn(bool) -> Action) {
         let (host_help, vm_help) = HELP.split_once("test --vm").unwrap();
         assert!(host_help.contains(group) && vm_help.contains(group));
@@ -367,6 +385,8 @@ mod tests {
                 "--workbench-diagnostic-export",
                 "--workbench-diagnostic-failure",
                 "--workbench-diagnostic-readonly",
+                "--workbench-diagnostic-startup",
+                "--workbench-storage-faults",
                 "--workbench-write-failures",
                 "--diagnostic-failures",
                 "--shell-equivalence",

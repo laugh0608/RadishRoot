@@ -5,7 +5,7 @@ use super::{
     Ppm, Session, Snapshot, bad, boot_id, cases,
     diagnostic_rejection::{
         self as shared,
-        scenario::{Case, Step, readonly::KEEP},
+        scenario::{Case, readonly::KEEP},
     },
     fields, power,
 };
@@ -160,45 +160,6 @@ fn startup(output: &str, boot: &str) -> Result<()> {
     Ok(())
 }
 
-// 同一个 InputInvalid 帧无法区分空白、冒号和越卷。按实际消费顺序核对字符及提交、退出和点击。
-fn expected_input(boot: &str) -> Vec<String> {
-    let mut events = vec![];
-    let text = |s: &str| {
-        s.chars()
-            .map(|ch| format!("text {}", ch as u32))
-            .collect::<Vec<_>>()
-    };
-    for &step in CASE.steps() {
-        match step {
-            Step::Click(..) => events.extend(["button 1".into(), "button 0".into()]),
-            Step::Enter => events.push("key enter 0 0".into()),
-            Step::Escape => events.push("key escape 0 0".into()),
-            Step::Type(s) => events.extend(text(s)),
-            Step::ExplainFirst => events.extend(text(&format!("explain {boot}:3"))),
-            Step::Park | Step::Check(..) => (),
-        }
-    }
-    events.extend(text("shutdown"));
-    events.push("key enter 0 0".into());
-    events
-}
-
-fn input(output: &str, boot: &str) -> Result<()> {
-    let events = output
-        .lines()
-        .filter_map(|l| l.strip_prefix("RR:T10:STEP "))
-        .filter(|s| {
-            s.starts_with("text ")
-                || s.starts_with("button ")
-                || s.starts_with("key enter 0 ")
-                || s.starts_with("key escape 0 ")
-        });
-    if !events.eq(expected_input(boot)) {
-        return Err(bad("readonly consumed input differs from the scenario"));
-    }
-    Ok(())
-}
-
 pub(super) fn validate_guest(output: &str, boot: [u8; 16], snapshots: &[Snapshot]) -> Result<()> {
     cases::live_device(output, true)?;
     if boot_id(output)? != boot
@@ -212,7 +173,7 @@ pub(super) fn validate_guest(output: &str, boot: [u8; 16], snapshots: &[Snapshot
     }
     let boot = format!("{:032x}", u128::from_be_bytes(boot));
     startup(output, &boot)?;
-    input(output, &boot)?;
+    shared::input(CASE, output, &boot)?;
     let rows = shared::read_rows(output, "RR:T10:", &[1])?;
     trace::check(&rows, &boot)?;
     power::validate_request(output, &rows[5], "Shutdown")?;

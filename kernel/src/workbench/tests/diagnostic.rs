@@ -5,6 +5,7 @@ mod readonly;
 mod rejection;
 mod rejection_host;
 mod scenario;
+mod startup;
 
 use super::*;
 

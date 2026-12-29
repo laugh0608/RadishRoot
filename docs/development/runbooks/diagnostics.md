@@ -39,7 +39,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 
 运行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host`。工作台诊断的[故障用例](../../../kernel/src/workbench/tests/diagnostic/failure.rs)与[超限及关注对象用例](../../../kernel/src/workbench/tests/diagnostic.rs)在宿主套件内。单独的 `--workbench-diagnostic-export` 只串联主路径，详见[分层记录](../../records/acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)。
 
-下表前两项分别有 [FileSync 入口](#a2-filesync-故障专项)和[只读卷入口](#a2-只读卷与输入边界专项)。其余项分别安排。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
+下表前三项分别有 [FileSync 入口](#a2-filesync-故障专项)、[只读卷入口](#a2-只读卷与输入边界专项)和[启动首错入口](#a2-启动首错专项)。历史与容量单独复核。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
 
 | 场景 | 准备与输入 | 结果和盘面判据 |
 | --- | --- | --- |
@@ -49,6 +49,35 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
 
 [通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
+
+### A2 启动首错专项
+
+[宿主场景](../../../kernel/src/workbench/tests/diagnostic/startup.rs)重现默认启动探测和工作台加载。无卷从双 GPT 表头校验错误开始，禁止后续 DATA 访问。有卷时将内存 FAT 主备 BPB 中的扇区大小从 512 改为 0，走真实挂载路径。两者遇到块写入或刷新都会使测试失败。两份日志见[专项宿主记录](../../records/acceptance/candidate-a.md#a2-启动首错专项宿主验证)。[来宾与故障副本复核](../../records/acceptance/candidate-a.md#a2-启动首错来宾与故障副本复核)另列两次启动的画面、操作、退出方式与盘面证据。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host --workbench-diagnostic-startup
+```
+
+两端共用[键鼠顺序和字形位置](../../../kernel/src/workbench/tests/diagnostic/startup/scenario.rs)与[命令判据](../../../xtask/src/vm_workbench/diagnostic_startup/trace.rs)。各自按完整启动 ID 核对操作，不能跨启动拼接。
+
+1. 启动列表操作 1 在 Mount 失败，最后完成 Validate。工作台列表操作 2 在 Validate 收到 Offline。界面应显示列表失败，不能把空目录当作成功。
+2. 文件区 Export 输入 `startup.json`，预览 `/data/startup.json`，提交后操作 3 被拒。先后点击文件区和终端详情，关闭后按导出 ID 执行 `explain`。
+3. `shutdown` 对应操作 4。它和导出均为 `Offline / Validate`，没有创建、写入或持久化确认。关机拒绝后查 `volumes`、`operations`，再用下表指定的首错 ID 查询。历史只有上述四次操作。
+
+| 启动条件 | 文件区详情 | 终端详情 | 查询首错的来源 |
+| --- | --- | --- | --- |
+| GPT 主备表头 CRC 均错，卷不可用 | 操作 1，Corrupt / Mount | 操作 3 | 文件区详情的完整 ID，卷表为空 |
+| GPT 正常，FAT 挂载失败 | 操作 3，Offline / Validate | 操作 3 | 离线卷的 `failure_operation` 指向操作 1，原因为 `Fat(Corrupt)` |
+
+**真实来宾另行授权后运行。** [专项入口](../../../xtask/src/vm_workbench/diagnostic_startup.rs)使用普通 release 内核。按[固定清单](../../../tools/boot/manifest.tsv)离线制盘一次，1 CPU、256 MiB。只读引导盘与两张专用副本各 1 GiB 逻辑容量。串行运行两次无窗口、无网络的 QEMU / TCG，每次 1 vCPU、512 MiB、1024×768、上限 60 秒。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-startup
+```
+
+- 只在启动前改动新副本。第一张翻转两个 GPT 表头 CRC 字段的最低位，只读接入以防固件修复。第二张清零 DATA 相对扇区 0 和 6 的 BPB 字节 11–12，可写接入以验证服务离线门禁。逐字节核对差异范围，保留补丁和制作后整盘摘要。
+- 按[串口判据](../../../xtask/src/vm_workbench/diagnostic_startup/markers.rs)核对探测、设备停止或交给服务、首错和可用状态。逐次核对实际消费输入、回复和 11 个画面，独立检查关键字形。故障副本不执行健康卷全屏重放。
+- 两场均不得发出平台电源请求。完整观察后由宿主回收，提前退出或超时判失败，停止后续场次，不自动重试。确认每个进程退出后重算源盘与对应副本的 SHA-256，应分别保持不变。保留原件，不修复、不据此认定 FAT 健康或自然关机。
 
 ### A2 只读卷与输入边界专项
 

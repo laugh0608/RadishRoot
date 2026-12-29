@@ -3,11 +3,15 @@
 pub mod file_sync;
 #[path = "readonly/scenario.rs"]
 pub mod readonly;
+#[path = "startup/scenario.rs"]
+pub mod startup;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Case {
     FileSync,
     ReadOnly,
+    NoVolume,
+    MountFailure,
 }
 
 #[derive(Clone, Copy)]
@@ -17,7 +21,9 @@ pub enum Step {
     Type(&'static str),
     Enter,
     Escape,
+    // 结果区首次导出的操作，与启动探测的首错区分。
     ExplainFirst,
+    ExplainStartup,
     Check(&'static str, &'static str, usize),
 }
 
@@ -26,18 +32,22 @@ impl Case {
         match self {
             Self::FileSync => file_sync::STEPS,
             Self::ReadOnly => readonly::STEPS,
+            Self::NoVolume | Self::MountFailure => startup::STEPS,
         }
     }
     pub fn prefix(self) -> &'static str {
         match self {
             Self::FileSync => "FS:",
             Self::ReadOnly => "RO:",
+            Self::NoVolume => "NV:",
+            Self::MountFailure => "MF:",
         }
     }
     pub fn probes(self, name: &str) -> &'static [(usize, usize, &'static str)] {
         match self {
             Self::FileSync => file_sync::probes(name),
             Self::ReadOnly => readonly::probes(name),
+            Self::NoVolume | Self::MountFailure => startup::probes(self, name),
         }
     }
 }
@@ -45,7 +55,9 @@ impl Case {
 // 固定预期颜色；同一画面中标题与拒绝提示使用不同前景色。
 pub fn ink(name: &str, y: usize) -> [u8; 3] {
     match (name, y) {
-        ("fs-failed" | "fs-offline" | "ro-denied", 680) | (_, 60) => [161, 44, 42],
+        ("fs-failed" | "fs-offline" | "ro-denied" | "startup-denied", 680) | (_, 60) => {
+            [161, 44, 42]
+        }
         (_, 36) => [91, 108, 99],
         _ => [32, 47, 42],
     }
