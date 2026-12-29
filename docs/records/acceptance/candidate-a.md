@@ -152,6 +152,14 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | 同一副本关机后 | `1bbf9a9cb10a46756a33acf91b822bf7c5d4305dbac061b881ceebbebb6bbfcd` |
 | `steps.txt` | `1b4c902d34f0e55142a63dcd7c2e5054804a9254aef0e8b0e61c72edda569794` |
 
+2026-12-29 日终从上述来宾目录补录以下 SHA-256，供后续比对。
+
+| 可写来宾原件 | 日终摘要 |
+| --- | --- |
+| `serial.log` | `feab8792c5e7cf67ddbf423d9b226e211fe7c0e432a340bb2b5a59e63956d439` |
+| `qmp.jsonl` | `11d1031d1f465274710b6f1e5397e24ed2acd5d4aabf00c8967aaf3de15fbd34` |
+| `workbench-screen-report.json` | `dbebe4b9266e7484bb2783fea0c70dd6e61676d6bed23c417b36dff9a335a6b3` |
+
 已复核来宾进程、4 个容器和两处私有套接字目录均已回收，保留虚拟盘与运行原件。此次未验指针点取消、空值、根路径、非法名称、关注操作、故障展示与恢复、人工体验或安装。[A2 验收矩阵](../../planning/candidate-a.md#验收矩阵)保留分项边界。
 
 ## A2 失败展示与恢复宿主复验

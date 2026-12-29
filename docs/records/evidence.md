@@ -35,28 +35,32 @@ maintenance: living
 
 新增的 [A2 类型化请求宿主复验](acceptance/candidate-a.md#a2-类型化请求宿主复验)基于 `7969740` 和工作树差异。它与上表的原入口来宾记录分开保留。
 
-2026-12-29 的两批记录均以 `9ea3917` 加工作树差异为基线，12 个代码与脚本文件摘要一致。两批原件均于当日复核可读。
+### A2 专项与提交对应关系
 
-- [A2 专项工具与宿主验证](acceptance/candidate-a.md#a2-专项工具与宿主验证)位于 `target/xtask-33228-1798544908561673000-0/`，保留宿主输入结果、两份内存 FAT 报告和摘要。
-- [A2 可写来宾与独立读盘](acceptance/candidate-a.md#a2-可写来宾与独立读盘)位于 `target/xtask-39403-1798545289114298000-0/`，保留工作树清单、引导源盘、DATA 副本、串口、QMP、17 张画面与独立读回。核对时区分宿主和来宾各自的启动 ID 与报告字节。
+2026-12-29 按本地日期核对。下表的运行基线均带工作树差异。每批按仓库相对路径的 C 顺序，从实现提交读取新增和修改后仍存在的 Rust 与 Shell 文件，重算逐文件 SHA-256 及含路径清单的摘要，逐项与[验收记录](acceptance/candidate-a.md#a2-专项工具与宿主验证)匹配。只读卷一批另核对字形模块旧路径已移除。各批文档在验证后更新，提交号用于追溯代码，不能代替当时的运行身份。
 
-[A2 失败展示与恢复宿主复验](acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)使用 `93bf9d0` 加 7 个 Rust 文件差异。2026-12-29 复核 5 个运行目录和 release ELF 摘要，未复用上一批的来宾结论。
+| 场景 | 运行基线 → 实现提交 | 源码及脚本数 | 宿主与来宾记录 |
+| --- | --- | ---: | --- |
+| 可写主路径 | `9ea3917` → `93bf9d0` | 12 | [宿主](acceptance/candidate-a.md#a2-专项工具与宿主验证) · [自然关机与两份报告](acceptance/candidate-a.md#a2-可写来宾与独立读盘) |
+| 失败详情与小屏翻页 | `93bf9d0` → `a0213c0` | 7 | [宿主复验](acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)，五个运行目录，未启动来宾 |
+| FileSync | `a0213c0` → `bd91d99` | 13 | [宿主](acceptance/candidate-a.md#a2-filesync-专项工具与宿主验证) · [关机被拒与未引用簇](acceptance/candidate-a.md#a2-filesync-来宾与故障残留) |
+| 只读卷与输入边界 | `bd91d99` → `e4dbe9a` | 19 | [宿主](acceptance/candidate-a.md#a2-只读卷与输入边界专项宿主验证) · [自然关机与同盘重放](acceptance/candidate-a.md#a2-只读卷来宾与输入边界复核) |
+| 启动首错 | `e4dbe9a` → `730cbb2` | 19 | [宿主](acceptance/candidate-a.md#a2-启动首错专项宿主验证) · [两场关机被拒与故障副本](acceptance/candidate-a.md#a2-启动首错来宾与故障副本复核) |
+| 历史与容量 | `730cbb2` → `7c735c0` | 19 | [宿主](acceptance/candidate-a.md#a2-历史与容量专项宿主验证) · [自然关机与两盘不变](acceptance/candidate-a.md#a2-历史与容量来宾与独立读盘) |
 
-[A2 FileSync 专项工具与宿主验证](acceptance/candidate-a.md#a2-filesync-专项工具与宿主验证)基于 `a0213c0` 加 13 个源码与脚本差异。`target/xtask-88092-1798547557590301000-0/` 保留 `a2-filesync-host.log` 和 `steps.txt`。该轮仅以合成测试复核盘面判据。
+### A2 本地原件
 
-[同一源码的 FileSync 来宾与故障残留](acceptance/candidate-a.md#a2-filesync-来宾与故障残留)位于 `target/xtask-1340-1798548185532980000-0/`。保留 `review-worktree.sha256`、`steps.txt`、串口、QMP、13 张画面、源盘、故障副本及两次 DATA 提取件。`review-offline.txt` 补充核对未引用簇和目录项。该次关机被拒，宿主回收后独立读盘。
+五组专项各自的宿主与来宾目录如下。五份来宾 `review-worktree.sha256` 中的源码与脚本清单均匹配上表对应提交。可写主路径的来宾早于详情修复，不能把五组结果合并成最终提交的一次全量复验。
 
-[A2 只读卷与输入边界专项宿主验证](acceptance/candidate-a.md#a2-只读卷与输入边界专项宿主验证)基于 `bd91d99` 和工作树差异，原件在 `target/xtask-22965-1798549099532320000-0/`。保留 `review-source.sha256`、`a2-readonly-host.log` 与 `steps.txt`，仅限宿主。旧 AT07 未覆盖本次只读导出拒绝和整盘核对。
+| 场景 | 宿主入口 | 来宾入口 | 重点原件 |
+| --- | --- | --- | --- |
+| 可写主路径 | `target/xtask-33228-1798544908561673000-0/` | `target/xtask-39403-1798545289114298000-0/` | 宿主两份内存 FAT 报告与来宾两份独立读回分开核对。17 帧 |
+| FileSync | `target/xtask-88092-1798547557590301000-0/` | `target/xtask-1340-1798548185532980000-0/` | `a2-filesync-host.log`、两次 DATA 提取及 `review-offline.txt`。13 帧 |
+| 只读卷与输入边界 | `target/xtask-22965-1798549099532320000-0/` | `target/xtask-33093-1798549401870691000-0/` | `a2-readonly-host.log`、`review-offline.txt` 与 `review-glyphs.txt`。18 帧 |
+| 启动首错 | `target/xtask-62898-1798550565439758000-0/` | `target/xtask-75240-1798550984626267000-0/` | `a2-no-volume-host.log`、`a2-mount-failure-host.log`、两张故障副本、补丁及盘面与画面复核。各 11 帧 |
+| 历史与容量 | `target/xtask-95244-1798552400951571000-0/` | `target/xtask-9444-1798552953578525000-0/` | `a2-capacity-host.log`、`review-screens.txt` 与 `review-offline.txt`。9 帧 |
 
-[A2 只读卷来宾与输入边界复核](acceptance/candidate-a.md#a2-只读卷来宾与输入边界复核)沿用上项源码。原件目录 `target/xtask-33093-1798549401870691000-0/` 保留工作树清单、源盘和专用副本、串口、QMP、18 组画面与步骤、独立 FAT 读回。补充复核见 `review-offline.txt` 和 `review-glyphs.txt`。
-
-[A2 启动首错专项宿主验证](acceptance/candidate-a.md#a2-启动首错专项宿主验证)基于 `e4dbe9a` 和工作树差异。`target/xtask-62898-1798550565439758000-0/` 保留 `review-source.sha256`、`a2-no-volume-host.log`、`a2-mount-failure-host.log` 和 `steps.txt`。该批只运行宿主验证。
-
-[A2 启动首错来宾与故障副本复核](../records/acceptance/candidate-a.md#a2-启动首错来宾与故障副本复核)沿用上项源码。`target/xtask-75240-1798550984626267000-0/` 保留工作树清单、源盘和两张故障副本、补丁、串口、QMP、22 组截图与步骤。退出后复核见 `review-offline.txt` 和 `review-screens.txt`。
-
-[A2 历史与容量专项宿主验证](../records/acceptance/candidate-a.md#a2-历史与容量专项宿主验证)的 `target/xtask-95244-1798552400951571000-0/` 保留 `review-source.sha256`、`a2-capacity-host.log` 与 `steps.txt`。两个会话共享内存 FAT 服务。该批只运行宿主验证。
-
-[A2 历史与容量来宾与独立读盘](acceptance/candidate-a.md#a2-历史与容量来宾与独立读盘)沿用上项源码。`target/xtask-9444-1798552953578525000-0/` 保留 `review-worktree.sha256`、`steps.txt`、串口、QMP、9 组截图、源盘与可写副本。画面及两端回复复核见 `review-screens.txt`，离线逐字节比对及 FAT 复核见 `review-offline.txt`。
+当日日终只读复核以上各批次[记录](acceptance/candidate-a.md#a2-专项工具与宿主验证)列出的 45 个不同运行目录，44 个 `steps.txt` 有成功终态，另一个 `target/xtask-32642-1798544879138613000-0/` 保留修正前的 E0716 编译失败。五份来宾 `steps.txt` 摘要与记录一致。按 QMP 截图顺序比对 6 次启动的画面报告，79 张 PPM 摘要均匹配各自的步骤记录。仅只读卷的 18 帧有同盘全屏重放。日终未重跑来宾或读取虚拟盘。
 
 ## 新增与迁移
 

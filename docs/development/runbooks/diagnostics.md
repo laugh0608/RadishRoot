@@ -15,6 +15,10 @@ maintenance: living
 
 ### A2 工作台导出专项
 
+A2 分为可写主路径和[四组失败与边界场景](#a2-失败展示与恢复)。每次从五个 `--workbench-diagnostic-*` 选项中选一项，并显式指定 `--host` 或 `--vm`。普通 `test --host` 会运行内核用例，专项入口还会独立核对回复、画面和反例。默认 `test --vm` 不包含这五组。[参数解析](../../../xtask/src/cli.rs)和[来宾调度](../../../xtask/src/vm.rs)分别限制组合与启动范围。
+
+#### 可写主路径
+
 宿主入口运行[工作台用例](../../../kernel/src/workbench/tests/diagnostic/host.rs)，使用合成数据和内存 FAT，无需 QEMU、容器或虚拟盘。
 
 ```sh
@@ -46,7 +50,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | FileSync 及后续离线 | 专用可写副本预置无关文件。用 boot-test 的[一次性注入](../../../kernel/src/file_runtime.rs)让首个写入来自文件区 Export，先打开详情，再关闭并查询原 ID，向另一目标再次导出 | 首次 Io / FileSync，最后完成 Write，已接受字节大于零，目标和持久化未知。第二次 Offline / Validate 使用独立 ID，不能丢失首错。记录离线关机拒绝和宿主回收，核对无关文件、残留、fsck 退出码与 DATA 外区域 |
 | 只读及输入边界 | 健康只读副本。依次检查空值、根、非法名称、指针取消和有效路径 | 服务前拒绝与取消不提交，合法导出收到 ReadOnly / Validate，详情指向本次操作。正常关机后核对整盘不变 |
 | 启动首错 | 专用故障副本。保留故障制作差异，分开检查无卷与有卷离线 | 无卷时文件区保留启动首错，终端可查导出拒绝。有卷时按卷诊断身份定位首错。记录退出方式，核对故障制作后的盘摘要 |
-| 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
+| 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 区分 OperationEvicted、OperationUnavailable 和 ResourceLimit。核对命令历史、下一服务编号与目标内容。分别记录操作、命令和结果的淘汰数 |
 
 [通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
 
