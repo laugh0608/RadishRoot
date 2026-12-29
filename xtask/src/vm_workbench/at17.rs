@@ -74,7 +74,7 @@ pub(crate) fn execute(
 }
 
 impl Session {
-    fn data_io_counts(&mut self) -> Result<[u64; 3]> {
+    pub(super) fn data_io_counts(&mut self) -> Result<[u64; 3]> {
         let client = self
             .client
             .as_mut()

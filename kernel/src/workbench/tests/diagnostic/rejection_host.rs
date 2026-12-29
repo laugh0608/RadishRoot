@@ -4,7 +4,7 @@ extern crate std;
 use super::rejection::{self, Case, Step};
 use super::*;
 
-fn emit(case: Case, kind: &str, reply: &shell::Reply) {
+pub(super) fn emit(case: Case, kind: &str, reply: &shell::Reply) {
     let mut text = String::new();
     shell::render::reply(&mut text, reply).unwrap();
     std::println!("{}{kind} {text}", case.prefix());
@@ -30,18 +30,25 @@ fn drain(case: Case, v: &mut View, files: &mut FileService<impl Backend>) {
 
 fn observe(case: Case, v: &mut View, name: &str, focus: &str, results: usize) {
     assert_eq!(format!("{:?}", v.focus), focus, "{name}");
-    assert_eq!(v.results.len(), results, "{name}");
+    let evicted = if case == Case::Capacity {
+        results.saturating_sub(16)
+    } else {
+        0
+    };
+    assert_eq!(v.results.len(), results - evicted, "{name}");
+    assert_eq!(v.evicted, evicted as u64, "{name}");
     assert_eq!(v.details.is_some(), focus == "CloseDetails", "{name}");
     assert_eq!(
         v.page.is_ok(),
-        case == Case::ReadOnly || (case == Case::FileSync && results == 0),
+        matches!(case, Case::ReadOnly | Case::Capacity) || (case == Case::FileSync && results == 0),
         "{name}"
     );
     assert_eq!(v.resets, 0);
     std::println!(
-        "{}FRAME name={name} notice={:?} focus={focus} results={results} details={} entries={} list_ok={} list_generation={} update={} change={} pending={} left={} power={} button_releases={} evicted={} resets={}",
+        "{}FRAME name={name} notice={:?} focus={focus} results={} details={} entries={} list_ok={} list_generation={} update={} change={} pending={} left={} power={} button_releases={} evicted={} resets={}",
         case.prefix(),
         v.notice,
+        v.results.len(),
         u8::from(v.details.is_some()),
         v.page.as_ref().map_or(0, |p| p.entries.len()),
         u8::from(v.page.is_ok()),
@@ -106,6 +113,9 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
     let mut v = view();
     drain(case, &mut v, files);
     observe(case, &mut v, "workbench-initial", "Input", 0);
+    if case == Case::Capacity {
+        capacity::preload(files);
+    }
     let mut draft = "";
     for &step in case.steps() {
         match step {
@@ -122,8 +132,26 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
                 dx: 750 - v.pointer.x as i16,
                 dy: 68 - v.pointer.y as i16,
             }),
-            Step::Enter => key(&mut v, KeyCode::Return),
+            Step::Enter | Step::EnterLarge => key(&mut v, KeyCode::Return),
             Step::Escape => key(&mut v, KeyCode::Escape),
+            Step::OperationId(sequence) => {
+                let id = OperationId {
+                    boot: files.boot_id(),
+                    sequence,
+                };
+                for ch in format!("{id}").chars() {
+                    v.event(Event::Text(ch));
+                }
+            }
+            Step::FillResults => {
+                for _ in rejection::capacity::PAD {
+                    for ch in "pwd".chars() {
+                        v.event(Event::Text(ch));
+                    }
+                    key(&mut v, KeyCode::Return);
+                    drain(case, &mut v, files);
+                }
+            }
             Step::Type(text) => {
                 draft = text;
                 for ch in text.chars() {
@@ -141,6 +169,9 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
                 }
             }
             Step::Check(name, focus, count) => {
+                if case == Case::Capacity {
+                    capacity::checkpoint(&v, files, count);
+                }
                 if case == Case::ReadOnly && count == 0 {
                     assert_eq!(files.next_operation_id().unwrap().sequence, 3, "{name}");
                     assert!(v.shell.history().is_empty(), "{name}");
@@ -163,8 +194,15 @@ pub(super) fn run(case: Case, files: &mut FileService<impl Backend>) -> View {
         }
         drain(case, &mut v, files);
     }
-    if case == Case::ReadOnly {
-        assert_eq!(files.next_operation_id().unwrap().sequence, 4);
+    if matches!(case, Case::ReadOnly | Case::Capacity) {
+        assert_eq!(
+            files.next_operation_id().unwrap().sequence,
+            if case == Case::Capacity {
+                rejection::capacity::NEXT
+            } else {
+                4
+            }
+        );
         for ch in "shutdown".chars() {
             v.event(Event::Text(ch));
         }

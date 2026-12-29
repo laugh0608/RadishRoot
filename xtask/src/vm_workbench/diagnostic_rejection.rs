@@ -2,10 +2,13 @@
 mod pixels;
 #[path = "../../../kernel/src/workbench/tests/diagnostic/rejection.rs"]
 pub(super) mod scenario;
+pub(super) mod seeded;
 
-use super::{Ppm, Session, Snapshot, bad, boot_id, fields, json_lines, number, read_serial};
+use super::{
+    Ppm, Session, Snapshot, bad, boot_id, fields, json_lines, key_event, number, read_serial,
+};
 use crate::{config::Context, error::Result, process::Runner};
-use scenario::{Case, Step};
+use scenario::{Case, Step, capacity};
 use serde_json::Value;
 use std::fs;
 
@@ -24,6 +27,11 @@ impl Checkpoint {
     pub(super) fn matches(self, frame: &str) -> Result<bool> {
         let f = fields(frame)?;
         let failed = self.case == Case::FileSync && self.results > 0;
+        let evicted = if self.case == Case::Capacity {
+            self.results.saturating_sub(16)
+        } else {
+            0
+        };
         let listed = !failed && !matches!(self.case, Case::NoVolume | Case::MountFailure);
         let notice = if self.name.starts_with("ro-invalid-") {
             "InputInvalid"
@@ -33,7 +41,7 @@ impl Checkpoint {
         Ok(
             (self.case == Case::FileSync || f.get("notice") == Some(&notice))
                 && f.get("focus") == Some(&self.focus)
-                && number(&f, "results")? == self.results as u64
+                && number(&f, "results")? == (self.results - evicted) as u64
                 && number(&f, "details")? == u64::from(self.focus == "CloseDetails")
                 && number(&f, "button_releases")? == self.clicks
                 && number(&f, "entries")? == u64::from(listed)
@@ -45,7 +53,7 @@ impl Checkpoint {
                 && number(&f, "pending")? == 0
                 && number(&f, "left")? == 0
                 && number(&f, "resets")? == 0
-                && number(&f, "evicted")? == 0,
+                && number(&f, "evicted")? == evicted as u64,
         )
     }
 }
@@ -111,6 +119,7 @@ pub(super) fn host_frames(case: Case, log: &str, bytes: u64) -> Result<usize> {
 
 pub(super) fn host_log(c: &Context, r: &mut Runner, case: Case) -> Result<String> {
     let (test, file) = match case {
+        Case::Capacity => ("capacity", "a2-capacity-host.log"),
         Case::FileSync => ("file_sync", "a2-filesync-host.log"),
         Case::ReadOnly => ("readonly", "a2-readonly-host.log"),
         Case::NoVolume => ("startup::no_volume", "a2-no-volume-host.log"),
@@ -156,7 +165,7 @@ pub(super) fn host_log(c: &Context, r: &mut Runner, case: Case) -> Result<String
 
 impl Session {
     pub(super) fn rejection_steps(&mut self, case: Case, frame: &str) -> Result<()> {
-        let mut checks = checkpoints(case);
+        let mut checks = checkpoints(case).peekable();
         if !checks.next().unwrap().matches(frame)? {
             return Err(bad("A2 rejection unexpected initial state"));
         }
@@ -166,7 +175,30 @@ impl Session {
                 Step::Park => self.move_pointer(750, 68)?,
                 Step::Type(text) => self.type_text(text)?,
                 Step::Enter => self.tap("ret")?,
+                Step::EnterLarge => {
+                    let cp = checks
+                        .peek()
+                        .ok_or_else(|| bad("missing large reply checkpoint"))?;
+                    let releases = number(&fields(&self.state()?)?, "releases")?;
+                    // 来宾可能在两次事件之间同步输出全部记录。先送齐按下和释放，再核对新帧。
+                    self.send(Value::Array(vec![
+                        key_event("ret", true),
+                        key_event("ret", false),
+                    ]))?;
+                    self.wait_until(self.deadline, |s| {
+                        Ok(number(&fields(s)?, "releases")? == releases + 1 && cp.matches(s)?)
+                    })?;
+                }
                 Step::Escape => self.tap("esc")?,
+                Step::OperationId(seq) => {
+                    let boot = u128::from_be_bytes(boot_id(&read_serial(&self.serial)?)?);
+                    self.type_text(&format!("{boot:032x}:{seq}"))?;
+                }
+                Step::FillResults => {
+                    for count in capacity::PAD {
+                        self.command("pwd", count)?;
+                    }
+                }
                 Step::ExplainFirst => {
                     let output = read_serial(&self.serial)?;
                     let replies = json_lines(&output, "RR:T10:REPLY ")?;
@@ -246,15 +278,22 @@ pub(super) fn expected_input(case: Case, boot: &str) -> Vec<String> {
     for &step in case.steps() {
         match step {
             Step::Click(..) => events.extend(["button 1".into(), "button 0".into()]),
-            Step::Enter => events.push("key enter 0 0".into()),
+            Step::Enter | Step::EnterLarge => events.push("key enter 0 0".into()),
             Step::Escape => events.push("key escape 0 0".into()),
             Step::Type(s) => events.extend(text(s)),
             Step::ExplainFirst => events.extend(text(&format!("explain {boot}:3"))),
             Step::ExplainStartup => events.extend(text(&format!("explain {boot}:1"))),
+            Step::OperationId(seq) => events.extend(text(&format!("{boot}:{seq}"))),
+            Step::FillResults => {
+                for _ in capacity::PAD {
+                    events.extend(text("pwd"));
+                    events.push("key enter 0 0".into());
+                }
+            }
             Step::Park | Step::Check(..) => (),
         }
     }
-    if case == Case::ReadOnly {
+    if matches!(case, Case::ReadOnly | Case::Capacity) {
         events.extend(text("shutdown"));
         events.push("key enter 0 0".into());
     }

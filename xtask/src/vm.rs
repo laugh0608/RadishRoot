@@ -5,7 +5,9 @@ use crate::{
     config::Context,
     error::{Error, Result},
     process::{self, Runner},
-    vm_workbench::{diagnostic_failure, diagnostic_readonly, diagnostic_startup},
+    vm_workbench::{
+        diagnostic_capacity, diagnostic_failure, diagnostic_readonly, diagnostic_startup,
+    },
 };
 use std::{
     collections::BTreeMap,
@@ -199,6 +201,13 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     if matches!(action, Action::TestWorkbenchDiagnosticStartup { vm: true }) {
         diagnostic_startup::execute(context, runner, &manifest, &machine, &disk)?;
         return runner.record(&format!("A2 diagnostic startup failures: {}", runner.vm));
+    }
+    if matches!(action, Action::TestWorkbenchDiagnosticCapacity { vm: true }) {
+        diagnostic_capacity::execute(context, runner, &manifest, &machine, &disk)?;
+        return runner.record(&format!(
+            "A2 diagnostic history and capacity: {}",
+            runner.vm
+        ));
     }
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);

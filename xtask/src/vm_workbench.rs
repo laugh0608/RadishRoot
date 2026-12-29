@@ -9,6 +9,7 @@ mod cases;
 pub(super) mod copy_progress;
 mod demo;
 pub(super) mod device_timeout;
+pub(super) mod diagnostic_capacity;
 pub(super) mod diagnostic_export;
 pub(super) mod diagnostic_failure;
 pub(super) mod diagnostic_readonly;
@@ -434,6 +435,9 @@ impl Session {
         if diagnostic_startup::is_case(&self.mode) {
             return self.diagnostic_startup_poll(state);
         }
+        if self.mode == diagnostic_capacity::MODE {
+            return self.diagnostic_capacity_poll(state);
+        }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
@@ -564,6 +568,7 @@ pub fn verify(
         || session.mode == queries::MODE
         || session.mode == diagnostic_export::MODE
         || session.mode == diagnostic_readonly::MODE
+        || session.mode == diagnostic_capacity::MODE
         || at18::Phase::from_mode(&session.mode).is_some()
         || session.mode == at21::NORMAL
         || session.mode == at17::MODE
@@ -614,6 +619,7 @@ pub fn verify(
             || session.mode == diagnostic_failure::MODE
             || session.mode == diagnostic_readonly::MODE
             || diagnostic_startup::is_case(&session.mode)
+            || session.mode == diagnostic_capacity::MODE
             || system_status::is_case(&session.mode)
             || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
@@ -664,6 +670,8 @@ pub fn verify(
         diagnostic_readonly::validate_guest(output, boot, &session.snapshots)?;
     } else if diagnostic_startup::is_case(&session.mode) {
         diagnostic_startup::validate_guest(output, boot, &session.snapshots, &session.mode)?;
+    } else if session.mode == diagnostic_capacity::MODE {
+        diagnostic_capacity::validate_guest(output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if storage_faults::is_case(&session.mode) {
@@ -697,6 +705,11 @@ pub fn verify(
         return Err(bad("workbench ready identity"));
     }
     let mut report = vec![];
+    let comparison_scope = if session.mode == diagnostic_capacity::MODE {
+        "independent pixels only because workbench steps omit the UART preload"
+    } else {
+        "readonly source only; writable cases have independent DATA verification"
+    };
     let geometry = if history::is_case(&session.mode) {
         (1440, 900)
     } else {
@@ -729,6 +742,9 @@ pub fn verify(
         }
         if diagnostic_startup::is_case(&session.mode) {
             diagnostic_startup::pixels(&image, &snapshot.name, &session.mode)?;
+        }
+        if session.mode == diagnostic_capacity::MODE {
+            diagnostic_capacity::pixels(&image, &snapshot.name)?;
         }
         if at08::is_directory_case(&session.mode) {
             at08::pixels(&image, &snapshot.name)?;
@@ -772,7 +788,7 @@ pub fn verify(
             return Err(bad("damaged workbench screenshot accepted"));
         }
         crate::digest(&snapshot.path, runner)?;
-        report.push(json!({"name":snapshot.name,"frame":snapshot.frame,"independent_pixels":true,"host_same_view":compare_host,"host_comparison_scope":"readonly source only; writable cases have independent DATA verification","damaged_pixel_rejected":true}));
+        report.push(json!({"name":snapshot.name,"frame":snapshot.frame,"independent_pixels":true,"host_same_view":compare_host,"host_comparison_scope":comparison_scope,"damaged_pixel_rejected":true}));
     }
     fs::write(
         directory.join("workbench-screen-report.json"),

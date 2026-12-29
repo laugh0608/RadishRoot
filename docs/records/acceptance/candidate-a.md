@@ -460,3 +460,96 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | `boot-75240-1798551027167881000-8/workbench-screen-report.json` | `6fba8d479b8680ca01e897f118cd51d51e3ee1601e030e95e22a3646e3d1e8d9` |
 | `review-offline.txt` | `a53c2df813d575a891123f41303e901eb8d418cc045a836d8205f77ce3de397c` |
 | `review-screens.txt` | `72bac673da867264510324a19bcf0394fa7f79da50b2177c80393986c4672ff7` |
+
+## A2 历史与容量专项宿主验证
+
+2026-12-29（Asia/Shanghai），macOS arm64。基线 `730cbb24b54afeb7abd39c35fa023bc1e3c9d50f` 加工作树差异。下表九次运行的 `007.stdout`、`008.stdout` 分别一致。按仓库相对路径 C 顺序对 19 个变动的 Rust 文件执行 `shasum -a 256`，在首行目录保存并复核 `review-source.sha256`。文档随后同步。
+
+### 两个命令会话与共享服务
+
+[宿主用例](../../../kernel/src/workbench/tests/diagnostic/capacity.rs)按[专项手册](../../development/runbooks/diagnostics.md#a2-历史与容量专项)运行。启动 ID 固定为 `01010101010101010101010101010101`。启动探测与工作台列表分别为操作 1、2。内存 FAT 可写，预置 `keep.json` 后禁止块写，允许关机刷新。第二个 Shell 直接执行预载，日志中 `HC:UART` 标记该会话，未经过 UART 设备。
+
+| 观察项 | 实际结果 |
+| --- | --- |
+| 第二会话命令 1–260 | 259 次 `ls /` 均为 `InvalidPath / Validate`，对应操作 3–261。`history` 含自身，保留命令 161–260，淘汰 160 条 |
+| 文件区命令 1 | Export 目标解析为 `/data/keep.json`，回复 `ResourceLimit`，`evicted_results=0`。没有覆盖确认、旧详情或写入 |
+| 图形命令 2、3 | 关注操作 5 得到 `OperationEvicted`，关注当时未分配的 262 得到 `OperationUnavailable`。两者的 `evicted` 都是 5 |
+| 图形命令 4–17 | 13 次 `pwd` 后结果队列正好 16 条。显式覆盖预置文件并关注仍保留的 261，回复 `ResourceLimit`，`evicted_results=1` |
+| 图形命令 18、19 | `operations` 返回操作 6–261，淘汰 5 条。仅记录数组紧凑编码已有 123551 字节，超过整个快照上限 65536 字节。`history` 保留全部 19 条图形命令，首条为类型化导出的命令表示。此时图形结果累计淘汰 3 条 |
+| 图形命令 20 | 前四次导出均无服务编号，代次一直为 0。`shutdown` 取得操作 262，返回 `power-prepared` 且 `power_completed=false` |
+
+1024×768 宿主工作台共核对 9 个状态，其中 7 帧检查 270 个字格。[回复检查](../../../xtask/src/vm_workbench/diagnostic_capacity/trace.rs)拒绝了 21 份篡改，包括混用淘汰计数、错配历史和服务编号、虚报写入及关机完成。另从 embedded-graphics 0.8.2 的 `10x20.bdf` 重算 95 个 ASCII 字形摘要，逐格读回目标、失败原因、淘汰数和卷状态。用 Python 独立核对两端命令号、操作区间、拒绝回复和数组长度。合成输入另测串口编辑或回执缺失、预载与点击交错、结果队列已满时取错帧。
+
+### 历史与容量宿主运行与原件
+
+命令前缀为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask`。目录相对 `target/`。下表的场景行与[启动首错宿主批次](#启动首错宿主运行与原件)逐行比较。
+
+| 参数 | 原件目录 | 结果 |
+| --- | --- | --- |
+| `test --host --workbench-diagnostic-capacity` | `xtask-95244-1798552400951571000-0` | 260 条预载回复、20 条图形回复、9 个状态和 21 份反例通过 |
+| `test --host --workbench-diagnostic-startup` | `xtask-95676-1798552406916617000-0` | 两场通过，`NV:`、`MF:` 各 26 行与上轮一致 |
+| `test --host --workbench-diagnostic-readonly` | `xtask-96154-1798552412888128000-0` | 通过，38 行 `RO:` 与上轮一致 |
+| `check` | `xtask-96501-1798552417824534000-0` | 格式、宿主与内核检查通过 |
+| `test --host` | `xtask-97463-1798552435639005000-0` | xtask 101 项、kernel 164 项通过，含 18 项工作台诊断。host-runner 0 项，另 1 项由 AT06 入口执行 |
+| `test --host --workbench-diagnostic-failure` | `xtask-98354-1798552451342921000-0` | 通过，29 行 `FS:` 与上轮一致 |
+| `test --host --workbench-diagnostic-export` | `xtask-98748-1798552457587322000-0` | 可写主路径 9 条回复、4 组字形、7 份反例通过 |
+| `test --host --shell-equivalence` | `xtask-99101-1798552462788997000-0` | AT06 宿主 8 条回复、2 个容量事件通过 |
+| `build --profile release --fresh` | `xtask-99433-1798552467539274000-0` | 普通内核静态 ELF 通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+
+| 首行目录内原件 | SHA-256 |
+| --- | --- |
+| `review-source.sha256` | `ae7762873f6382a9ed62fd00ca2552762791c214dc65e2cbbfd6c34bc9928aa5` |
+| `a2-capacity-host.log` | `0eecbc4ffa8be290f31cc9daef08fb243351bafbdd2982ec645e67f137405fef` |
+| `steps.txt` | `ced076d38411f08472e48317440ad4a341ab1b6c3310c2dae9fa971861fc44d2` |
+
+xtask 全目标 Clippy 按警告即错误通过。额外检查内核宿主测试时仍有[三处既有告警](#a2-类型化请求宿主复验)。本轮未运行 QEMU、容器或 GUI，未制盘或读盘。真实串口与键鼠、画面、大回复耗时、设备 I/O、自然关机与退出后独立复核仍待验证。
+
+## A2 历史与容量来宾与独立读盘
+
+2026-12-29（Asia/Shanghai），macOS arm64。通过。基线 `730cbb24b54afeb7abd39c35fa023bc1e3c9d50f` 加工作树差异，运行前候选树 `2db7b94d99c091441628e9c384204092e8beeda4`。运行前后核对 `review-worktree.sha256` 中 27 个文件，19 个 Rust 文件与[专项宿主验证](#a2-历史与容量专项宿主验证)一致。文档在复核后更新。
+
+按[专项手册](../../development/runbooks/diagnostics.md#a2-历史与容量专项)执行一次，无重试。原件在 `target/xtask-9444-1798552953578525000-0/`，来宾目录为 `boot-9444-1798552972724379000-5`，启动 ID 为 `aea691d897c8697fc20e70e1c1695b04`。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-capacity
+```
+
+普通 release 内核，无注入。[固定清单](../../../tools/boot/manifest.tsv)使用 Limine 12.9.4、EDK2、QEMU 11.1.2、x86_64 TCG、pc-q35-11.1、1 vCPU、512 MiB、1024×768，无窗口、无网络。只读引导盘和专用可写 DATA 副本各 1 GiB 逻辑容量。制盘、预置与退出后验证按顺序各运行一次本地 Linux arm64 Debian 镜像，禁止拉取和联网，每次 1 CPU、256 MiB、64 PID。
+
+### 历史归属与快照超限
+
+| 观察点 | 来宾结果 | `serial.log` 行号 |
+| --- | --- | --- |
+| 启动与预载 | 卷可写，启动和工作台列表分别为操作 1、2。初始帧后 COM1 分批送入 1303 字节。259 次 `ls /` 均为卷外校验失败，操作 3–261。`history` 含自身，保留命令 161–260，淘汰 160 条。最后回执早于第一次点击 | 59–79、89–2692、2699 |
+| 文件区 Export | 目标 `/data/keep.json` 已存在，快照超限返回 `ResourceLimit`，结果淘汰数 0。未进入覆盖确认，文件区提示未写入 | 2749、2753–2755 |
+| 图形终端关注操作 | 目标 `focus.json`，关注 5 得到 `OperationEvicted`，关注当时未分配的 262 得到 `OperationUnavailable`。两次均报告服务记录淘汰 5 条 | 3107–3109、3441–3444 |
+| 显式覆盖 | 13 次 `pwd` 后结果 16/16。指定 `--overwrite keep.json` 并关注仍保留的 261，快照仍超限，结果淘汰数 1 | 3735–3738、4127–4130 |
+| `operations` | 保留操作 6–261，均为 List / Validate / Failed，写入 0 字节。仅记录数组紧凑编码已有 123551 字节，超过快照上限 65536 字节。图形结果淘汰数 2 | 4186–4187 |
+| 图形 `history` | 保留命令 1–19，图形历史淘汰 0 条，图形结果淘汰 3 条。首条为文件区类型化导出的命令表示，无 COM1 预载命令 | 4228–4231 |
+| 关机 | 四次拒绝均无服务编号。命令 20 的关机准备取得操作 262，回复入队后结果淘汰数增至 4。同步已确认，设备复位、总线主控关闭、分配与共享归零，发出平台关机请求 | 4276–4283 |
+
+独立复核了逐字节编辑、提交和接收回执。仅统一启动 ID 后，260 条串口与 20 条图形回复均与宿主输出逐条相同。9 组截图按 QMP 顺序核对摘要、帧、已消费输入和命令数，均通过独立像素检查与损坏像素反例。另用 embedded-graphics 0.8.2 的 `10x20.bdf` 从 PPM 读回标题、目标、失败原因和换行编号。操作首屏可见 6–21，图形历史首屏可见 1–15，全集以串口为据。文件区保留自身的未写入提示，终端另显当前命令结果。图形步骤未含 COM1 预载，未作同盘全屏重放。
+
+### 历史与容量退出和盘面
+
+- `qmp.jsonl` 第 9、1205 行的 DATA 统计分别取自预载前和关机命令前。两次均为 204 次读、412672 字节，写入与刷新次数均为 0。此区间不含关机同步。第 1242 行为 `guest-shutdown`。`steps.txt` 第 101–109 行记录 QEMU PID 10374，运行 16210 ms，自然退出码 0，无超时。已复核该进程、三个任务容器及两个私有套接字目录均已回收。
+- 引导盘 `image-9444-1798552961455086000-2/output/disk.raw` 与副本 `data-9444-1798552968418414000-3/disk.raw` 的整盘 SHA-256 分别与启动前一致。制盘时 `sgdisk` 提示第 2 分区末端未按 2048 扇区对齐，检查未报分区错误，沿用固定布局。引导盘内核读回与输入字节一致。
+- `steps.txt` 第 147–166 行记录退出后摘要和只读容器核验。`fat-tools-9444-1798552993215323000-8/output/` 保留 mtools 读回及 `fsck.fat -n` 结果，退出码 0。另逐字节核对 DATA 外区域与源盘一致，DATA 的 938458624 字节与独立提取一致。两份 FAT 表相同。除卷标外，根目录只有 `keep.json`，簇 3 的 28 字节与预置和读回相同，无 `focus.json`。
+
+本次覆盖同启动关注对象拒绝与超限保护。本场未生成报告，不能据此认定带关注操作或历史缺口的导出成功。未验证跨启动 ID、小屏来宾、人工体验或安装。
+
+### 历史与容量原件摘要
+
+| 原件 | SHA-256 |
+| --- | --- |
+| `review-worktree.sha256` | `ba697a650fbfb5671f94ae80de2ec7875f714b657fb3ecfbfac5c7c066c22b6c` |
+| `steps.txt` | `6eeb041e5f9fb53bab9112cf4fe596e351d5ff9f20c58e0d1879d0def5e562f4` |
+| `image-9444-1798552961455086000-2/inputs/kernel.elf` | `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+| `image-9444-1798552961455086000-2/output/disk.raw` | `b1e32504ada6461bead0c26a6de875d6e00d2f30da8f4250af18eb308fb05ea1` |
+| `data-9444-1798552968418414000-3/disk.raw` | `192449b654a9bd4b2404287a151b343080c259a58b7e4436a341afdbf3382bf8` |
+| `boot-9444-1798552972724379000-5/console-input.bin` | `a3dbbd5870ae336ba1ff0738a8a38a800442b1f0ae77852054e5c1b02117cdab` |
+| `boot-9444-1798552972724379000-5/serial.log` | `67b2d22db02959509a653820f14d972a0167f80c6d3df5223e2817b2a1e90e2a` |
+| `boot-9444-1798552972724379000-5/qmp.jsonl` | `5270f0f2c14ed46fca3bc72442be2c89d89f4df7f682ecd1c09618cc89469d21` |
+| `boot-9444-1798552972724379000-5/workbench-screen-report.json` | `55746cc3e9c59ac9c0abea0e1a30c5641b93cdd5f7c3cb2686b48def3ea8a582` |
+| `review-screens.txt` | `ebf4d0d15ce4b43ce959b8ba979db9f1733535295a0276cef5385d549735649e` |
+| `review-offline.txt` | `db8e5a23cd56732faf12121b245246e97706f9a383df1b11a014f2a0c9d418c1` |

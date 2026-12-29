@@ -1,3 +1,4 @@
+mod capacity;
 mod failure;
 mod file_sync;
 mod host;

@@ -39,7 +39,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 
 运行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host`。工作台诊断的[故障用例](../../../kernel/src/workbench/tests/diagnostic/failure.rs)与[超限及关注对象用例](../../../kernel/src/workbench/tests/diagnostic.rs)在宿主套件内。单独的 `--workbench-diagnostic-export` 只串联主路径，详见[分层记录](../../records/acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)。
 
-下表前三项分别有 [FileSync 入口](#a2-filesync-故障专项)、[只读卷入口](#a2-只读卷与输入边界专项)和[启动首错入口](#a2-启动首错专项)。历史与容量单独复核。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
+下表各项分别有 [FileSync](#a2-filesync-故障专项)、[只读卷](#a2-只读卷与输入边界专项)、[启动首错](#a2-启动首错专项)和[历史与容量](#a2-历史与容量专项)入口。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
 
 | 场景 | 准备与输入 | 结果和盘面判据 |
 | --- | --- | --- |
@@ -49,6 +49,27 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
 
 [通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
+
+### A2 历史与容量专项
+
+[专项入口](../../../xtask/src/vm_workbench/diagnostic_capacity.rs)使用同一服务和两个独立命令会话。[宿主用例](../../../kernel/src/workbench/tests/diagnostic/capacity.rs)在可写内存 FAT 预置 `keep.json`，任何块写入都会使测试失败。第二个 Shell 直接执行命令，图形侧按[场景](../../../kernel/src/workbench/tests/diagnostic/capacity/scenario.rs)操作工作台。[宿主记录](../../records/acceptance/candidate-a.md#a2-历史与容量专项宿主验证)保留回复、检查点、关键字形与反例。[单次来宾记录](../../records/acceptance/candidate-a.md#a2-历史与容量来宾与独立读盘)另列 COM1、画面、关机与独立读盘证据。原 `--workbench-history` 分组独立运行。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host --workbench-diagnostic-capacity
+```
+
+1. 等待启动列表 1 与工作台列表 2 完成。第二会话执行 259 次 `ls /`，均应为卷外校验失败，再执行 `history`。该会话淘汰 160 条，保留命令 161–260。共享操作记录淘汰 5 条，保留操作 6–261。
+2. 文件区 Export 输入 `keep.json`。快照超限应返回 `ResourceLimit`，结果淘汰数为 0，无覆盖确认或旧操作详情。图形终端向 `focus.json` 分别指定本次启动的操作 5 和 262，应返回 `OperationEvicted` 和 `OperationUnavailable`，操作淘汰数均为 5。
+3. 执行 13 次 `pwd` 填满图形结果队列。显式覆盖 `keep.json` 并关注操作 261，仍应超限，此时结果淘汰数为 1。执行 `operations` 和 `history`，核对全部记录和 19 条图形命令，图形历史无淘汰，结果淘汰数增至 3。四次拒绝均无操作 ID，随后 `shutdown` 才使用操作 262。关机回复入队后结果淘汰数增至 4，核对时要区分关机前的画面与关机准备帧。宿主只核对关机准备。
+
+**真实来宾另行授权后运行。** 按[固定清单](../../../tools/boot/manifest.tsv)使用普通 release 内核，一张只读引导盘与一张预置文件的专用可写副本，各 1 GiB 逻辑容量。制盘、预置、退出后验证各用一次固定离线容器，串行运行，每次 1 CPU、256 MiB、64 PID。QEMU / TCG 只启动一次，1 vCPU、512 MiB、1024×768、无窗口、无网络，上限 60 秒，失败不重试。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-capacity
+```
+
+- 初始帧后通过 COM1 分批输入 1303 字节，每批至多 8 字节，逐字节核对编辑或提交及输入回执。预载完成后才操作图形工作台。按[时序判据](../../../xtask/src/vm_workbench/diagnostic_capacity/recording.rs)核对 9 个画面与对应回复。检查关键像素和字形，图形步骤未记录串口预载，不作同盘全屏重放。
+- 预载前与关机命令前通过 QMP 比较 DATA 读、写、刷新次数，三者须分别不变。要求自然关机、QMP `guest-shutdown` 与进程正常退出。随后[独立复核](../../../xtask/src/vm_workbench/diagnostic_rejection/seeded.rs)源盘及预置副本各自的整盘摘要不变，DATA 仅有原字节的 `keep.json`，无 `focus.json`，`fsck.fat -n` 返回 0。失败保留原件。
 
 ### A2 启动首错专项
 

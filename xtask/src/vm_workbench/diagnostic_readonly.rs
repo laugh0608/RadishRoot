@@ -9,16 +9,8 @@ use super::{
     },
     fields, power,
 };
-use crate::{
-    boot_image::Manifest,
-    config::Context,
-    error::Result,
-    process::Runner,
-    vm::{self, Machine},
-    vm_fat::{self, Expected, FatCheck},
-    vm_storage,
-};
-use std::{fs, path::Path};
+use crate::{boot_image::Manifest, config::Context, error::Result, process::Runner, vm::Machine};
+use std::path::Path;
 
 pub(crate) const MODE: &str = "a2-diagnostic-readonly";
 const CASE: Case = Case::ReadOnly;
@@ -45,23 +37,6 @@ pub(crate) fn host(c: &Context, r: &mut Runner) -> Result<()> {
     Ok(())
 }
 
-fn unchanged(source: &str, source_after: &str, before: &str, after: &str) -> Result<()> {
-    if source_after != source || before != after {
-        return Err(bad("readonly source or prepared disk changed"));
-    }
-    if source == before {
-        return Err(bad("readonly missing seed change"));
-    }
-    Ok(())
-}
-
-fn listing(paths: &str) -> Result<()> {
-    if paths != "::/keep.json\n" {
-        return Err(bad("readonly duplicate or unexpected path"));
-    }
-    Ok(())
-}
-
 pub(crate) fn execute(
     c: &Context,
     r: &mut Runner,
@@ -69,41 +44,13 @@ pub(crate) fn execute(
     machine: &Machine,
     source: &Path,
 ) -> Result<()> {
-    let source_sha = vm_fat::sha(source, r)?;
-    let data = vm_storage::clone_sparse(source, r)?;
-    let tools = |r: &mut Runner, mode| {
-        vm_fat::tools_with_files(
-            c,
-            r,
-            m,
-            &data,
-            FatCheck {
-                mode,
-                files: vec![Expected {
-                    id: "keep",
-                    path: "keep.json".into(),
-                    bytes: KEEP.to_vec(),
-                }],
-                directories: vec![],
-            },
-        )
-    };
-    tools(r, "prepare")?;
-    vm_fat::outside_unchanged(source, &data, m)?;
-    let before = vm_fat::sha(&data, r)?;
-    r.record(&format!(
-        "a2_readonly_input source={} sha256={source_sha} data={} prepared_sha256={before}",
-        source.display(),
-        data.display()
-    ))?;
-    // 预置是唯一一次可写访问。boot_workbench 已检查退出状态、QMP 原因和串口电源顺序。
-    let output = vm::boot_workbench(r, m, machine, source, &data, true, MODE)?;
-    let after = vm_fat::sha(&data, r)?;
-    let source_after = vm_fat::sha(source, r)?;
-    unchanged(&source_sha, &source_after, &before, &after)?;
-    let readback = tools(r, "verify")?;
-    listing(&fs::read_to_string(readback.join("paths.txt"))?)?;
-    let boot = u128::from_be_bytes(boot_id(&output)?);
+    let (boot, after) = shared::seeded::Seeded {
+        label: "readonly",
+        mode: MODE,
+        keep: KEEP,
+        readonly: true,
+    }
+    .run(c, r, m, machine, source)?;
     r.record(&format!(
         "a2_readonly_workbench=pass boot_id={boot:032x} frames={} denied={boot:032x}:3 shutdown={boot:032x}:4 \
          natural_shutdown=verified host_replay=verified source=unchanged data_sha256={after} keep=exact fsck_exit=0",

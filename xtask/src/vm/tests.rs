@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn diagnostic_capacity_uses_plain_boot_and_natural_exit_outside_history_cases() {
+    let action = Action::TestWorkbenchDiagnosticCapacity { vm: true };
+    let mode = diagnostic_capacity::MODE;
+    assert!(!initial_boot_test(&action));
+    assert_eq!(initial_mode(&action), "");
+    assert_ne!(mode, initial_mode(&action));
+    assert!(!diagnostic_host_stop(mode));
+    assert!(!crate::vm_workbench::history::is_case(mode));
+    assert_ne!(mode, diagnostic_readonly::MODE);
+    assert_ne!(mode, crate::vm_workbench::diagnostic_export::MODE);
+}
+
+#[test]
 fn diagnostic_startup_uses_plain_boot_and_stops_only_after_observation() {
     let action = Action::TestWorkbenchDiagnosticStartup { vm: true };
     assert!(!initial_boot_test(&action));

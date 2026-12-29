@@ -45,22 +45,6 @@ fn startup_requires_a_single_readonly_listing_without_injection() {
 }
 
 #[test]
-fn both_whole_disks_and_the_unique_seed_path_are_required() {
-    unchanged("source", "source", "seeded", "seeded").unwrap();
-    assert!(unchanged("source", "altered", "seeded", "seeded").is_err());
-    assert!(unchanged("source", "source", "seeded", "altered").is_err());
-    assert!(unchanged("source", "source", "source", "source").is_err());
-    listing("::/keep.json\n").unwrap();
-    for paths in [
-        "",
-        "::/keep.json\n::/keep.json\n",
-        "::/keep.json\n::/readonly.json\n",
-    ] {
-        assert!(listing(paths).is_err());
-    }
-}
-
-#[test]
 fn invalid_dialog_and_pointer_cancel_require_stable_state() {
     let invalid = "RR:T10:FRAME focus=DialogInput notice=InputInvalid results=0 details=0 entries=1 list_ok=1 list_generation=0 update=idle change=0 pending=0 left=0 power=running button_releases=1 evicted=0 resets=0";
     let cp = |name| shared::checkpoints(CASE).find(|c| c.name == name).unwrap();
