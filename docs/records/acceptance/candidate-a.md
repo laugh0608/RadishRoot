@@ -268,3 +268,94 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | `workbench-screen-report.json` | `ee5e5db1609015be1e657decc78d6187af9882b344cb1754c479f6fb7054d8ec` |
 | `steps.txt` | `f1bfab0506d51f4d0d2735dbbd77be48c30e66951bf3297684a0e588c9a053e2` |
 | 补充复核输出 `review-offline.txt` | `b7475c2e51cfbdfc33ad35964dba7c40bc7b421a343a582c635136322e423d4e` |
+
+## A2 只读卷与输入边界专项宿主验证
+
+2026-12-29（Asia/Shanghai），macOS arm64。基线 `bd91d995472f39fa92ed86c0f3ca818801f4af7b` 加工作树差异。下表 7 个运行目录的 `007.stdout`、`008.stdout` 分别一致。FileSync 字形校验从 `diagnostic_failure/pixels.rs` 迁入[拒绝场景共用模块](../../../xtask/src/vm_workbench/diagnostic_rejection/pixels.rs)。对改动后仍存在的 19 个 Rust 文件（含新增）按仓库相对路径 C 顺序执行 `shasum -a 256`，首行目录内 `review-source.sha256` 的 SHA-256 为 `de7ffdcc4a256c51de185d424a31235b9677ac3579cc86672a9de9afaaed54f5`。文档随后同步。
+
+### 只读工作台的宿主观察
+
+按[操作手册](../../development/runbooks/diagnostics.md#a2-只读卷与输入边界专项)执行[宿主场景](../../../kernel/src/workbench/tests/diagnostic/readonly.rs)。内存 FAT 预置 `keep.json` 后，块设备只读，收到任何块写请求都会使测试失败。启动 ID 固定为 `01010101010101010101010101010101`。下列编号只对应此夹具。
+
+| 操作 | 观察 |
+| --- | --- |
+| 启动探测与工作台初始列表 | 操作 1、2 成功，卷为只读且 ready，目录 1 项，代次 0 |
+| 在 Export 依次确认空串、两个空格、`/data`、`.`、`bad:name`、`../outside`、`a//b` | 7 次均为 `InputInvalid`，对话框和草稿保留，焦点仍在输入框，逐次用 Esc 退出 |
+| 预览 `/data/keep.json` 后用指针点击 Cancel | 返回文件区，草稿清空。至此命令历史、结果和待处理动作均为空，下一服务号仍为 3 |
+| 用指针提交相对路径 `readonly.json` | 命令 1、操作 3，目标 `/data/readonly.json`。在 Validate 被 ReadOnly 拒绝，无已完成阶段，无创建、无写入、未确认持久化 |
+| 打开详情，关闭后按实际 ID 查询 | 详情为命令 2，`explain` 为命令 3，两者记录和事件 13–15 相同。命令 4 核对卷仍只读、ready 且未登记卷故障。命令 5 仅查到两次列表和一次拒绝，未多出刷新 |
+| 请求关机 | 命令 6、操作 4 返回 `power-prepared`，`power_completed=false`。仅验证宿主准备结果 |
+
+1024×768 下核对 18 个状态。在其中 13 个画面核对 903 个字格，含只读卷标识、拒绝提示、目标与失败详情。另从锁定的 10×20 BDF 独立计算 95 个可打印 ASCII 字形摘要，复核宿主输出。7 种输入显示同一条“需要诊断目标路径”的英文提示，未具体区分非法名称与越卷。记录当前可见行为，未更改提示。
+
+[回复判据](../../../xtask/src/vm_workbench/diagnostic_readonly/trace.rs)拒绝 12 份篡改副本，包括占用命令编号、详情指向列表操作、虚构写入、错误卷状态和提前宣称关机完成。来宾输入、启动标记、状态帧、文件清单与整盘摘要的反例仅用合成材料做宿主单测。
+
+### 本次离线验证
+
+命令前缀为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask`。目录相对 `target/`。
+
+| 参数 | 原件目录 | 结果 |
+| --- | --- | --- |
+| `test --host --workbench-diagnostic-readonly` | `xtask-22965-1798549099532320000-0` | 5 条命令回复、1 条详情及上述状态、字形、反例通过 |
+| `check` | `xtask-23330-1798549104531100000-0` | 格式、宿主与内核检查通过 |
+| `test --host` | `xtask-24240-1798549119756483000-0` | xtask 86 项、kernel 161 项通过，含工作台诊断 15 项。host-runner 0 项，另 1 项由 AT06 入口执行 |
+| `test --host --workbench-diagnostic-failure` | `xtask-25156-1798549135119766000-0` | 13 个状态、299 个字格、11 份反例通过。去掉新增的帧字段 `notice` 后，29 行 `FS:` 记录与上轮宿主原件一致 |
+| `test --host --workbench-diagnostic-export` | `xtask-25573-1798549140031943000-0` | 导出主路径 9 条回复、4 组标题及目标字形、7 份反例通过 |
+| `test --host --shell-equivalence` | `xtask-26046-1798549144876102000-0` | AT06 宿主 8 条回复、2 个容量事件通过 |
+| `build --profile release --fresh` | `xtask-26493-1798549149726059000-0` | 静态 ELF 校验通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+
+首行目录内 `a2-readonly-host.log` 的 SHA-256 为 `c33c8dddcea13bdb24cd914c4c333eb12fc06b2583c22ec1e882a974bc14c2a0`，`steps.txt` 为 `b1c5642273aed796733c848695a4abd6515f6e3ae16670c65272d4d713118d59`。xtask 全目标 Clippy 按警告即错误通过。额外检查内核宿主测试目标时仍有[三处既有告警](#a2-类型化请求宿主复验)。
+
+本批未运行 QEMU、容器或 GUI，未制盘、读盘。真实键鼠输入、截图、同盘全屏重放、自然关机、整盘不变和独立 FAT 复核待验。此前 AT07、可写主路径与 FileSync 故障来宾各自保留原验证范围。
+
+## A2 只读卷来宾与输入边界复核
+
+2026-12-29（Asia/Shanghai），macOS arm64。按[操作手册](../../development/runbooks/diagnostics.md#a2-只读卷与输入边界专项)执行一次，退出 0，无重试。下述输入拒绝、指针取消、只读导出拒绝和自然关机均符合预期。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-readonly
+```
+
+原件根目录为 `target/xtask-33093-1798549401870691000-0/`，以下路径相对此处。`007.stdout` 指向 `bd91d995472f39fa92ed86c0f3ca818801f4af7b`。`008.stdout` 记录工作树差异，含字形模块迁移。启动前留存仍存在的 19 个 Rust 文件和 7 个文档文件清单，退出后、回写文档前逐件复核，并确认旧路径已移除。Rust 文件清单的 SHA-256 为 `de7ffdcc4a256c51de185d424a31235b9677ac3579cc86672a9de9afaaed54f5`，与[宿主验证](#a2-只读卷与输入边界专项宿主验证)一致，普通 release 内核 ELF 也与该轮一致。
+
+### 只读输入与操作归属
+
+QEMU 11.1.2、x86_64、TCG、pc-q35-11.1、1 vCPU、512 MiB、1024×768，无窗口、无网络、无故障注入。启动 ID 为 `de4b1d8ed8762d59fef031638f48d86b`。串口、QMP、截图、消费步骤与宿主重放保留在 `boot-33093-1798549421292706000-5/`。
+
+| 交互 | 来宾观察 | `serial.log` 行号 |
+| --- | --- | --- |
+| 启动与目录加载 | DATA 设备只读，操作 1、2 是两次列表，初始目录仅有 `keep.json`，代次 0 | 53、59、77–78 |
+| 七次输入拒绝 | 逐字符还原空串、两个空格、`/data`、`.`、`bad:name`、`../outside`、`a//b`。每次 `InputInvalid`，焦点在编辑框，结果数 0，按 Esc 退出 | 91–326 |
+| 指针取消 | 预览 `/data/keep.json` 后点击 Cancel，返回文件区。至此无命令回复，未新增服务操作 | 337–422 |
+| 合法目标被拒绝 | `readonly.json` 解析为 `/data/readonly.json`。首条命令对应操作 3，在 Validate 被 ReadOnly 拒绝，无已完成阶段，未创建、写入 0 字节，无目标变化 | 514 |
+| 详情与查询 | 命令 2 的详情和关闭后命令 3 的 `explain` 输出一致，指向操作 3。命令 4 的卷查询显示只读、ready、无卷故障。命令 5 的历史仅含两次列表和一次创建拒绝 | 535、780、1091、1150 |
+| 正常关机 | 命令 6 对应操作 4，准备回复未声称完成。随后同步确认、设备复位、关闭总线主控，分配和共享计数归零，再发关机请求 | 1197–1204 |
+
+`qmp.jsonl` 第 942 行记录 `guest-shutdown`。`steps.txt` 第 104–109 行记录 PID 34126 自然退出，退出码 0，用时 11437 ms，无超时和宿主强停。确认退出后才重放输入与复核盘面。
+
+### 画面与只读盘面
+
+- 18 张来宾画面均通过独立像素检查与损坏像素反例。按同一副本、启动 ID 和各帧已消费步骤重放，18 组全屏像素一致。另用 Python 标准库核对 QMP 截图次序、帧、步骤、PPM 摘要和两端文件字节。对照锁定 10×20 BDF，在其中 13 张画面复核 903 个字格。
+- **提示的局限。** 七种输入都显示 `Input rejected: a diagnostic target path is required.`。非法名称和越卷未给出各自的纠正提示。此次复核确认了实际显示内容，未测量真人能否据此纠正输入。
+- 两张盘各 1 GiB。仅在启动前向专用副本预置 `keep.json`，QEMU 两个盘参数均为 `readonly=on`。源盘和副本的退出后 SHA-256 分别与制盘后、预置后的值相同。另逐字节确认副本 DATA 外与源盘一致，提取的 938458624 字节 DATA 与副本对应区间一致。
+- 退出后 [FAT 工具](../../../tools/boot/check-fat.sh)只读检查，结果在 `fat-tools-33093-1798549442273652000-26/output/`。mtools 4.0.48-1 只列出 `keep.json`，25 字节与夹具相同，没有 `readonly.json`。dosfstools 4.2-1.2 的 `fsck.fat -n` 返回 0。独立解析根目录和两份分配表，确认另有 DATA 卷标，已分配簇仅为根目录和原文件。
+- 共 1 次 VM 启动、1 张源盘、1 张副本。制盘、预置和退出后验证各使用 1 次[锁定镜像](../../../tools/boot/manifest.tsv)，串行、禁止拉取与联网、每次 1 CPU 和 256 MiB。已确认本次 PID、3 个命名容器和两处私有套接字目录均不存在，保留任务盘与运行原件。
+
+本次为脚本驱动的正常只读启动。未覆盖启动首错、容量上限、历史淘汰、小屏来宾、人工体验或安装，未重跑可写主路径和 FileSync 故障来宾。
+
+### 只读专项原件摘要
+
+| 原件 | SHA-256 |
+| --- | --- |
+| `review-worktree.sha256` | `2e4b07fe0589793aeab8bd74d03631e1ef0021b4b503dedf208fa0c1db4810b9` |
+| `image-33093-1798549409914340000-2/inputs/kernel.elf` | `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+| `image-33093-1798549409914340000-2/output/disk.raw` | `30a77258989d5e0954d3057ba441f92369ff65073fe27cfa32a24a00f5a34620` |
+| `data-33093-1798549417026839000-3/disk.raw` | `a74980fb3c4a55c9370ee439f83c334d9d09ab0862edb597212baf183f8d621c` |
+| `data.fat` | `af941942ffe18df8ee5df51656620aadec195bed5a3a48a93b40d6aa1d9806e6` |
+| `keep.bin` | `09bb333cd58da0c9bb65a14bb5a03883f7a990fac1966aff82f3d8cac152eb41` |
+| `serial.log` | `eedc075fc5cc61d1f87f9b35cd3d857e2646ef9730630a28be05c9b143328296` |
+| `qmp.jsonl` | `f694dca05b2fb7fed345e687d32de5c20ec7aab34366c6fb329d0570dc918a0e` |
+| `workbench-screen-report.json` | `962f0ee75d83d3de6c4340727dd525b997fd3f9150483d5e030991330e85b0dc` |
+| `steps.txt` | `79535bc517adc2b5ab6a5397dced736abdbfda89bc48411727e782a72f7b3b74` |
+| 补充复核 `review-offline.txt` | `2ae54190434663ff0f5071e2c8cadb3d048e61031b6fca5af0bb679d8a77ab68` |
+| 补充字形记录 `review-glyphs.txt` | `739f10bf285b54d9cf494361f574f8b27d9d1e514a7d598e2e850cc3cf8ca3d9` |

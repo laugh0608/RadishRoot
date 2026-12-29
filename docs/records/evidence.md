@@ -46,6 +46,10 @@ maintenance: living
 
 [同一源码的 FileSync 来宾与故障残留](acceptance/candidate-a.md#a2-filesync-来宾与故障残留)位于 `target/xtask-1340-1798548185532980000-0/`。保留 `review-worktree.sha256`、`steps.txt`、串口、QMP、13 张画面、源盘、故障副本及两次 DATA 提取件。`review-offline.txt` 补充核对未引用簇和目录项。该次关机被拒，宿主回收后独立读盘。
 
+[A2 只读卷与输入边界专项宿主验证](acceptance/candidate-a.md#a2-只读卷与输入边界专项宿主验证)基于 `bd91d99` 和工作树差异，原件在 `target/xtask-22965-1798549099532320000-0/`。保留 `review-source.sha256`、`a2-readonly-host.log` 与 `steps.txt`，仅限宿主。旧 AT07 未覆盖本次只读导出拒绝和整盘核对。
+
+[A2 只读卷来宾与输入边界复核](acceptance/candidate-a.md#a2-只读卷来宾与输入边界复核)沿用上项源码。原件目录 `target/xtask-33093-1798549401870691000-0/` 保留工作树清单、源盘和专用副本、串口、QMP、18 组画面与步骤、独立 FAT 读回。补充复核见 `review-offline.txt` 和 `review-glyphs.txt`。
+
 ## 新增与迁移
 
 1. 每个验收批次在对应记录中保留完整候选、工作树差异身份、运行命令和版本、启动 ID、完整运行目录、输入及产物摘要。列明独立工具、退出结果、失败副作用、重跑与未验范围，关联任务和 AT。

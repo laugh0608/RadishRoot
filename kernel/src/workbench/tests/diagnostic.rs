@@ -1,6 +1,9 @@
 mod failure;
 mod file_sync;
 mod host;
+mod readonly;
+mod rejection;
+mod rejection_host;
 mod scenario;
 
 use super::*;

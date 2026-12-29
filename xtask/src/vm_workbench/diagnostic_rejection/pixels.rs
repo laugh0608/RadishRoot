@@ -1,5 +1,6 @@
 //! 固定字库字形独立校验。只比较受检文字位置，不依赖工作台自报的文本。
 use super::{Ppm, Result, bad, scenario};
+use scenario::Case;
 use std::fmt::Write;
 
 // embedded-graphics 0.8.2 fonts/src/10x20.bdf 中 ASCII 32..126 的逐格 FNV-1a。
@@ -27,48 +28,69 @@ const BDF: [u64;95] = [
     0xbf24f457380b3a45, 0xe1b003d6b1374f2d, 0x3c209bf803fe1c87, 0xaf2c8912d45eabed, 0x79673bd8d981b301,
 ];
 
-fn expected(name: &str, bytes: u64) -> Vec<u64> {
+fn expected(case: Case, name: &str, bytes: u64) -> Vec<u64> {
     let mut text = String::new();
-    for &(_, _, label) in scenario::probes(name) {
+    for &(_, _, label) in case.probes(name) {
         text.push_str(label);
-        if label == scenario::BYTES {
+        if label == scenario::file_sync::BYTES {
             write!(text, "{bytes:<5}").unwrap();
         }
     }
     text.bytes().map(|b| BDF[(b - 32) as usize]).collect()
 }
 
-pub(super) fn check(name: &str, bytes: u64, actual: &[u64]) -> Result<()> {
-    if expected(name, bytes) != actual {
-        return Err(bad(format!(
-            "FileSync target, failure or detail glyphs: {name}"
-        )));
+pub(super) fn check(case: Case, name: &str, bytes: u64, actual: &[u64]) -> Result<()> {
+    if expected(case, name, bytes) != actual {
+        return Err(bad(format!("A2 target, failure or detail glyphs: {name}")));
     }
     Ok(())
 }
 
-pub(super) fn guest(image: &Ppm, name: &str, bytes: u64) -> Result<()> {
+pub(super) fn guest(case: Case, image: &Ppm, name: &str, bytes: u64) -> Result<()> {
     let mut actual = vec![];
-    for &(x, y, label) in scenario::probes(name) {
-        let color = if matches!(name, "fs-failed" | "fs-offline") {
-            [161, 44, 42]
-        } else {
-            [32, 47, 42]
-        };
+    for &(x, y, label) in case.probes(name) {
+        let color = scenario::ink(name, y);
         for col in 0..scenario::columns(label) {
             actual.push(image.glyph_mask(x + col * 10, y, " ", color)?);
         }
     }
-    check(name, bytes, &actual)
+    check(case, name, bytes, &actual)
 }
 
 #[test]
 fn displayed_bytes_must_match_the_measured_effect() {
-    let mut digits = expected("fs-detail", 1234);
-    check("fs-detail", 1234, &digits).unwrap();
-    assert!(check("fs-detail", 12345, &digits).is_err());
-    assert!(check("fs-detail", 4321, &digits).is_err());
+    let mut digits = expected(Case::FileSync, "fs-detail", 1234);
+    check(Case::FileSync, "fs-detail", 1234, &digits).unwrap();
+    assert!(check(Case::FileSync, "fs-detail", 12345, &digits).is_err());
+    assert!(check(Case::FileSync, "fs-detail", 4321, &digits).is_err());
     digits[0] ^= 1;
-    assert!(check("fs-detail", 1234, &digits).is_err());
-    assert!(check("fs-offline", 1234, &expected("fs-failed", 1234)).is_err());
+    assert!(check(Case::FileSync, "fs-detail", 1234, &digits).is_err());
+    assert!(
+        check(
+            Case::FileSync,
+            "fs-offline",
+            1234,
+            &expected(Case::FileSync, "fs-failed", 1234)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn readonly_status_and_target_masks_are_distinct() {
+    let denied = expected(Case::ReadOnly, "ro-denied", 0);
+    let mut target = expected(Case::ReadOnly, "ro-target", 0);
+    assert!(!target.is_empty() && !denied.is_empty());
+    assert!(check(Case::ReadOnly, "ro-cancel-target", 0, &target).is_err());
+    assert!(
+        check(
+            Case::ReadOnly,
+            "ro-denied",
+            0,
+            &expected(Case::FileSync, "fs-offline", 0)
+        )
+        .is_err()
+    );
+    target[0] ^= 1;
+    assert!(check(Case::ReadOnly, "ro-target", 0, &target).is_err());
 }

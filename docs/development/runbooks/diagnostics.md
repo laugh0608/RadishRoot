@@ -39,7 +39,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 
 运行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host`。工作台诊断的[故障用例](../../../kernel/src/workbench/tests/diagnostic/failure.rs)与[超限及关注对象用例](../../../kernel/src/workbench/tests/diagnostic.rs)在宿主套件内。单独的 `--workbench-diagnostic-export` 只串联主路径，详见[分层记录](../../records/acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)。
 
-下表第一项已有独立的 [FileSync 入口](#a2-filesync-故障专项)。其余项分别安排。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
+下表前两项分别有 [FileSync 入口](#a2-filesync-故障专项)和[只读卷入口](#a2-只读卷与输入边界专项)。其余项分别安排。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
 
 | 场景 | 准备与输入 | 结果和盘面判据 |
 | --- | --- | --- |
@@ -49,6 +49,29 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
 
 [通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
+
+### A2 只读卷与输入边界专项
+
+[宿主用例](../../../kernel/src/workbench/tests/diagnostic/readonly.rs)在内存 FAT 预置 `keep.json`，随后将块设备标记为只读，任何写请求都会使测试失败。宿主保存 `a2-readonly-host.log` 和 `steps.txt`。[宿主验收](../../records/acceptance/candidate-a.md#a2-只读卷与输入边界专项宿主验证)和[只读来宾复核](../../records/acceptance/candidate-a.md#a2-只读卷来宾与输入边界复核)分开登记。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host --workbench-diagnostic-readonly
+```
+
+两端共用[输入与观察点](../../../kernel/src/workbench/tests/diagnostic/readonly/scenario.rs)、[状态和字形检查](../../../xtask/src/vm_workbench/diagnostic_rejection.rs)与[回复判据](../../../xtask/src/vm_workbench/diagnostic_readonly/trace.rs)。
+
+1. 从文件区 Export 依次提交空值、两个空格、`/data`、`.`、`bad:name`、`../outside`、`a//b`。逐次核对 `InputInvalid`、编辑焦点及提示，按 Esc 退出。当前提示相同，复核时按串口消费的字符和按键区分各项。再预览 `/data/keep.json` 并用指针点击 Cancel。前述动作不得提交命令或消耗服务编号。
+2. 提交相对路径 `readonly.json`，首条命令应对应操作 3，失败于 `ReadOnly / Validate`。核对无部分写入，详情和关闭后的 `explain` 一致。`volumes` 应为只读、ready、无卷故障，`operations` 只含两个列表和一次创建拒绝。最后 `shutdown` 对应操作 4，宿主只验关机准备。
+
+**真实来宾另行授权后运行。** [来宾入口](../../../xtask/src/vm_workbench/diagnostic_readonly.rs)使用普通 release 内核，无故障注入。固定 QEMU / TCG、1 vCPU、512 MiB、1024×768、无窗口无网络、单次 60 秒上限。1 GiB 引导源盘及 1 GiB 专用副本。使用[锁定镜像](../../../tools/boot/manifest.tsv)串行执行 3 次离线容器，各 1 CPU、256 MiB，用于制盘、启动前预置、退出后只读检查。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-readonly
+```
+
+- 仅在启动前向副本预置 `keep.json`，核对 DATA 外区域并记录预置后整盘摘要。两盘均以只读方式接入。串口须显示只读设备、初始目录仅一项，输入按实际消费的字符、按键和点击顺序核对。
+- 要求设备停止、电源请求、QMP 来宾关机原因和进程正常退出。退出后按同一副本、启动 ID 和消费步骤重放 18 张画面，核对全屏像素和关键文字。重算源盘及副本的整盘摘要，两者各自须与启动前一致。
+- 最后只读检查目录仅有一个 `keep.json`、字节与合成夹具完全一致、`fsck.fat -n` 返回 0。失败保留运行原件，不自动重试。
 
 ### A2 FileSync 故障专项
 

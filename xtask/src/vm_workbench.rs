@@ -11,6 +11,8 @@ mod demo;
 pub(super) mod device_timeout;
 pub(super) mod diagnostic_export;
 pub(super) mod diagnostic_failure;
+pub(super) mod diagnostic_readonly;
+mod diagnostic_rejection;
 pub(super) mod history;
 mod link;
 pub(super) mod measurement;
@@ -425,6 +427,9 @@ impl Session {
         if self.mode == diagnostic_failure::MODE {
             return self.diagnostic_failure_poll(state);
         }
+        if self.mode == diagnostic_readonly::MODE {
+            return self.diagnostic_readonly_poll(state);
+        }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
@@ -554,6 +559,7 @@ pub fn verify(
         || session.mode == previews::MODE
         || session.mode == queries::MODE
         || session.mode == diagnostic_export::MODE
+        || session.mode == diagnostic_readonly::MODE
         || at18::Phase::from_mode(&session.mode).is_some()
         || session.mode == at21::NORMAL
         || session.mode == at17::MODE
@@ -602,6 +608,7 @@ pub fn verify(
             || session.mode == queries::MODE
             || session.mode == diagnostic_export::MODE
             || session.mode == diagnostic_failure::MODE
+            || session.mode == diagnostic_readonly::MODE
             || system_status::is_case(&session.mode)
             || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
@@ -648,6 +655,8 @@ pub fn verify(
         diagnostic_export::validate_guest(output, boot, &session.snapshots)?;
     } else if session.mode == diagnostic_failure::MODE {
         diagnostic_failure::validate_guest(output, boot, &session.snapshots)?;
+    } else if session.mode == diagnostic_readonly::MODE {
+        diagnostic_readonly::validate_guest(output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if storage_faults::is_case(&session.mode) {
@@ -692,7 +701,12 @@ pub fn verify(
         let compare_host = session.demo.is_none()
             && (matches!(
                 session.mode.as_str(),
-                "" | "t10-pages" | at07::MODE | measurement::MODE | previews::MODE | queries::MODE
+                "" | "t10-pages"
+                    | at07::MODE
+                    | measurement::MODE
+                    | previews::MODE
+                    | queries::MODE
+                    | diagnostic_readonly::MODE
             ) || system_status::replayable(&session.mode, &snapshot.name));
         if session.mode == at07::MODE {
             at07::pixels(&image, &snapshot.name)?;
@@ -702,6 +716,9 @@ pub fn verify(
         }
         if session.mode == diagnostic_failure::MODE {
             diagnostic_failure::pixels(&image, &snapshot.name, output)?;
+        }
+        if session.mode == diagnostic_readonly::MODE {
+            diagnostic_readonly::pixels(&image, &snapshot.name)?;
         }
         if at08::is_directory_case(&session.mode) {
             at08::pixels(&image, &snapshot.name)?;

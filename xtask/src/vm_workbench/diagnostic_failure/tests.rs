@@ -42,7 +42,9 @@ fn requires_one_injection_and_exact_failed_refresh_without_power_request() {
 #[test]
 fn rejects_stale_or_unsettled_frames() {
     let frame = "RR:T10:FRAME generation=4 focus=CloseDetails results=1 details=1 entries=0 list_ok=0 list_generation=1 update=failed change=3 pending=0 left=0 power=running button_releases=2 evicted=0 resets=0";
-    let cp = checkpoints().find(|c| c.name == "fs-detail").unwrap();
+    let cp = shared::checkpoints(CASE)
+        .find(|c| c.name == "fs-detail")
+        .unwrap();
     assert!(cp.matches(frame).unwrap());
     for (old, new) in [
         ("CloseDetails", "Input"),

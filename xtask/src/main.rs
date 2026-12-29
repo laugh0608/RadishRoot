@@ -192,6 +192,9 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         Action::TestWorkbenchDiagnosticFailure { vm: false } => {
             vm_workbench::diagnostic_failure::host(&context, runner)?;
         }
+        Action::TestWorkbenchDiagnosticReadOnly { vm: false } => {
+            vm_workbench::diagnostic_readonly::host(&context, runner)?;
+        }
         Action::VerifyInstalled {
             disk,
             sha256,
@@ -219,6 +222,7 @@ fn perform(root: &Path, options: &Options, runner: &mut Runner) -> Result<()> {
         | Action::TestWorkbenchLayout
         | Action::TestWorkbenchDiagnosticExport { vm: true }
         | Action::TestWorkbenchDiagnosticFailure { vm: true }
+        | Action::TestWorkbenchDiagnosticReadOnly { vm: true }
         | Action::TestWorkbenchDirectories
         | Action::TestWorkbenchTransfers
         | Action::TestWorkbenchHistory

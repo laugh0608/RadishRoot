@@ -5,7 +5,7 @@ use crate::{
     config::Context,
     error::{Error, Result},
     process::{self, Runner},
-    vm_workbench::diagnostic_failure,
+    vm_workbench::{diagnostic_failure, diagnostic_readonly},
 };
 use std::{
     collections::BTreeMap,
@@ -191,6 +191,10 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
     if matches!(action, Action::TestWorkbenchDiagnosticFailure { vm: true }) {
         diagnostic_failure::execute(context, runner, &manifest, &machine, &disk)?;
         return runner.record(&format!("A2 diagnostic FileSync failure: {}", runner.vm));
+    }
+    if matches!(action, Action::TestWorkbenchDiagnosticReadOnly { vm: true }) {
+        diagnostic_readonly::execute(context, runner, &manifest, &machine, &disk)?;
+        return runner.record(&format!("A2 read-only diagnostic export: {}", runner.vm));
     }
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
@@ -1100,6 +1104,19 @@ mod tests {
             assert!(!initial_boot_test(&ordinary));
             assert_eq!(initial_mode(&ordinary), "");
         }
+    }
+
+    #[test]
+    fn diagnostic_readonly_uses_a_distinct_scenario_without_fault_injection() {
+        let guest = Action::TestWorkbenchDiagnosticReadOnly { vm: true };
+        assert!(!initial_boot_test(&guest));
+        assert_eq!(initial_mode(&guest), "");
+        assert_ne!(diagnostic_readonly::MODE, initial_mode(&guest));
+        assert_ne!(diagnostic_readonly::MODE, diagnostic_failure::MODE);
+        assert_ne!(
+            diagnostic_readonly::MODE,
+            crate::vm_workbench::diagnostic_export::MODE
+        );
     }
 
     #[test]

@@ -1,17 +1,7 @@
 //! 宿主与 xtask 共用的输入和独立观察点，固定 1024×768 双面板。
 pub const KEEP: &[u8] = b"A2-FileSync-preserve-this";
 
-#[derive(Clone, Copy)]
-pub enum Step {
-    Click(u16, u16),
-    Park,
-    Type(&'static str),
-    Enter,
-    Escape,
-    ExplainFirst,
-    Check(&'static str, &'static str, usize),
-}
-
+use super::Step;
 use Step::*;
 
 pub const STEPS: &[Step] = &[
@@ -76,8 +66,4 @@ pub fn probes(name: &str) -> &'static [(usize, usize, &'static str)] {
         ],
         _ => &[],
     }
-}
-
-pub fn columns(text: &str) -> usize {
-    text.len() + if text == BYTES { 5 } else { 0 }
 }

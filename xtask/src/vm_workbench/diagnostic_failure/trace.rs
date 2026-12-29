@@ -5,23 +5,7 @@ const FIRST: &str = "/data/failed.json";
 const SECOND: &str = "/data/offline.json";
 
 pub(super) fn read(log: &str, prefix: &str) -> Result<Vec<Value>> {
-    let reply = format!("{prefix}REPLY ");
-    let detail = format!("{prefix}DETAIL ");
-    let mut rows = Vec::new();
-    for line in log.lines() {
-        let (is_detail, text) = if let Some(text) = line.strip_prefix(&reply) {
-            (false, text)
-        } else if let Some(text) = line.strip_prefix(&detail) {
-            (true, text)
-        } else {
-            continue;
-        };
-        if is_detail != matches!(rows.len(), 1 | 4) {
-            return Err(bad("FileSync unexpected detail or command order"));
-        }
-        rows.push(serde_json::from_str(text).map_err(|e| bad(format!("FileSync reply: {e}")))?);
-    }
-    Ok(rows)
+    super::shared::read_rows(log, prefix, &[1, 4])
 }
 
 pub(super) fn accepted(reply: &Value) -> Result<u64> {
