@@ -39,7 +39,7 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 
 运行 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host`。工作台诊断的[故障用例](../../../kernel/src/workbench/tests/diagnostic/failure.rs)与[超限及关注对象用例](../../../kernel/src/workbench/tests/diagnostic.rs)在宿主套件内。单独的 `--workbench-diagnostic-export` 只串联主路径，详见[分层记录](../../records/acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)。
 
-下列为工作台导出的来宾故障核对范围，尚无完整专项入口。执行前另行确认资源。所有场景固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
+下表第一项已有独立的 [FileSync 入口](#a2-filesync-故障专项)。其余项分别安排。来宾执行前另行确认资源，固定候选与盘身份，保留键鼠、帧、串口、操作与退出记录。确认 guest 退出后才可独立读盘。
 
 | 场景 | 准备与输入 | 结果和盘面判据 |
 | --- | --- | --- |
@@ -49,6 +49,28 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | 历史与容量 | 在同一启动中保留已淘汰、未分配和仍可查的操作 ID，使用超限快照夹具 | 依次区分 OperationEvicted、OperationUnavailable、ResourceLimit。检查命令历史、服务编号与目标不变。分别记录操作淘汰数和结果队列淘汰数 |
 
 [通用写回失败入口](../../../xtask/src/vm_workbench/write_failures.rs)使用普通写入或复制。A2 需独立核对文件区的诊断导出、当前焦点和失败详情。部分写入后禁止将已接受字节数当作盘面长度，保留实际残留和文件系统检查结果。
+
+### A2 FileSync 故障专项
+
+[宿主入口](../../../kernel/src/workbench/tests/diagnostic/file_sync.rs)在内存 FAT 上运行实际工作台，保留 `a2-filesync-host.log` 和 `steps.txt`。不需要虚拟盘、容器或 QEMU。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --host --workbench-diagnostic-failure
+```
+
+两端共用[输入与观察点](../../../kernel/src/workbench/tests/diagnostic/file_sync/scenario.rs)和[回复判据](../../../xtask/src/vm_workbench/diagnostic_failure/trace.rs)。从 Export 提交 `failed.json`，打开详情，关闭后按实际 ID 执行 `explain`。向 `/data/offline.json` 导出并核对新详情。关闭后执行 `shutdown`，再用 `volumes`、`operations` 和首次操作的 `explain` 核实卷仍离线、首次记录未被覆盖。13 个检查点含初始状态，核对两次目标、错误提示及详情字形。字节数字取自本次回复。
+
+**来宾另行授权后运行。** [专项入口](../../../xtask/src/vm_workbench/diagnostic_failure.rs)只运行一次 `boot-test` release 内核，模式为 `t10-file-sync`。按[锁定环境](../../../tools/boot/manifest.tsv)使用无窗口 QEMU / TCG、1 vCPU、512 MiB、1024×768、60 秒上限。只读引导源盘和专用可写 DATA 副本各 1 GiB。用本地镜像串行执行制盘、预置、预检、退出后复核共 4 次离线容器，每次 1 CPU、256 MiB。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-failure
+```
+
+1. 预检只允许 `keep.json`，核对原字节、干净 FAT 和 DATA 外区域。串口须显示同一启动、单次注入、初始查询 2 和归属首次导出 3 的失败刷新 4。
+2. 核对独立的离线拒绝 5、关机拒绝 6 和后续查询，禁止电源请求。到达最后一帧后由宿主停止并等待进程退出。提前退出或超时判失败，不计为自然关机。
+3. 确认退出后才[只读检查](../../../xtask/src/vm_workbench/diagnostic_failure/disk.rs)。源盘和 DATA 外字节不变，副本摘要须变化。`mdir` 和两次 `mcopy` 均须成功，仅见原字节的 `keep.json` 和零长 `failed.json`，不得出现 `offline.json`。`fsck.fat -n` 应返回 1 并报告脏标记、未引用簇和未修改文件系统。异常保留原件，禁止修复或自动重试。结果按[宿主验证](../../records/acceptance/candidate-a.md#a2-filesync-专项工具与宿主验证)与[来宾及读盘记录](../../records/acceptance/candidate-a.md#a2-filesync-来宾与故障残留)分层登记。
+
+如需确认残留内容，仅在退出后的只读 DATA 提取件中对照预检副本、分配表和目录引用。区分服务已接受字节数、目录可读长度和未引用簇中的内容。核对启动、导出操作及采样时点，不将已接受字节数直接用作文件长度。报告采样早于写入，本次失败由操作历史与 `explain` 核对。
 
 ## T09 内置命令与行输入入口
 

@@ -10,6 +10,7 @@ pub(super) mod copy_progress;
 mod demo;
 pub(super) mod device_timeout;
 pub(super) mod diagnostic_export;
+pub(super) mod diagnostic_failure;
 pub(super) mod history;
 mod link;
 pub(super) mod measurement;
@@ -421,6 +422,9 @@ impl Session {
         if self.mode == diagnostic_export::MODE {
             return self.diagnostic_export_poll(state);
         }
+        if self.mode == diagnostic_failure::MODE {
+            return self.diagnostic_failure_poll(state);
+        }
         if system_status::is_case(&self.mode) {
             return self.system_status_poll(state);
         }
@@ -597,6 +601,7 @@ pub fn verify(
             || session.mode == previews::MODE
             || session.mode == queries::MODE
             || session.mode == diagnostic_export::MODE
+            || session.mode == diagnostic_failure::MODE
             || system_status::is_case(&session.mode)
             || session.mode == storage_faults::BOTH
             || write_failures::is_case(&session.mode)
@@ -641,6 +646,8 @@ pub fn verify(
         queries::validate(directory, output, boot, &session.snapshots)?;
     } else if session.mode == diagnostic_export::MODE {
         diagnostic_export::validate_guest(output, boot, &session.snapshots)?;
+    } else if session.mode == diagnostic_failure::MODE {
+        diagnostic_failure::validate_guest(output, boot, &session.snapshots)?;
     } else if system_status::is_case(&session.mode) {
         system_status::validate(output, boot, &session.snapshots, &session.mode)?;
     } else if storage_faults::is_case(&session.mode) {
@@ -692,6 +699,9 @@ pub fn verify(
         }
         if session.mode == diagnostic_export::MODE {
             diagnostic_export::pixels(&image, &snapshot.name)?;
+        }
+        if session.mode == diagnostic_failure::MODE {
+            diagnostic_failure::pixels(&image, &snapshot.name, output)?;
         }
         if at08::is_directory_case(&session.mode) {
             at08::pixels(&image, &snapshot.name)?;

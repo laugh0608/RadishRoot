@@ -179,3 +179,92 @@ env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=tr
 | `build --profile release --fresh` | `xtask-62251-1798546473639479000-0` | 静态 ELF 链接与校验通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
 
 额外对内核宿主测试目标执行 Clippy，退出 0，仍有[此前记录](#a2-类型化请求宿主复验)中的三处既有告警。本批未启动 QEMU、容器或 GUI。前一批可写来宾验证早于本次实现变更，不能据此认定修复后的来宾界面、故障盘残留、正常关机或人工体验已通过。
+
+## A2 FileSync 专项工具与宿主验证
+
+2026-12-29（Asia/Shanghai），macOS arm64，基线 `a0213c01f5098b77dcf6084a683f6423b6c203d0` 加 12 个 Rust 文件和 `tools/boot/check-fat.sh` 的工作树差异。下表 6 次运行的 `007.stdout`、`008.stdout` 分别一致。对含新增文件的 13 个相对路径按 C 顺序执行 `shasum -a 256`，再对含路径的输出取 SHA-256，结果为 `9df2290fd8b0694b3f19db4c95c2414c5331dd48325f2c9e14e42857ac0f7e97`。文档随后同步。
+
+### 文件区到终端的宿主观察
+
+按[故障手册](../../development/runbooks/diagnostics.md#a2-filesync-故障专项)运行[内存 FAT 工作台](../../../kernel/src/workbench/tests/diagnostic/file_sync.rs)。本次固定启动 ID 为 `01010101010101010101010101010101`。以下编号仅属于这个夹具。终端 7 条回复和文件区 2 次详情共占 9 个命令号，服务操作 6 条，无淘汰。
+
+| 操作号 | 输入或来源 | 观察结果 |
+| --- | --- | --- |
+| 1、2 | 启动探测和工作台加载 | 列表成功，仅有预置文件 |
+| 3 | Export 提交 `failed.json` | `Io / FileSync`，原因含 `InjectedWrite`，最后完成 Write。创建步骤已完成，已接受 2594 字节，目标状态和持久化未知 |
+| 4 | 操作 3 引起的刷新 | `Offline / Validate`，目录代次 1，刷新失败仍指向操作 3 |
+| 5 | Export 提交 `/data/offline.json` | `Offline / Validate`，无写入。第二次详情指向 5，未沿用 3 |
+| 6 | 关闭详情后执行 `shutdown` | `Offline / Validate`，无写入。工作台仍可查询，卷的失败操作仍为 3 |
+
+首次详情与关闭后的 `explain`、关机被拒后的 `explain` 在记录和事件上相同。`operations` 按编号还原两次导出、刷新和关机，`volumes` 保留首错。1024×768 共检查 13 个状态，在 6 个画面上按锁定 10×20 字体核对 15 行、299 个字格，含动态字节数。[回复检查](../../../xtask/src/vm_workbench/diagnostic_failure/trace.rs)拒绝 11 份篡改副本，含所有副本一致谎报持久化确认的反例。
+
+### 工具复验与边界
+
+使用本仓离线缓存，前缀为 `env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask`。目录均相对 `target/`。
+
+| 参数 | 原件目录 | 本次结果 |
+| --- | --- | --- |
+| `test --host --workbench-diagnostic-failure` | `xtask-88092-1798547557590301000-0` | 通过上述场景和反例 |
+| `check` | `xtask-88524-1798547562376755000-0` | 格式、宿主与内核检查通过 |
+| `test --host` | `xtask-89423-1798547577002108000-0` | xtask 79 项、kernel 160 项通过，host-runner 0 项。另 1 项由 AT06 入口执行 |
+| `test --host --workbench-diagnostic-export` | `xtask-91694-1798547592339240000-0` | 原主路径 9 条回复、4 组标题与目标字形、7 份反例通过 |
+| `test --host --shell-equivalence` | `xtask-92056-1798547598069903000-0` | AT06 宿主 8 条回复、2 个容量事件通过 |
+| `build --profile release --fresh` | `xtask-92395-1798547602996662000-0` | 静态 ELF 校验通过，SHA-256 为 `85b97fb150552def48077fdbe7ed1489f9c7405fd9d90b4115ab27f36ea04a8b` |
+
+首行原件 `a2-filesync-host.log` 的 SHA-256 为 `2ada1f41516c07adb915d0d5cd1657359aaa0edecd108cc1c3c8c48ab5db3741`，`steps.txt` 为 `16299e025818c54344c54dee808b9bc5416bc74c0893d95242d5db01dd4c81ff`。
+
+另以 `--locked --offline --release --target x86_64-unknown-none -p radishroot-kernel --features boot-test --bin radishroot-kernel` 在临时目录完成静态构建，ELF 的 SHA-256 为 `fabdf72488edb0117433b33637fe415ab553de157aca10ecf3fbd8ae7fe75a5b`。内核宿主测试目标的补充 Clippy 退出 0，仍有[此前三条告警](#a2-类型化请求宿主复验)。
+
+[来宾入口](../../../xtask/src/vm_workbench/diagnostic_failure.rs)的启动与拒绝信号、帧、详情顺序及[残留判据](../../../xtask/src/vm_workbench/diagnostic_failure/disk.rs)使用合成输入做了宿主单测。`sh -n tools/boot/check-fat.sh` 仅检查语法。本批未启动 QEMU、容器或 GUI，未制盘或读盘。已接受字节数不代表盘面长度。来宾键鼠与像素、宿主回收、零长残留、无关文件、只读 fsck 和盘摘要仍待实测。
+
+## A2 FileSync 来宾与故障残留
+
+2026-12-29（Asia/Shanghai），macOS arm64。按[专项手册](../../development/runbooks/diagnostics.md#a2-filesync-故障专项)执行下列命令一次，退出 0，无重试。首次导出和后续离线拒绝均符合预期。本次通过的是失败路径验收，导出未成功，来宾未自然关机。
+
+```sh
+env CARGO_HOME="$PWD/work/cargo-home" RUSTUP_AUTO_INSTALL=0 CARGO_NET_OFFLINE=true cargo +nightly-2026-10-13 xtask test --vm --workbench-diagnostic-failure
+```
+
+原件根目录为 `target/xtask-1340-1798548185532980000-0/`。以下路径相对此处。`007.stdout` 指向 `a0213c01f5098b77dcf6084a683f6423b6c203d0`，`008.stdout` 记 17 行，展开后为 13 个源码与脚本文件、7 个文档文件。启动前留存清单，退出后、回写文档前逐件核对一致。源码与脚本摘要为 `9df2290fd8b0694b3f19db4c95c2414c5331dd48325f2c9e14e42857ac0f7e97`，与[本次宿主验证](#a2-filesync-专项工具与宿主验证)相同，注入版内核 ELF 摘要也相同。
+
+### 工作台与退出
+
+`boot-test` release 内核，模式 `t10-file-sync`，QEMU 11.1.2、x86_64、TCG、pc-q35-11.1、1 vCPU、512 MiB、1024×768，无窗口、无网络。只读引导源盘及可写 DATA 副本各 1 GiB。启动 ID 为 `dff005c0f18462a6581a8d3655b722da`，原件在 `boot-1340-1798548207516066000-6/`。
+
+| 操作 | 观察 | 对照 `serial.log` 行号 |
+| --- | --- | --- |
+| 1、2 | 启动探测和初始目录加载成功，仅见 `keep.json`。适配层一次性 FileSync 注入 | 59、60、79、80 |
+| 3、4 | 文件区 Export 提交 `failed.json`，创建已发生，最后完成 Write，`Io / FileSync`，已接受 2795 字节，目标及持久化未知。刷新 4 归属 3，因离线失败 | 153、157、177、424 |
+| 5 | 第二个目标 `/data/offline.json` 在 `Validate` 被 `Offline` 拒绝，未写入。打开详情指向 5 | 539、561 |
+| 6 及后续查询 | 关闭详情后 `shutdown` 同样被离线拒绝，未发出平台关机请求。`volumes` 首错仍为 3，`operations` 共 6 条。操作 3 的最初详情和两次 `explain` 输出一致 | 628、886、944、1173 |
+
+串口共 7 条命令回复、2 条文件区详情。13 张 PPM 的帧、文件摘要和 QMP 截图记录一致，独立像素检查及损坏像素反例通过。两组目标、失败提示及详情按本次字节数逐格核对。未作宿主全屏重放。末帧代次 435，`power=running`，无待处理动作和输入重置。
+
+`steps.txt` 记录 1 次 VM 启动、1 张源盘、1 张副本。最后查询完成后由宿主停止并等待 PID 2606 退出，信号 9，用时 13093 ms，无超时。随后才执行退出后的读盘容器。已复核该 PID、QMP 与串口私有套接字目录和 4 个命名容器均不存在。保留本次任务盘与验收原件，未执行修复或重新挂载。
+
+### 目录项、未引用簇与写回状态
+
+[锁定镜像](../../../tools/boot/manifest.tsv)在本地串行运行 4 次，各 1 CPU、256 MiB，禁联网与拉取。依次制盘、预置、预检、退出后只读核对。后两次读盘原件分别在 `fat-tools-1340-1798548205074575000-5/output/` 和 `fat-tools-1340-1798548225498707000-9/output/`，使用 mtools 4.0.48-1 与 dosfstools 4.2-1.2。
+
+- 预检仅有 `keep.json`，`fsck.fat -n` 返回 0。退出后 `mdir` 和两次 `mcopy` 均返回 0。`keep.json` 的 25 字节未变，`failed.json` 目录项起始簇和长度均为 0，读回为空。未发现 `offline.json`。
+- 退出后 `fsck.fat -n` 返回 1，报告引导扇区与备份在偏移 65 处为 01/00、脏标记、1 个未引用簇（4096 字节），明确未修改文件系统。根目录另有 DATA 卷标。整盘复算确认源盘未变，副本在 DATA 外与源盘一致，独立提取的 938458624 字节 DATA 与盘内区间逐字节相同。
+- **补充只读复核。** 以 Python 标准库检查两份 FAT 分配表和目录项。簇 4 在预检时未分配且全零，退出后已分配，无目录项或上游簇引用。在退出后的 `data.fat` 偏移 1859584 读取前 2795 字节，可解析为无重复键的 UTF-8 `radishroot.diagnostic` v1，余下字节为零。启动 ID 和导出操作 3 匹配，载荷为导出前的代次 0 快照，卷为 ready，含前 2 条列表操作和 12 个事件。此处为本次离线观察，不把固定簇号或字节数作为通用判据。
+
+目录可见长度为零仍可能留有报告内容。未引用簇中的字节不能证明文件写回成功，也不能恢复出包含本次失败的事后报告。来宾的持久化结论保持未知。真实只读卷、启动首错、超限、淘汰、小屏、人工使用与安装未在本次验证。
+
+### FileSync 原件摘要
+
+| 原件或区间 | SHA-256 |
+| --- | --- |
+| `review-worktree.sha256` | `6fcbf43c8a23f343a5d88c79ea455a43fe3b774304c05a042f025bc3105fb109` |
+| `image-1340-1798548194138649000-2/inputs/kernel.elf` | `fabdf72488edb0117433b33637fe415ab553de157aca10ecf3fbd8ae7fe75a5b` |
+| `image-1340-1798548194138649000-2/output/disk.raw` | `78c2a4870b21c8ecc962489cede4474fc01b6abff6d445df024eb2ec5840ab85` |
+| `data-1340-1798548202805600000-3/disk.raw` 预置后 | `b3cb416e8c45f7e4dcb88baa8725f1656e97bdf0afdb5c06994b6a8cbe9acf44` |
+| 同一副本退出后 | `2f901aa16b45703aabad1b155b6569911a3b85a98103a022459a979aab9ffda0` |
+| 退出后 `data.fat` | `9187d530202261a687d4ebddb5201734fd75dedcee0881af1ff8bf9d26c9b8b3` |
+| 未引用簇内 2795 字节 | `b5154701b2824d0af9c1342b30fe35d965ba5a8725ebb94317e888fcbe2b8dc5` |
+| `serial.log` | `f888f55544d345ef19fe15502ccecae71be292a973fb6b972563e89eb00068c7` |
+| `qmp.jsonl` | `8509f2f5a83f6716e83c2deb228841afecef46f0d88fad66986764d7818f45ff` |
+| `workbench-screen-report.json` | `ee5e5db1609015be1e657decc78d6187af9882b344cb1754c479f6fb7054d8ec` |
+| `steps.txt` | `f1bfab0506d51f4d0d2735dbbd77be48c30e66951bf3297684a0e588c9a053e2` |
+| 补充复核输出 `review-offline.txt` | `b7475c2e51cfbdfc33ad35964dba7c40bc7b421a343a582c635136322e423d4e` |

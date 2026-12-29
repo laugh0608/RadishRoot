@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
 
 pub const HELP: &str = "cargo +<project channel> xtask check | build --profile dev|release [--fresh]
-test --host [--shell-equivalence | --workbench-diagnostic-export]
+test --host [--shell-equivalence | --workbench-diagnostic-export | --workbench-diagnostic-failure]
   A2 host replay uses synthetic data without starting QEMU.
 Optional: --timeout-secs 1..3600 (default 120 per child, 600 for verify-install).
 Outputs: target/xtask-*/ except help and prune. Exit: 0 success, 1 failure, 2 usage, 124 timeout.
@@ -27,6 +27,7 @@ image | demo | run --serial | test --vm [one group below] (headless UEFI)
   --storage-only | --fat-only | --service-only | --shell-only | --diagnostic-failures
   --shell-equivalence | --workbench-only | --workbench-equivalence | --workbench-layout
   --workbench-diagnostic-export (A2: writable DATA clone, guest shutdown, independent FAT/JSON)
+  --workbench-diagnostic-failure (A2: FileSync fault, blocked shutdown, host stop, offline FAT check)
   --workbench-directories | --workbench-transfers | --workbench-previews | --workbench-history
   --workbench-queries | --workbench-status | --workbench-write-failures | --workbench-recovery
   --workbench-device-timeout | --workbench-copy-progress | --workbench-storage-faults
@@ -78,6 +79,9 @@ pub enum Action {
     TestWorkbenchEquivalence,
     TestWorkbenchLayout,
     TestWorkbenchDiagnosticExport {
+        vm: bool,
+    },
+    TestWorkbenchDiagnosticFailure {
         vm: bool,
     },
     TestWorkbenchDirectories,
@@ -222,6 +226,13 @@ pub fn parse(args: &[String]) -> Result<Options> {
         ] => Action::TestWorkbenchDiagnosticExport {
             vm: *target == "--vm",
         },
+        [
+            "test",
+            target @ ("--host" | "--vm"),
+            "--workbench-diagnostic-failure",
+        ] => Action::TestWorkbenchDiagnosticFailure {
+            vm: *target == "--vm",
+        },
         ["test", "--vm", "--workbench-directories"] => Action::TestWorkbenchDirectories,
         ["test", "--vm", "--workbench-transfers"] => Action::TestWorkbenchTransfers,
         ["test", "--vm", "--workbench-previews"] => Action::TestWorkbenchPreviews,
@@ -316,19 +327,29 @@ mod tests {
     }
     #[test]
     fn diagnostic_export_requires_an_explicit_host_or_vm_group() {
-        let group = "--workbench-diagnostic-export";
+        check_diagnostic_group("--workbench-diagnostic-export", |vm| {
+            Action::TestWorkbenchDiagnosticExport { vm }
+        });
+    }
+    #[test]
+    fn diagnostic_failure_requires_an_explicit_host_or_vm_group() {
+        check_diagnostic_group("--workbench-diagnostic-failure", |vm| {
+            Action::TestWorkbenchDiagnosticFailure { vm }
+        });
+    }
+    fn check_diagnostic_group(group: &str, expected: impl Fn(bool) -> Action) {
         let (host_help, vm_help) = HELP.split_once("test --vm").unwrap();
         assert!(host_help.contains(group) && vm_help.contains(group));
         for (target, vm) in [("--host", false), ("--vm", true)] {
             let command = format!("test {target} {group}");
             let selected = parse(&args(&format!("{command} --timeout-secs 60"))).unwrap();
-            assert_eq!(
-                selected.action,
-                Action::TestWorkbenchDiagnosticExport { vm }
-            );
+            assert_eq!(selected.action, expected(vm));
             assert_eq!(selected.timeout, 60);
             for extra in [
-                group,
+                "--workbench-diagnostic-export",
+                "--workbench-diagnostic-failure",
+                "--workbench-write-failures",
+                "--diagnostic-failures",
                 "--shell-equivalence",
                 "--workbench-layout",
                 "--gui",

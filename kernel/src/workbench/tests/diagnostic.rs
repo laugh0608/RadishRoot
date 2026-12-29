@@ -1,4 +1,5 @@
 mod failure;
+mod file_sync;
 mod host;
 mod scenario;
 

@@ -87,13 +87,22 @@ case "$mode" in
     printf '%s\n' "$result" > fsck-exit.txt
     test "$result" = 0
     ;;
-  diagnostic-failure)
+  diagnostic-failure|workbench-diagnostic-failure)
     mdir_result=0
     mdir -b -s -i "$disk" ::/ > paths.txt 2> paths-error.txt || mdir_result=$?
     printf '%s\n' "$mdir_result" > paths-exit.txt
-    copy_result=0
-    mcopy -i "$disk" ::/report.json diagnostic-report.json > report-copy.txt 2>&1 || copy_result=$?
-    printf '%s\n' "$copy_result" > report-copy-exit.txt
+    if [ "$mode" = workbench-diagnostic-failure ]; then
+      # 任何一项异常仍保留其他独立观察，由 xtask 检查每个退出码和原件。
+      for name in keep failed; do
+        copy_result=0
+        mcopy -i "$disk" "::/$name.json" "$name.bin" > "$name-copy.txt" 2>&1 || copy_result=$?
+        printf '%s\n' "$copy_result" > "$name-copy-exit.txt"
+      done
+    else
+      copy_result=0
+      mcopy -i "$disk" ::/report.json diagnostic-report.json > report-copy.txt 2>&1 || copy_result=$?
+      printf '%s\n' "$copy_result" > report-copy-exit.txt
+    fi
     dd if=/disk/disk.raw of=data.fat bs=4M skip="$offset" count="$length" \
       iflag=skip_bytes,count_bytes conv=sparse status=none
     set +e

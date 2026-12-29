@@ -42,6 +42,10 @@ maintenance: living
 
 [A2 失败展示与恢复宿主复验](acceptance/candidate-a.md#a2-失败展示与恢复宿主复验)使用 `93bf9d0` 加 7 个 Rust 文件差异。2026-12-29 复核 5 个运行目录和 release ELF 摘要，未复用上一批的来宾结论。
 
+[A2 FileSync 专项工具与宿主验证](acceptance/candidate-a.md#a2-filesync-专项工具与宿主验证)基于 `a0213c0` 加 13 个源码与脚本差异。`target/xtask-88092-1798547557590301000-0/` 保留 `a2-filesync-host.log` 和 `steps.txt`。该轮仅以合成测试复核盘面判据。
+
+[同一源码的 FileSync 来宾与故障残留](acceptance/candidate-a.md#a2-filesync-来宾与故障残留)位于 `target/xtask-1340-1798548185532980000-0/`。保留 `review-worktree.sha256`、`steps.txt`、串口、QMP、13 张画面、源盘、故障副本及两次 DATA 提取件。`review-offline.txt` 补充核对未引用簇和目录项。该次关机被拒，宿主回收后独立读盘。
+
 ## 新增与迁移
 
 1. 每个验收批次在对应记录中保留完整候选、工作树差异身份、运行命令和版本、启动 ID、完整运行目录、输入及产物摘要。列明独立工具、退出结果、失败副作用、重跑与未验范围，关联任务和 AT。

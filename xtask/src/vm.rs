@@ -5,6 +5,7 @@ use crate::{
     config::Context,
     error::{Error, Result},
     process::{self, Runner},
+    vm_workbench::diagnostic_failure,
 };
 use std::{
     collections::BTreeMap,
@@ -115,6 +116,7 @@ fn initial_boot_test(action: &Action) -> bool {
             | Action::TestWorkbenchVm
             | Action::TestWorkbenchEquivalence
             | Action::TestWorkbenchLayout
+            | Action::TestWorkbenchDiagnosticFailure { vm: true }
             | Action::TestInputLatency
             | Action::TestM1Measurement
             | Action::TestLinkVm
@@ -125,29 +127,28 @@ fn initial_boot_test(action: &Action) -> bool {
     )
 }
 
+fn initial_mode(action: &Action) -> &'static str {
+    match action {
+        Action::TestShellEquivalence { vm: true } => crate::vm_shell::at06::MODE,
+        Action::TestWorkbenchEquivalence => crate::vm_workbench::at06::MODE,
+        Action::TestWorkbenchLayout => crate::vm_workbench::at07::MODE,
+        Action::TestWorkbenchDiagnosticFailure { vm: true } => diagnostic_failure::FAULT,
+        Action::TestM1Measurement | Action::TestInputLatency => {
+            crate::vm_workbench::measurement::MODE
+        }
+        Action::TestGraphicsCases(cases) => cases[0],
+        _ => "",
+    }
+}
+
 pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Result<()> {
     if matches!(action, Action::Demo { gui: true }) && !cfg!(target_os = "macos") {
         return Err(Error::new("demo-platform", "Cocoa demo requires macOS"));
     }
     let manifest = Manifest::load(&context.root)?;
-    let selected = if let Action::TestGraphicsCases(cases) = action {
-        Some(cases)
-    } else {
-        None
-    };
     let kernel = build::kernel(context, runner, true, true, initial_boot_test(action))?;
     let shell_equivalence = matches!(action, Action::TestShellEquivalence { vm: true });
-    let first_mode = if shell_equivalence {
-        crate::vm_shell::at06::MODE
-    } else if *action == Action::TestWorkbenchEquivalence {
-        crate::vm_workbench::at06::MODE
-    } else if *action == Action::TestWorkbenchLayout {
-        crate::vm_workbench::at07::MODE
-    } else if matches!(action, Action::TestM1Measurement | Action::TestInputLatency) {
-        crate::vm_workbench::measurement::MODE
-    } else {
-        selected.map_or("", |cases| cases[0])
-    };
+    let first_mode = initial_mode(action);
     let disk = if *action == Action::TestWorkbenchHistory {
         boot_image::create_display(&context.root, runner, &manifest, &kernel, "", "1440x900x32")?
     } else {
@@ -186,6 +187,10 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &disk,
         )?;
         return runner.record(&format!("A2 workbench diagnostic export: {}", runner.vm));
+    }
+    if matches!(action, Action::TestWorkbenchDiagnosticFailure { vm: true }) {
+        diagnostic_failure::execute(context, runner, &manifest, &machine, &disk)?;
+        return runner.record(&format!("A2 diagnostic FileSync failure: {}", runner.vm));
     }
     if *action == Action::TestWorkbenchDirectories {
         return crate::vm_workbench::at08::execute(context, runner, &manifest, &machine, &disk);
@@ -285,7 +290,7 @@ pub fn execute(context: &Context, runner: &mut Runner, action: &Action) -> Resul
             context, runner, &manifest, &machine, &kernel, &disk,
         );
     }
-    if let Some(cases) = selected {
+    if let Action::TestGraphicsCases(cases) = action {
         for (index, mode) in cases.iter().enumerate() {
             let selected_disk = if index == 0 {
                 disk.clone()
@@ -774,6 +779,9 @@ fn boot_configured(
             .ok_or_else(|| Error::new("power-session", "missing workbench"))?;
         if workbench_mode == crate::vm_workbench::at21::INTERRUPT {
             runner.interrupt_vm(&mut command, &serial, &mut || session.poll())
+        } else if workbench_mode == diagnostic_failure::MODE {
+            // 离线关机被拒绝。必须观察到专项终点并由宿主回收，提前自然退出也算失败。
+            runner.interactive(&mut command, &serial, &mut || session.poll())
         } else {
             runner.power_vm(&mut command, &serial, &mut || session.poll())
         }
@@ -1077,6 +1085,23 @@ fn validate_size(output: &str, fault: &str, size: (u64, u64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_failure_injects_file_sync_only_in_the_selected_guest() {
+        let guest = Action::TestWorkbenchDiagnosticFailure { vm: true };
+        assert!(initial_boot_test(&guest));
+        assert_eq!(initial_mode(&guest), "t10-file-sync");
+        assert_ne!(diagnostic_failure::MODE, initial_mode(&guest));
+        for ordinary in [
+            Action::TestWorkbenchDiagnosticFailure { vm: false },
+            Action::TestWorkbenchDiagnosticExport { vm: true },
+            Action::TestWorkbenchWriteFailures,
+            Action::TestVm,
+        ] {
+            assert!(!initial_boot_test(&ordinary));
+            assert_eq!(initial_mode(&ordinary), "");
+        }
+    }
+
     #[test]
     fn workbench_export_uses_the_regular_kernel_unlike_injected_diagnostics() {
         assert!(!initial_boot_test(&Action::TestWorkbenchDiagnosticExport {
