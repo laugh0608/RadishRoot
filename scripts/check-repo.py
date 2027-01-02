@@ -44,6 +44,8 @@ COMMIT = re.compile(r'^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|re
 VALID_FRONTMATTER_MAINTENANCE = {'frozen', 'living', 'normative'}
 VALID_FRONTMATTER_STATUS = {'open', 'partial', 'done', 'blocked', 'closed'}
 FRONTMATTER_STATUS_REQUIRING_NOTE = {'partial', 'blocked'}
+VALID_FRONTMATTER_PROJECT_LIFECYCLE = {'active', 'maintenance', 'paused', 'frozen'}
+FRONTMATTER_LIFECYCLE_REQUIRING_NOTE = {'paused', 'frozen'}
 
 
 def git(root, *args):
@@ -174,6 +176,27 @@ def check_frontmatter(name, text):
             f"{name}: invalid frontmatter authority {fields['authority']!r}; "
             "expected 'reference'"
         )
+    if (
+        'projectLifecycle' in fields
+        and fields['projectLifecycle'] not in VALID_FRONTMATTER_PROJECT_LIFECYCLE
+    ):
+        errors.append(
+            f"{name}: invalid frontmatter projectLifecycle {fields['projectLifecycle']!r}; "
+            f"expected one of {', '.join(sorted(VALID_FRONTMATTER_PROJECT_LIFECYCLE))}"
+        )
+    if (
+        fields.get('projectLifecycle') in FRONTMATTER_LIFECYCLE_REQUIRING_NOTE
+        and not fields.get('lifecycleNote')
+    ):
+        errors.append(
+            f"{name}: frontmatter projectLifecycle {fields['projectLifecycle']!r} "
+            "requires a non-empty lifecycleNote"
+        )
+    if 'lifecycleNote' in fields:
+        if 'projectLifecycle' not in fields:
+            errors.append(f'{name}: frontmatter lifecycleNote requires projectLifecycle')
+        if not fields['lifecycleNote']:
+            errors.append(f'{name}: frontmatter lifecycleNote must not be empty')
     return errors
 
 
